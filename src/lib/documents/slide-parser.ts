@@ -110,7 +110,7 @@ export function parseMarkdownToSlides(
   period: string
 ): PresentationData {
   // Clean the input
-  let cleaned = stripCodeFences(markdown.trim());
+  const cleaned = stripCodeFences(markdown.trim());
 
   // Log first 300 chars for debugging
   console.log(`[slide-parser] Input length: ${cleaned.length} chars`);

@@ -111,6 +111,15 @@ describe("cupoDeAudioMensual: el audio del chat y de los documentos comparten el
 
 describe("exigirCupoDeAudio: se comprueba con el tamaño real y la cuenta de la operación", () => {
   const MB = 1024 * 1024;
+  // exigirCupoDeAudio usa el reloj real para saber el mes en curso; sin congelarlo, la prueba dejaba de contar los
+  // registros de AHORA en cuanto cambiaba el mes.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(AHORA);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it("con 110 de 120 minutos usados, un audio de 10 MB cabe y uno de 11 MB no (lanza con el motivo)", async () => {
     acceso.mockResolvedValue({ allowed: true, status: "active" });

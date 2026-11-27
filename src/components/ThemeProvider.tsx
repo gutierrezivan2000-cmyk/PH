@@ -75,6 +75,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const stored = readStored();
+    // Sincronización al montar a propósito: el primer render debe coincidir con el HTML del servidor (ver comentario de arriba).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setThemeState(stored);
     const r = resolveTheme(stored);
     setResolved(r);
