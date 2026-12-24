@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   normalizePlanId,
   planFromAmount,
@@ -117,12 +117,15 @@ describe("agent access", () => {
 });
 
 describe("fase de pruebas abierta", () => {
-  it("está activa por defecto y se apaga con OPEN_TESTING=false", async () => {
-    // El interruptor se lee del entorno al importar el módulo, así que se
-    // comprueba el valor efectivo y la regla que lo decide.
-    const { OPEN_TESTING, TESTING_PLAN_ID } = await import("./plan");
-    expect(OPEN_TESTING).toBe(process.env.OPEN_TESTING !== "false");
-    expect(TESTING_PLAN_ID).toBe("pro");
+  it("está apagada salvo que OPEN_TESTING valga exactamente «true»: sin la variable, se cobra", async () => {
+    // El interruptor se lee del entorno al importar el módulo: se vuelve a cargar con cada valor.
+    for (const [valor, esperado] of [[undefined, false], ["false", false], ["1", false], ["TRUE", false], ["true", true]] as const) {
+      vi.resetModules();
+      vi.stubEnv("OPEN_TESTING", valor);
+      expect((await import("./plan")).OPEN_TESTING, String(valor)).toBe(esperado);
+    }
+    vi.unstubAllEnvs();
+    vi.resetModules();
   });
 
   it("el plan de pruebas resuelve a Pro, no a un plan inventado", async () => {

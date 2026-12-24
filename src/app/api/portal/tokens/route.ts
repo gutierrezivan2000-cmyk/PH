@@ -1,7 +1,7 @@
 export const runtime = "nodejs";
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireCartera } from "@/lib/cartera-server";
+import { requireAcceso } from "@/lib/cartera-server";
 import { randomBytes } from "node:crypto";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const r = await requireCartera();
+  const r = await requireAcceso();
   if ("error" in r) return r.error;
   const { userId } = r;
 
@@ -67,7 +67,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   if (IS_DEMO) return NextResponse.json({ ok: true, demo: true, created: 0 });
 
-  const r = await requireCartera();
+  const r = await requireAcceso();
   if ("error" in r) return r.error;
   const { userId } = r;
 
@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   if (IS_DEMO) return NextResponse.json({ ok: true });
 
-  const r = await requireCartera();
+  const r = await requireAcceso();
   if ("error" in r) return r.error;
   const { userId } = r;
 

@@ -6,7 +6,8 @@
  * módulo en lanzamiento gradual que la cuenta no puede usar no se consulta ni aparece.
  */
 import { AGING_LABELS, agingBucket, computeAgingReport, computeUnitSummary } from "@/lib/cartera";
-import { addBusinessDays, assemblyItems, generateAutoItems, monthlyReportItem, parseFeatures, CATEGORY_LABELS } from "@/lib/compliance";
+import { plazoDePqrs } from "@/lib/pqrs";
+import { assemblyItems, generateAutoItems, monthlyReportItem, parseFeatures, CATEGORY_LABELS } from "@/lib/compliance";
 import { computeBudgetExecution, saldoDelFondo, sanitizeBudgetItems } from "@/lib/presupuesto";
 import type { ComingSoonKey } from "@/lib/feature-flags";
 import {
@@ -131,7 +132,7 @@ export async function cargarPqrs(userId: string, propertyId: string, ahora: Date
     asunto: f.subject,
     estado: f.status,
     dias: Math.floor((ahora.getTime() - f.createdAt.getTime()) / DIA),
-    vencida: addBusinessDays(f.createdAt, 15).getTime() < ahora.getTime(),
+    vencida: plazoDePqrs(f, ahora)?.estado === "vencida", // el mismo plazo, con festivos, que ve en la bandeja
   }));
   const porEstado: Record<string, number> = {};
   for (const f of lista) porEstado[f.estado] = (porEstado[f.estado] ?? 0) + 1;
@@ -142,7 +143,8 @@ export async function cargarVencimientos(userId: string, propertyId: string, fea
   const { db } = await import("@/lib/db");
   const registros = await db.complianceRecord.findMany({ where: { propertyId }, select: { itemKey: true, status: true } });
   const cerrados = new Set(registros.filter((r) => r.status === "done" || r.status === "dismissed").map((r) => r.itemKey));
-  const items = [...generateAutoItems(parseFeatures(features), ahora), monthlyReportItem(ahora)];
+  const alta = await db.property.findFirst({ where: { id: propertyId, userId }, select: { createdAt: true } });
+  const items = [...generateAutoItems(parseFeatures(features), ahora, alta?.createdAt), monthlyReportItem(ahora)];
   if (visibles.asambleas) {
     const asambleas = await db.assembly.findMany({
       where: { propertyId, userId, status: { not: "cancelada" } },

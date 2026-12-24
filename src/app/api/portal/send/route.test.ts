@@ -12,7 +12,7 @@ const cartera = vi.hoisted(() => ({ requireCartera: vi.fn() }));
 const correo = vi.hoisted(() => ({ sendPortalLinkEmails: vi.fn() }));
 const cuota = vi.hoisted(() => ({ getEmailQuota: vi.fn(), reservarEmails: vi.fn(), liberarEmails: vi.fn() }));
 vi.mock("@/lib/db", () => ({ db }));
-vi.mock("@/lib/cartera-server", () => cartera);
+vi.mock("@/lib/cartera-server", () => ({ ...cartera, requireAcceso: cartera.requireCartera }));
 vi.mock("@/lib/email", () => correo);
 vi.mock("@/lib/email-quota", () => cuota);
 vi.mock("@/lib/rate-limit", () => limite);

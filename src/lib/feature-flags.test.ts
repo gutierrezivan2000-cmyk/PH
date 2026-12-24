@@ -38,9 +38,9 @@ describe("puedeVerReuniones (el valor publicado)", () => {
 });
 
 describe("COMING_SOON", () => {
-  it("las seis funciones pausadas siguen pausadas", () => {
+  it("los seis módulos están lanzados: nada se anuncia como «Próximamente»", () => {
     expect(COMING_SOON).toEqual({
-      cartera: true, presupuesto: true, certificados: true, asambleas: true, comunicados: true, pqrs: true,
+      cartera: false, presupuesto: false, certificados: false, asambleas: false, comunicados: false, pqrs: false,
     });
   });
 });

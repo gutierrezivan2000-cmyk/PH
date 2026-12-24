@@ -12,6 +12,16 @@ function planCubre(modulo: ComingSoonKey | undefined, accessStatus: string, plan
   return canUseCartera(accessStatus, plan);
 }
 
+/** Con artículo y en plural, para «… están en los planes Business y Élite». */
+const NOMBRE_DE_MODULO: Record<ComingSoonKey, string> = {
+  cartera: "La cartera y los pagos",
+  presupuesto: "El presupuesto y su ejecución",
+  pqrs: "Las PQRS",
+  certificados: "Los certificados",
+  asambleas: "Las asambleas",
+  comunicados: "Los comunicados",
+};
+
 /**
  * Whether an ARBITRARY user (the property owner) currently has the plan that
  * covers resident-facing modules. Used by the PUBLIC portal routes: without
@@ -87,8 +97,7 @@ export async function requireCartera(modulo?: ComingSoonKey): Promise<
     return {
       error: NextResponse.json(
         {
-          error:
-            "La gestión de cartera está disponible en los planes Business y Élite. Sube de plan en Suscripción para activarla.",
+          error: `${modulo ? NOMBRE_DE_MODULO[modulo] : "Los pagos en línea"} están en los planes Business y Élite. Cambia de plan en Suscripción para activarlos.`,
           code: "plan_upgrade",
         },
         { status: 403 }
@@ -99,5 +108,19 @@ export async function requireCartera(modulo?: ComingSoonKey): Promise<
   const { ensureAdminSchema } = await import("@/lib/ensure-admin-schema");
   await ensureAdminSchema();
 
+  return { userId: session.user.id, accessStatus: access.status };
+}
+
+/** Puerta del directorio de unidades y del portal de residentes: sesión y suscripción (o prueba) vigente, en cualquier plan. */
+export async function requireAcceso(): Promise<{ userId: string; accessStatus: string } | { error: NextResponse }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: NextResponse.json({ error: "No autorizado" }, { status: 401 }) };
+  const { checkSubscriptionAccess } = await import("@/lib/usage");
+  const access = await checkSubscriptionAccess(session.user.id);
+  if (!access.allowed) {
+    return { error: NextResponse.json({ error: access.reason || "Necesitas una suscripción activa.", code: "sin_suscripcion" }, { status: 403 }) };
+  }
+  const { ensureAdminSchema } = await import("@/lib/ensure-admin-schema");
+  await ensureAdminSchema();
   return { userId: session.user.id, accessStatus: access.status };
 }

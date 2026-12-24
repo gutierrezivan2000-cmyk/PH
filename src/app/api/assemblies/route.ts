@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   {
-    const puerta = await exigirModulo("asambleas");
+    const puerta = await exigirModulo("asambleas", { escribe: true });
     if ("error" in puerta) return puerta.error;
   }
 
@@ -173,7 +173,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   {
-    const puerta = await exigirModulo("asambleas");
+    const puerta = await exigirModulo("asambleas", { escribe: true });
     if ("error" in puerta) return puerta.error;
   }
 

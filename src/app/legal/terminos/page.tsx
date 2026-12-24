@@ -76,45 +76,48 @@ export default function TerminosPage() {
         </p>
       </Section>
 
-      <Section number="04" title="Fase de pruebas abierta" icon={FlaskConical}>
+      <Section number="04" title="Prueba gratis" icon={FlaskConical}>
         <p>
-          Mientras la plataforma esté en fase de pruebas, el acceso a las funciones del plan Pro es gratuito y no se pide
-          medio de pago. En esta fase el servicio se ofrece sin compromisos de disponibilidad, los límites y funciones
-          pueden cambiar sin previo aviso y pueden presentarse errores.
+          Cada cuenta nueva tiene siete (7) días de prueba gratis, con los topes de uso que se muestran en la pantalla de
+          suscripción. No se pide medio de pago para empezar y la prueba no se convierte sola en un plan de pago: si no eliges
+          uno, no se te cobra nada.
         </p>
         <p>
-          Te avisaremos con anticipación razonable, por correo o dentro de la plataforma, antes de empezar a cobrar. No se
-          te cobrará nada sin que lo aceptes de forma expresa.
+          Al terminar la prueba conservas tu cuenta y tus datos, pero para seguir generando documentos y usando los agentes y los
+          módulos necesitas un plan. Las cuentas creadas durante la fase de pruebas abierta reciben esta misma prueba de siete
+          días desde su siguiente ingreso.
         </p>
       </Section>
 
       <Section number="05" title="Planes, precios, pagos e impuestos" icon={CreditCard}>
         <p>
-          Los planes, complementos (add-ons) y precios vigentes son los publicados en la sección de planes del sitio web y
-          en la pantalla de suscripción al momento de contratar. Cada suscripción es mensual salvo que se indique otra cosa.
+          Los planes y precios vigentes son los publicados en la sección de planes del sitio web y en la pantalla de suscripción
+          al momento de contratar. Cada pago cubre un (1) mes.
         </p>
         <ul className="space-y-2">
           <Item>Los pagos se procesan a través de la pasarela ePayco. SOPH.IA no almacena números completos de tarjetas.</Item>
-          <Item>La suscripción se renueva automáticamente al final de cada periodo hasta que la canceles.</Item>
+          <Item>
+            No hacemos cobros automáticos: al acercarse el fin del periodo te avisamos dentro de la plataforma y tú decides si
+            renuevas. Si no renuevas, tienes siete (7) días de gracia antes de que se suspendan las funciones de pago.
+          </Item>
           <Item>
             Los precios se expresan en la moneda indicada en el momento de la compra. Los impuestos aplicables (por ejemplo
             IVA) se discriminan cuando corresponda.
           </Item>
           <Item>
             Si cambiamos un precio, te avisaremos con al menos treinta (30) días de anticipación; el cambio aplica desde la
-            siguiente renovación y puedes cancelar antes si no lo aceptas.
+            siguiente renovación y puedes no renovar si no lo aceptas.
           </Item>
           <Item>
-            Si un pago falla, podemos reintentarlo y, de persistir, suspender las funciones de pago hasta que se regularice.
+            Si un pago es rechazado, no se activa ni se extiende el plan. Puedes intentarlo de nuevo cuando quieras.
           </Item>
         </ul>
       </Section>
 
       <Section number="06" title="Cancelación, retracto y reembolsos" icon={Undo2}>
         <p>
-          Puedes cancelar tu suscripción en cualquier momento desde la plataforma. La cancelación surte efectos al terminar el
-          periodo ya pagado: conservas el acceso hasta entonces y no se hacen reembolsos parciales por fracciones del periodo
-          facturado.
+          Para dejar el servicio basta con no renovar: conservas el acceso hasta el final del periodo ya pagado. No se hacen
+          reembolsos parciales por fracciones del periodo facturado, sin perjuicio de lo que sigue.
         </p>
         <p>
           Si actúas como consumidor en los términos de la Ley 1480 de 2011 y contrataste a distancia, puedes ejercer el

@@ -12,8 +12,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const { fake } = vi.hoisted(() => {
-  // Fase de pruebas abierta (OPEN_TESTING por omisión): todos tienen los topes de Pro, sin tocar suscripciones.
-  delete process.env.OPEN_TESTING;
+  // Fase de pruebas abierta: todos tienen los topes de Pro, sin tocar suscripciones (aquí solo se prueba cómo se cuenta).
+  process.env.OPEN_TESTING = "true";
   delete process.env.DEMO_MODE;
   return { fake: { db: null as unknown } };
 });

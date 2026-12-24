@@ -2,7 +2,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300; // hasta 1.000 unidades = 10 lotes de correo
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireCartera } from "@/lib/cartera-server";
+import { requireAcceso } from "@/lib/cartera-server";
 import { randomBytes } from "node:crypto";
 import { urlBase } from "@/lib/app-url";
 import { correoEnviable } from "@/lib/correos";
@@ -22,7 +22,7 @@ function newToken(): string {
 export async function POST(req: NextRequest) {
   if (IS_DEMO) return NextResponse.json({ ok: true, demo: true, sent: 0 });
 
-  const r = await requireCartera();
+  const r = await requireAcceso();
   if ("error" in r) return r.error;
   const { userId, accessStatus } = r;
 

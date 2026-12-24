@@ -127,7 +127,7 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
   // Si la pantalla actual es una de ellas, el grupo se abre solo.
   const [prontoAbierto, setProntoAbierto] = useState(false);
   // Un módulo en lanzamiento gradual sigue en «Próximamente» para quien el servidor no deja usarlo (admins y testers sí lo ven abierto).
-  const { visible: moduloAbierto } = useModulos();
+  const { visible: moduloAbierto, exigePlan } = useModulos();
   const esPronto = (item: EntradaIndice) => Boolean(item.comingSoon && !moduloAbierto(item.comingSoon));
   // Las funciones en piloto (Reuniones) solo aparecen para quien la bandera deja verlas.
   // Aquí basta el rol de la sesión: los admins de ADMIN_EMAILS ya entran con rol admin.
@@ -145,7 +145,7 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
         href={item.href}
         actual={esActiva(pathname, item.href)}
         pronto={pronto}
-        dato={pronto ? undefined : datoDe(item.href, datos)}
+        dato={pronto ? undefined : item.comingSoon && exigePlan(item.comingSoon) ? { texto: "Business", tipo: "tot" } : datoDe(item.href, datos)}
         alNavegar={onClose}
         icono={m.icono}
         tono={m.tono}

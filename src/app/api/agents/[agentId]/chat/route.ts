@@ -145,12 +145,12 @@ export async function POST(
     // Los módulos en lanzamiento gradual que la cuenta puede usar (los admins y la lista del piloto; en demo, ninguno).
     const visibles = await modulosDeLaCuenta({ id: session.user.id, email: session.user.email, role: session.user.role });
 
-    // ── Los agentes complementarios siguen «Próximamente» para el público; en el piloto los usa quien tiene su módulo abierto.
+    // ── Un agente en pausa (COMING_SOON_AGENT_IDS, hoy ninguno) solo lo usa quien tenga abierto su módulo en piloto.
     step = "check-coming-soon";
     if (isComingSoonAgent(agentId) && !agentePausadoAbierto(agentId, visibles)) {
       return NextResponse.json(
         {
-          error: `${AGENTS[agentId].name} estará disponible próximamente. Por ahora puedes trabajar con Themis y Chronos.`,
+          error: "Este agente está en pausa por ahora. Escríbele a otro de tu equipo.",
           code: "agent_coming_soon",
         },
         { status: 403 }

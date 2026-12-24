@@ -16,12 +16,13 @@ export type ComingSoonKey = (typeof MODULOS_PAUSADOS)[number];
  */
 export type ModoModulo = "oculto" | "piloto" | "todos";
 export const MODO_DE_MODULO: Record<ComingSoonKey, ModoModulo> = {
-  cartera: "piloto",
-  presupuesto: "piloto",
-  certificados: "piloto",
-  asambleas: "piloto",
-  comunicados: "piloto",
-  pqrs: "piloto",
+  // Abiertos el 24 de diciembre de 2026, con recorridos completos contra un Postgres real (ver docs/PLAN_LANZAMIENTO_MODULOS.md).
+  cartera: "todos",
+  presupuesto: "todos",
+  certificados: "todos",
+  asambleas: "todos",
+  comunicados: "todos",
+  pqrs: "todos",
 };
 
 /** `true` mientras el módulo no esté abierto a todos: la landing y el resto de la gente lo ven como «Próximamente». */

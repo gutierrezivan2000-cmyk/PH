@@ -25,12 +25,23 @@ export function usuarioDeModulo(u: { email?: string | null; role?: string | null
   return { role: u.role ?? null, adminDeEntorno: isEnvAdmin(u.email), enPiloto: esDePiloto(u.email) };
 }
 
-export async function exigirModulo(clave: ComingSoonKey): Promise<{ userId: string } | { error: NextResponse }> {
+export async function exigirModulo(
+  clave: ComingSoonKey,
+  /** `escribe`: la petición crea o cambia algo, así que además exige una suscripción vigente. Consultar lo propio siempre se puede. */
+  opciones: { escribe?: boolean } = {},
+): Promise<{ userId: string } | { error: NextResponse }> {
   const session = await auth();
   if (!session?.user?.id) return { error: NextResponse.json({ error: "No autorizado" }, { status: 401 }) };
   // El demo muestra «Próximamente» en estos módulos: no hay nada que servir.
   if (DEMO() || !moduloVisible(clave, usuarioDeModulo({ email: session.user.email, role: session.user.role }))) {
     return { error: NextResponse.json({ error: "No encontrado" }, { status: 404 }) };
+  }
+  if (opciones.escribe && MODO_DE_MODULO[clave] === "todos") {
+    const { checkSubscriptionAccess } = await import("@/lib/usage");
+    const acceso = await checkSubscriptionAccess(session.user.id);
+    if (!acceso.allowed) {
+      return { error: NextResponse.json({ error: acceso.reason || "Necesitas una suscripción activa.", code: "sin_suscripcion" }, { status: 402 }) };
+    }
   }
   return { userId: session.user.id };
 }

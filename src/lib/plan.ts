@@ -66,7 +66,7 @@ export function calcMrr(planId?: string | null, addonAgents?: string[] | null): 
 // ── Subscription access (trial + paid gating) ────────────────────────────────
 
 /**
- * FASE DE PRUEBAS ABIERTA.
+ * FASE DE PRUEBAS ABIERTA (apagada desde el lanzamiento, 24 de diciembre de 2026: ya se cobra).
  *
  * Mientras está activa NO hay periodo de prueba ni bloqueo por suscripción:
  * cualquier usuario tiene las funciones del plan Pro, sin cuenta atrás ni
@@ -74,10 +74,10 @@ export function calcMrr(planId?: string | null, addonAgents?: string[] | null): 
  * repartido por una docena de rutas, y apagarlo sitio por sitio dejaría alguna
  * encendida.
  *
- * Para volver a cobrar basta con `OPEN_TESTING="false"` en el entorno: la
- * lógica de suscripción sigue intacta debajo y vuelve a mandar sola.
+ * Se enciende con `OPEN_TESTING="true"` en el entorno (exacto): sin la variable, manda la suscripción de cada cuenta. Una cuenta sin
+ * suscripción recibe sus 7 días de prueba la primera vez que entra (checkSubscriptionAccess), también las creadas en la fase abierta.
  */
-export const OPEN_TESTING = process.env.OPEN_TESTING !== "false";
+export const OPEN_TESTING = process.env.OPEN_TESTING === "true";
 
 /** Plan cuyas funciones y topes recibe todo el mundo durante las pruebas. */
 export const TESTING_PLAN_ID = "pro";
@@ -196,8 +196,8 @@ interface SubLike {
 
 /**
  * The set of agents a user can actually access.
- * Included agents (Themis, Chronos) are always available; add-on agents
- * require being present in subscription.addonAgents (set by admin/billing).
+ * Los agentes incluidos (hoy, los seis) siempre están; un agente que saliera de esa lista sin estar pausado se abriría solo con
+ * subscription.addonAgents.
  */
 export function accessibleAgents(sub?: SubLike | null): AgentId[] {
   const addons = sub?.addonAgents || [];

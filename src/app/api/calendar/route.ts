@@ -64,6 +64,7 @@ export async function GET() {
       name: string;
       features: BuildingFeatures;
       hasProfile: boolean;
+      createdAt: Date | null;
     }[];
     let records: {
       propertyId: string;
@@ -84,6 +85,7 @@ export async function GET() {
         name: p.name,
         features: {},
         hasProfile: true,
+        createdAt: p.createdAt,
       }));
     } else {
       const { db } = await import("@/lib/db");
@@ -92,7 +94,7 @@ export async function GET() {
 
       const props = await db.property.findMany({
         where: { userId },
-        select: { id: true, name: true, features: true },
+        select: { id: true, name: true, features: true, createdAt: true },
         orderBy: { createdAt: "asc" },
       });
       properties = props.map((p) => ({
@@ -100,6 +102,7 @@ export async function GET() {
         name: p.name,
         features: parseFeatures(p.features),
         hasProfile: p.features !== null,
+        createdAt: p.createdAt,
       }));
 
       if (props.length > 0) {
@@ -151,7 +154,7 @@ export async function GET() {
 
     for (const prop of properties) {
       const autoItems = [
-        ...generateAutoItems(prop.features, today),
+        ...generateAutoItems(prop.features, today, prop.createdAt),
         monthlyReportItem(today),
         ...(assemblyByProp.get(prop.id) || []),
       ];

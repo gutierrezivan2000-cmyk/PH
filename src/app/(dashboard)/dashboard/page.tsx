@@ -347,7 +347,8 @@ export default function DashboardPage() {
   const [alcance, setAlcance] = useState("todas");
 
   const relojMs = useSyncExternalStore(suscribirReloj, leerReloj, relojServidor);
-  const { visible: moduloAbierto } = useModulos();
+  const { visible, exigePlan } = useModulos();
+  const moduloAbierto = (m: "cartera" | "comunicados") => visible(m) && !exigePlan(m);
   const soporteDisponible = useSoporteDisponible();
 
   // Los mismos GET de siempre, a través de la caché de 2 s que comparte el índice
@@ -564,8 +565,8 @@ export default function DashboardPage() {
       const vence = itemInforme && hoy ? `Vence el ${fechaCorta(aFecha(itemInforme.dueDate), hoy)}` : "Sin generar";
       informe = { tipo: "pendiente", palabra: "Pendiente", detalle: vence };
       accion = (
-        <Boton href="/dashboard/generar" ancho="movil" aria-label={`Generar el informe de ${mes} de ${p.name}`}>
-          Generar informe
+        <Boton variante="secundario" tam={40} href="/dashboard/generar" ancho="movil" aria-label={`Generar el informe de ${mes} de ${p.name}`}>
+          Generar
         </Boton>
       );
     }

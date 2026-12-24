@@ -76,7 +76,12 @@ const WINDOW_FUTURE_DAYS = 365;
  */
 export function generateAutoItems(
   features: BuildingFeatures | null | undefined,
-  today: Date
+  today: Date,
+  /**
+   * Cuándo se agregó la copropiedad. Lo que venció antes no se muestra: no sabemos si ya se hizo, y recibir a un cliente nuevo con
+   * «5 vencidas» que él no conoce es una alarma falsa.
+   */
+  alta?: Date | null,
 ): AutoItem[] {
   const f = features || {};
   const items: AutoItem[] = [];
@@ -189,7 +194,10 @@ export function generateAutoItems(
     }
   }
 
+  const diaDeAlta = alta ? fechaEnBogota(alta) : null;
   return items.filter((it) => {
+    // La póliza sí: su fecha la escribió la persona, así que una vencida es un aviso de verdad.
+    if (diaDeAlta && it.category !== "poliza" && it.dueDate < diaDeAlta) return false;
     const d = daysUntil(it.dueDate, today);
     return d >= -WINDOW_PAST_DAYS && d <= WINDOW_FUTURE_DAYS;
   });

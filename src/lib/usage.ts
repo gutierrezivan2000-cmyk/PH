@@ -401,13 +401,14 @@ export async function getUsageSummary(userId: string) {
   let periodEndsAt: string | null = null;
   const grandfathered = await isGrandfathered(userId);
   try {
+    // Primero la puerta de acceso: a una cuenta sin suscripción le abre su prueba, y así la tarjeta ya la muestra la primera vez.
+    const access = await checkSubscriptionAccess(userId);
     const sub = await db.subscription.findUnique({ where: { userId } });
     limits = getPlanLimits(sub?.planId);
     planName = normalizePlanId(sub?.planId);
     if (grandfathered) {
       planStatus = "beta";
     } else {
-      const access = hasActiveAccess(sub);
       planStatus = access.status;
       trialEndsAt = access.trialEndsAt ? access.trialEndsAt.toISOString() : null;
       periodEndsAt = access.periodEndsAt ? access.periodEndsAt.toISOString() : null;
@@ -428,9 +429,11 @@ export async function getUsageSummary(userId: string) {
     };
   }
 
+  // El tope de la prueba es EN TOTAL, no del mes: una prueba que cruza el fin de mes no vuelve a empezar de cero.
+  const desde = planStatus === "trialing" ? new Date(0) : startOfMonth;
   const [monthlyGenerations, dailyGenerations, monthlyTokens] = await Promise.all([
     db.generation.count({
-      where: { userId, createdAt: { gte: startOfMonth }, status: "completed" },
+      where: { userId, createdAt: { gte: desde }, status: "completed" },
     }),
     db.generation.count({
       where: { userId, createdAt: { gte: startOfDay }, status: "completed" },

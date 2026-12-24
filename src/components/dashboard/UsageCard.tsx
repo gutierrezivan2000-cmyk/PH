@@ -47,34 +47,38 @@ export function pedirUso(fresco?: boolean): Promise<UsageData | null> {
   );
 }
 
-/**
- * Estado del plan en palabras (forma + color + palabra) para la cabecera de
- * Suscripción. Fase de pruebas abierta (OPEN_TESTING, lib/plan.ts): hoy todos
- * tienen las funciones Pro —checkSubscriptionAccess devuelve "testing" antes de
- * mirar la base—, pero /api/usage calcula `planStatus` con la fila de
- * suscripción (hasActiveAccess) sin mirar ese interruptor. Así, una fila de
- * prueba antigua o un plan pagado que venció llegan como "trialing",
- * "trial_expired", "grace", "expired"… y nada de eso bloquea hoy: no se pinta
- * cuenta atrás de prueba ni «renovar» en naranja (sería falso).
- * Devuelve null con un plan pagado vigente ("active"): la cabecera dice cuál.
- */
-export function estadoDelPlan(usage: UsageData): { texto: string; tipo: TipoEstado } | null {
-  const status = usage.planStatus;
-  if (status === "active") return null;
-  if (status === "beta") return { texto: "Acceso sin restricciones", tipo: "ok" };
-  return { texto: "Fase de pruebas · funciones Pro", tipo: "ok" };
+/** Días que faltan (hacia arriba) para una fecha; 0 si ya pasó. */
+export function diasQueFaltan(iso: string | null | undefined, ahora: number): number {
+  return iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - ahora) / 86_400_000)) : 0;
 }
 
 /**
- * Suscripción pagada que ya no está vigente, dicha en tono neutro (es un hecho
- * de la cuenta, no un bloqueo mientras dure la fase de pruebas):
- * "grace"/"expired" → «vencida»; "past_due"/"canceled" → «inactiva».
+ * Estado del plan en palabras (forma + color + palabra) para la cabecera de Suscripción. Sale de `checkSubscriptionAccess`, la misma
+ * puerta que decide si se puede usar: lo que se lee aquí es lo que se aplica. Null con un plan pagado vigente: la cabecera dice cuál.
  */
-export function suscripcionNoVigente(usage: UsageData): "vencida" | "inactiva" | null {
-  const status = usage.planStatus;
-  if (status === "grace" || status === "expired") return "vencida";
-  if (status === "past_due" || status === "canceled") return "inactiva";
-  return null;
+export function estadoDelPlan(usage: UsageData, ahora: number): { texto: string; tipo: TipoEstado } | null {
+  switch (usage.planStatus) {
+    case "active":
+      return null;
+    case "beta":
+      return { texto: "Acceso sin restricciones", tipo: "ok" };
+    case "testing":
+      return { texto: "Acceso de pruebas, sin cobro", tipo: "ok" };
+    case "trialing": {
+      const d = diasQueFaltan(usage.trialEndsAt, ahora);
+      return { texto: d <= 1 ? "Prueba gratis: termina hoy" : `Prueba gratis: te quedan ${d} días`, tipo: d <= 2 ? "semana" : "ok" };
+    }
+    case "trial_expired":
+      return { texto: "Tu prueba terminó: elige un plan", tipo: "vencido" };
+    case "grace":
+      return { texto: "Tu plan venció: renuévalo para no perder el acceso", tipo: "semana" };
+    case "expired":
+    case "canceled":
+    case "past_due":
+      return { texto: "Tu plan no está vigente", tipo: "vencido" };
+    default:
+      return { texto: "Sin plan activo", tipo: "sin" };
+  }
 }
 
 /* Rejilla local del bloque de uso (SPEC §f.6 «medidor», maqueta secundarias d):

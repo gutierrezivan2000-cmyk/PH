@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   {
-    const puerta = await exigirModulo("comunicados");
+    const puerta = await exigirModulo("comunicados", { escribe: true });
     if ("error" in puerta) return puerta.error;
   }
 
