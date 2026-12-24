@@ -1373,7 +1373,7 @@ export default function AgentPage() {
                   /* Errores del envío (red, límite del plan…): aviso en línea con
                      el texto que devuelve la API; si es un límite, «Ver planes». */
                   if (msg.id.startsWith("err-")) {
-                    const limite = /l[ií]mite/i.test(msg.content);
+                    const limite = /l[ií]mite|elige un plan|suscripci[oó]n/i.test(msg.content);
                     return (
                       <Aviso
                         key={msg.id}

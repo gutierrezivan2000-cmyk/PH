@@ -42,7 +42,7 @@ export default function RecuperarPortalPage() {
         alignItems: "center",
         justifyContent: "center",
         padding: 24,
-        fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",
+        fontFamily: "var(--f-texto)",
       }}
     >
       <div style={{ maxWidth: 440, width: "100%" }}>

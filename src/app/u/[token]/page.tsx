@@ -39,7 +39,7 @@ interface Movement {
 
 function NotFound() {
   return (
-    <div style={{ minHeight: "100vh", background: "#f4f4f5", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" }}>
+    <div style={{ minHeight: "100vh", background: "#f4f4f5", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, fontFamily: "var(--f-texto)" }}>
       <div style={{ maxWidth: 400, textAlign: "center", background: "#fff", borderRadius: 16, padding: 40, boxShadow: "0 4px 24px rgba(0,0,0,0.08)" }}>
         <AlertCircle style={{ width: 40, height: 40, color: "#f59e0b", margin: "0 auto 12px" }} />
         <h1 style={{ fontSize: 18, fontWeight: 700, color: "#1f2937", margin: "0 0 8px" }}>Enlace no válido</h1>
@@ -248,7 +248,7 @@ export default async function ResidentPortalPage({
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f4f4f5", fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", color: "#1f2937" }}>
+    <div style={{ minHeight: "100vh", background: "#f4f4f5", fontFamily: "var(--f-texto)", color: "#1f2937" }}>
       {/* Header */}
       <div style={{ background: `linear-gradient(160deg, ${accent} 0%, ${accent}e0 55%, ${accent}bb 100%)`, padding: "30px 20px 26px", color: "#fff", boxShadow: "0 12px 32px -18px rgba(16,24,40,0.5)" }}>
         <div style={{ maxWidth: 640, margin: "0 auto" }}>

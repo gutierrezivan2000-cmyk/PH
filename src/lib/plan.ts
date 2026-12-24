@@ -90,6 +90,13 @@ export const TRIAL_DAYS = 7;
 // locked out the instant their period lapses while they re-pay.
 export const GRACE_DAYS = 7;
 
+/** Desde cuántos días antes del vencimiento se puede pagar otra vez el mismo plan. */
+export const RENOVAR_DESDE_DIAS = 10;
+
+export function puedeRenovar(fin: Date | string | null | undefined, ahora: number = Date.now()): boolean {
+  return Boolean(fin) && new Date(fin as string | Date).getTime() - ahora <= RENOVAR_DESDE_DIAS * 24 * 60 * 60 * 1000;
+}
+
 export interface AccessCheck {
   allowed: boolean;
   /** Machine-readable: "testing" | "active" | "grace" | "expired" | "trialing" | "trial_expired" | "past_due" | "canceled" | "inactive" | "none" */

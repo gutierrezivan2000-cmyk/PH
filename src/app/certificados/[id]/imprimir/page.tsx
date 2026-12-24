@@ -199,7 +199,7 @@ export default async function ImprimirCertificadoPage({
               padding: "10px 16px",
               borderRadius: 8,
               margin: "0 0 24px",
-              fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              fontFamily: "var(--f-texto)",
             }}
           >
             DOCUMENTO REVOCADO
@@ -221,7 +221,7 @@ export default async function ImprimirCertificadoPage({
               padding: "10px 16px",
               borderRadius: 8,
               margin: "0 0 24px",
-              fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              fontFamily: "var(--f-texto)",
             }}
           >
             VENCIDO desde el {fechaDesdeIso(meta.validUntil)} — ya no está vigente
@@ -341,7 +341,7 @@ export default async function ImprimirCertificadoPage({
             style={{ width: 84, height: 84, flexShrink: 0 }}
             dangerouslySetInnerHTML={{ __html: qrSvg }}
           />
-          <div style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}>
+          <div style={{ fontFamily: "var(--f-texto)" }}>
             <p style={{ fontSize: 11.5, color: "#374151", margin: "0 0 4px", fontWeight: 600 }}>
               Verificación de autenticidad
             </p>

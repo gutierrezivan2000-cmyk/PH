@@ -40,7 +40,7 @@ export default async function PagoRespuestaPage({
   const Icon = cfg.icon;
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f4f4f5", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" }}>
+    <div style={{ minHeight: "100vh", background: "#f4f4f5", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, fontFamily: "var(--f-texto)" }}>
       <div style={{ maxWidth: 440, width: "100%", background: "#fff", borderRadius: 18, padding: 40, textAlign: "center", boxShadow: "0 4px 24px rgba(0,0,0,0.08)" }}>
         <div style={{ width: 64, height: 64, borderRadius: 18, background: cfg.bg, border: `1px solid ${cfg.border}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 18px" }}>
           <Icon style={{ width: 32, height: 32, color: cfg.color }} />

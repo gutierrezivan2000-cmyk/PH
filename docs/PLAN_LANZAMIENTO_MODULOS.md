@@ -1,5 +1,14 @@
 # Plan de lanzamiento de los módulos pausados
 
+> **Estado al 24 de diciembre de 2026: los seis módulos están abiertos** (`MODO_DE_MODULO` en `src/lib/feature-flags.ts`). Certificados,
+> asambleas, comunicados y residentes, en todos los planes; cartera, presupuesto, PQRS y pagos en línea, en Business y Élite (y en la
+> prueba gratis). Lo que sigue es el diagnóstico de octubre: los bloqueantes ya se cerraron y hay recorridos completos contra un
+> Postgres real en `recorrido*.test.ts`. Para volver a cerrar uno, ponlo en `"piloto"`.
+>
+> Limitaciones conocidas que se le cuentan al cliente: Asambleas no tiene votación electrónica (es convocatoria, términos y
+> seguimiento); los comunicados salen desde el dominio de SOPH.IA; los vencimientos se ven en la app, no llegan por correo; no hay cierre
+> contable ni migración desde otros programas.
+
 > Estado al 9 de octubre de 2026. Sale de auditar el código de los seis módulos en «Próximamente»
 > (Cartera, Presupuesto, Certificados, Asambleas, Comunicados, PQRS) y de los cuatro agentes add-on
 > pausados (Metra, Nomethes, Hermes, Logistes). Complementa `ROADMAP_PRODUCTO.md` (el «qué» a largo plazo):

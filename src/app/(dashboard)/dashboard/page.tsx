@@ -209,7 +209,7 @@ function titularDelDia(vencidas: ItemCalendario[], proxima: { it: ItemCalendario
   if (vencidas.length === 0) {
     if (!proxima || proxima.d > 30) return "Todo al día por los próximos 30 días.";
     const cuando = proxima.d === 0 ? "hoy" : proxima.d === 1 ? "mañana" : `en ${plural(proxima.d, "día", "días")}`;
-    return `Todo al día. Lo próximo: ${minIni(tituloDe(proxima.it))}, ${cuando}.`;
+    return `Todo al día. Lo próximo: ${minIni(tituloDe(proxima.it).replace(/\s*\(.*\)\s*$/, ""))}, ${cuando}.`;
   }
   if (vencidas.length === 1) {
     const it = vencidas[0];

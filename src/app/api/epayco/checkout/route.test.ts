@@ -118,12 +118,12 @@ describe("POST /api/epayco/checkout — lo demás sigue igual", () => {
     db.subscription.findUnique.mockResolvedValue({
       status: "active",
       planId: "pro",
-      currentPeriodEnd: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000),
+      currentPeriodEnd: new Date(Date.now() + 25 * 24 * 60 * 60 * 1000),
     });
     const POST = await cargarRuta();
     const r = await POST(peticion({ plan: "pro" }));
     expect(r.status).toBe(400);
-    expect(await r.json()).toEqual({ error: "Ya tienes este plan activo." });
+    expect((await r.json()).error).toMatch(/^Ya tienes este plan activo hasta el .+\. Podrás renovarlo 10 días antes\.$/);
     expect(db.pendingOrder.create).not.toHaveBeenCalled();
   });
 

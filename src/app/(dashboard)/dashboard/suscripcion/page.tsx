@@ -4,6 +4,7 @@ import { Building2, CreditCard, Crown, Rocket, type LucideIcon } from "lucide-re
 import { useState, useCallback, useEffect, type ReactNode } from "react";
 import { Header } from "@/components/dashboard/Header";
 import { UsageCard, estadoDelPlan, type UsageData } from "@/components/dashboard/UsageCard";
+import { puedeRenovar } from "@/lib/plan";
 import { PLANES_PUBLICOS, enPesos, type PlanPublicoId } from "@/lib/planes-publicos";
 import {
   Aviso,
@@ -185,16 +186,18 @@ export default function SuscripcionPage() {
             {PLANES_PUBLICOS.map((plan) => {
               const isLoading = loadingPlan === plan.id;
               const esActual = planActual === plan.id;
+              // El plan vigente se puede volver a pagar cuando está por terminar (el mes se suma); antes, no hay nada que comprar.
+              const aunNo = esActual && datos?.planStatus === "active" && !puedeRenovar(datos.periodEndsAt, datos.leidoEn);
               const boton = (
                 <Boton
                   variante={plan.recomendado ? "primario" : "secundario"}
                   icono={CreditCard}
                   onClick={() => handleSubscribe(plan.id)}
-                  disabled={IS_DEMO || (loadingPlan !== null && !isLoading)}
+                  disabled={IS_DEMO || aunNo || (loadingPlan !== null && !isLoading)}
                   cargando={isLoading}
                   textoCargando="Abriendo ePayco…"
                 >
-                  {esActual ? `Renovar ${plan.nombre}` : planActual ? `Cambiar a ${plan.nombre}` : `Elegir ${plan.nombre}`}
+                  {aunNo ? "Tu plan actual" : esActual ? `Renovar ${plan.nombre}` : planActual ? `Cambiar a ${plan.nombre}` : `Elegir ${plan.nombre}`}
                 </Boton>
               );
               return (
@@ -219,7 +222,8 @@ export default function SuscripcionPage() {
 
           <p className="k-susc-nota">
             Pagas en pesos con tarjeta, PSE o efectivo a través de ePayco. Cada pago cubre un mes y no hay cobros automáticos: tú
-            decides si renuevas. Los seis agentes y los módulos que ves en tu plan están incluidos, sin complementos aparte.
+            decides si renuevas, y el mes nuevo se suma al que está corriendo. Si cambias de plan antes de tiempo, los días que ya pagaste
+            se convierten en días del plan nuevo. Los seis agentes y los módulos que ves en tu plan están incluidos, sin complementos aparte.
           </p>
         </Pieza>
       </Pagina>

@@ -66,7 +66,7 @@ export function GuiasDeAgente({ agente }: { agente: AgenteId }) {
         <header>
           <div>
             <h2>Lo que ya sabe {nombre}</h2>
-            <p>{datos ? `${datos.mision} Normas comprobadas el ${fechaLarga(datos.verificado)}.` : "Las guías que consulta para responderte."}</p>
+            <p>{datos ? `${datos.mision} Normas revisadas el ${fechaLarga(datos.verificado)}.` : "Las guías que consulta para responderte."}</p>
           </div>
           <Boton variante="secundario" tam={40} onClick={() => dialogo.current?.close()}>Cerrar</Boton>
         </header>

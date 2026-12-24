@@ -7,9 +7,12 @@ medición**: no hay datos de uso real de producción. Se corrige con el panel de
 - Todo usa **Haiku 5.5** (US$0,10 entrada / US$0,50 salida por millón). Sonnet 5.5 no se usa por defecto; costaría 20 veces más.
 - Transcripción: US$0,006 por minuto (estimado).
 
-> **Importante:** mientras `OPEN_TESTING` esté activo (lo está salvo que valga exactamente `"false"`), las cuentas están en «fase de
-> pruebas» y **los topes por plan no se aplican a nadie** (porcentaje del chat, minutos de audio, horas de Reuniones). Solo valen
-> los **topes de seguridad** de la sección 5, que se aplican a todas las cuentas. Antes de cobrar, poner `OPEN_TESTING=false`.
+> **Desde el 24 de diciembre de 2026 se cobra.** `OPEN_TESTING` está apagado salvo que valga exactamente `"true"`: los topes de esta
+> tabla se aplican a cada cuenta según su plan o su prueba. Solo las cuentas beta (anteriores al 15 de julio de 2026) siguen sin topes de
+> plan; a ellas les aplican los topes de seguridad de la sección 5.
+>
+> Los seis agentes están incluidos en todos los planes. Su entrenamiento agrega ≈ 4.500 tokens a las instrucciones (con caché): sube el
+> mensaje promedio de ≈ US$0,0025 a ≈ US$0,003. El presupuesto de chat de cada plan no cambió, así que el techo de costo tampoco.
 
 ## 1. Lo importante
 
@@ -134,5 +137,5 @@ y por residente. Con eso se reajustan los presupuestos. Revisar también los pre
   Haiku 5.5 con esfuerzo por turno; el cupo de audio compartido comprobado con el tamaño real; los topes de seguridad de la sección 5;
   los 24 hallazgos confirmados por la revisión adversarial (ventanas móviles que cruzan el mes, hora de renovación, día de Bogotá, consumo
   de vueltas fallidas, lectura fallida del reglamento, etc.).
-- Pendiente: poner `OPEN_TESTING=false` al abrir el cobro; la caché del historial del chat (ahorro ≈ 45 % por mensaje); tope de
+- Pendiente: la caché del historial del chat (ahorro ≈ 45 % por mensaje); tope de
   reintentos manuales de tareas de Reuniones (hoy «Reintentar» no cuenta cuántas veces se pulsa).

@@ -79,7 +79,7 @@ export default async function ConvocatoriaPage({
           color: "#92400e",
           fontSize: 13,
           lineHeight: 1.6,
-          fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          fontFamily: "var(--f-texto)",
         }}
       >
         <strong>Antes de enviarla:</strong> la ley pide que la convocatoria incluya la relación de los propietarios que adeudan
@@ -126,7 +126,7 @@ export default async function ConvocatoriaPage({
               padding: "10px 16px",
               borderRadius: 8,
               margin: "0 0 24px",
-              fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              fontFamily: "var(--f-texto)",
             }}
           >
             ASAMBLEA CANCELADA — ESTA CONVOCATORIA NO ESTÁ VIGENTE
@@ -303,7 +303,7 @@ export default async function ConvocatoriaPage({
             fontSize: 10,
             color: "#9ca3af",
             margin: "28px 0 0",
-            fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            fontFamily: "var(--f-texto)",
           }}
         >
           Convocatoria generada con SOPH.IA · {new Date().getFullYear()}

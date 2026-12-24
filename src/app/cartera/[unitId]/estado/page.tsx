@@ -141,7 +141,7 @@ export default async function EstadoCuentaPage({
           borderRadius: 12,
           boxShadow: "0 8px 40px rgba(0,0,0,0.18)",
           padding: "48px 52px",
-          fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          fontFamily: "var(--f-texto)",
           color: "#1f2937",
           position: "relative",
         }}

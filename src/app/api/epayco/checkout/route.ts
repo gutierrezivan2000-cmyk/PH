@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { PLANS } from "@/lib/epayco";
-import { normalizePlanId, hasActiveAccess, type CanonicalPlan } from "@/lib/plan";
+import { normalizePlanId, hasActiveAccess, type CanonicalPlan, RENOVAR_DESDE_DIAS, puedeRenovar } from "@/lib/plan";
 import { urlBase } from "@/lib/app-url";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
@@ -45,20 +45,19 @@ export async function POST(req: NextRequest) {
     // default to pro
   }
 
-  // Block re-purchasing the SAME plan only while it's genuinely active (paid
-  // period not yet ended). Allow upgrades/downgrades between plans, and allow
-  // renewing the same plan once the period has lapsed (grace/expired).
+  // El mismo plan solo se vuelve a vender cuando está por terminar (o ya terminó): evita la compra doble por un segundo clic. El mes
+  // renovado se suma al que está corriendo (ver lib/pagos-suscripcion.ts). Cambiar de plan se puede siempre.
   try {
     const { db } = await import("@/lib/db");
     const existing = await db.subscription.findUnique({
       where: { userId: session.user.id },
     });
     const access = hasActiveAccess(existing);
-    if (access.status === "active" && normalizePlanId(existing?.planId) === planType) {
-      return NextResponse.json(
-        { error: "Ya tienes este plan activo." },
-        { status: 400 }
-      );
+    if (access.status === "active" && normalizePlanId(existing?.planId) === planType && !puedeRenovar(access.periodEndsAt)) {
+      const hasta = access.periodEndsAt
+        ? ` hasta el ${access.periodEndsAt.toLocaleDateString("es-CO", { day: "numeric", month: "long", timeZone: "America/Bogota" })}. Podrás renovarlo ${RENOVAR_DESDE_DIAS} días antes`
+        : "";
+      return NextResponse.json({ error: `Ya tienes este plan activo${hasta}.` }, { status: 400 });
     }
   } catch (e) {
     console.error("[CHECKOUT] DB check failed, proceeding:", e);
