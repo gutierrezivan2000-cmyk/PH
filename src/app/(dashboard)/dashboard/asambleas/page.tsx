@@ -8,7 +8,9 @@ import {
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
-import { addBusinessDays } from "@/lib/compliance";
+import { evaluarAntelacion, terminosDeLaAsamblea } from "@/lib/compliance";
+import { correoDeConvocatoria, instanteDeFormulario } from "@/lib/convocatoria";
+import { fechaEnBogota } from "@/lib/dias-habiles";
 import {
   AreaTexto,
   Aviso,
@@ -69,15 +71,9 @@ const DEFAULT_AGENDA_ORD = [
   "Proposiciones y varios",
 ];
 
-function daysNoticeFor(dateStr: string): number | null {
-  if (!dateStr) return null;
-  const when = new Date(dateStr);
-  if (Number.isNaN(when.getTime())) return null;
-  const now = new Date();
-  const a = new Date(when.getFullYear(), when.getMonth(), when.getDate());
-  const b = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((a.getTime() - b.getTime()) / 86400000);
-}
+/** Lo que este módulo hace y lo que no: se dice siempre, para que nadie cuente con una votación que no existe. */
+const QUE_HACE =
+  "Aquí preparas y envías la convocatoria, y vigilas los términos del acta y de la impugnación. No lleva asistencia, poderes, quórum ni votación electrónica: eso se verifica en la asamblea y queda en el acta.";
 
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleDateString("es-CO", {
@@ -87,11 +83,13 @@ function fmtDate(iso: string): string {
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: "America/Bogota",
   });
 }
 
-function fmtShort(d: Date): string {
-  return d.toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" });
+/** AAAA-MM-DD → «24 abr 2026». */
+function fmtShort(fecha: string): string {
+  return new Date(`${fecha}T12:00:00-05:00`).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric", timeZone: "America/Bogota" });
 }
 
 /* Estilos locales: formulario de convocatoria, avisos posteriores y lista de asambleas. */
@@ -131,6 +129,7 @@ function AsambleasPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
   const [sentOkId, setSentOkId] = useState<string | null>(null);
+  const [sentOkText, setSentOkText] = useState("");
   const [notice, setNotice] = useState("");
   // Confirmaciones en un <Modal> (antes window.confirm): enviar por correo y cancelar la asamblea.
   const [porEnviar, setPorEnviar] = useState<Assembly | null>(null);
@@ -180,9 +179,8 @@ function AsambleasPage() {
     }
   }, [propertyId, load]);
 
-  const noticeDays = daysNoticeFor(dateStr);
-  const noticeWarning =
-    type === "ordinaria" && noticeDays !== null && noticeDays < 15;
+  const cuando = instanteDeFormulario(dateStr);
+  const antelacion = cuando ? evaluarAntelacion(type, fechaEnBogota(cuando), fechaEnBogota(new Date())) : null;
 
   async function createAssembly(e: React.FormEvent) {
     e.preventDefault();
@@ -193,8 +191,12 @@ function AsambleasPage() {
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean);
-    if (!dateStr || agenda.length === 0) {
+    if (!cuando || agenda.length === 0) {
       setFormError("Indica fecha/hora y al menos un punto del orden del día.");
+      return;
+    }
+    if (!location.trim()) {
+      setFormError(modality === "virtual" ? "Indica el enlace de la reunión." : "Indica el lugar de la asamblea.");
       return;
     }
     setCreating(true);
@@ -205,7 +207,7 @@ function AsambleasPage() {
         body: JSON.stringify({
           propertyId,
           type,
-          date: new Date(dateStr).toISOString(),
+          date: cuando.toISOString(),
           modality,
           location: location.trim() || undefined,
           agenda,
@@ -248,7 +250,8 @@ function AsambleasPage() {
       if (res.ok) {
         await load(propertyId);
       } else {
-        setActionError("No se pudo actualizar. Intenta de nuevo.");
+        const d = await res.json().catch(() => ({}));
+        setActionError(d.error || "No se pudo actualizar. Intenta de nuevo.");
       }
     } catch {
       setActionError("Error de red. Intenta de nuevo.");
@@ -263,69 +266,43 @@ function AsambleasPage() {
     setSentOkId(null);
     setBusyId(a.id);
     try {
-      const when = new Date(a.date);
-      const tipoLabel = a.type === "ordinaria" ? "Ordinaria" : "Extraordinaria";
-      const fecha = when.toLocaleDateString("es-CO", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      });
-      const horaStr = when.toLocaleTimeString("es-CO", {
-        hour: "numeric",
-        minute: "2-digit",
-        hour12: true,
-      });
-      const modalidad =
-        a.modality === "mixta"
-          ? "Mixta (presencial y virtual)"
-          : a.modality.charAt(0).toUpperCase() + a.modality.slice(1);
-      const agendaList = (a.agenda || [])
-        .map((item, i) => `${i + 1}. ${item}`)
-        .join("\n");
-      const content = `Estimados propietarios:
-
-Por medio de la presente, y en cumplimiento del artículo 39 de la Ley 675 de 2001, se convoca a la Asamblea General ${tipoLabel} de Copropietarios.
-
-Fecha: ${fecha}
-Hora: ${horaStr}
-Modalidad: ${modalidad}${a.location ? `\n${a.modality === "virtual" ? "Enlace" : "Lugar"}: ${a.location}` : ""}
-
-ORDEN DEL DÍA
-${agendaList}
-
-Quórum: la asamblea sesionará con un número plural de propietarios que represente más del 50% de los coeficientes de copropiedad. De no lograrse, la nueva reunión sesionará el tercer día hábil siguiente a las 8:00 p.m. con cualquier número plural de asistentes (Art. 41, Ley 675).
-
-Quienes no puedan asistir podrán hacerse representar mediante poder escrito.
-
-Agradecemos su puntual asistencia.
-
-Cordialmente,
-La Administración`;
+      const { asunto, contenido } = correoDeConvocatoria({ ...a, agenda: a.agenda || [] });
 
       const res = await fetch("/api/announcements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           propertyId,
-          subject: `Convocatoria: Asamblea General ${tipoLabel} — ${fecha}`,
-          content,
+          subject: asunto,
+          content: contenido,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setActionError(data.error || "No se pudo enviar la convocatoria.");
+        setActionError(
+          res.status === 404 && !data.code
+            ? "El envío por correo usa el módulo Comunicados, que no está abierto para tu cuenta. Imprime la convocatoria y entrégala por otro medio."
+            : data.error || "No se pudo enviar la convocatoria."
+        );
         return;
       }
-      await fetch("/api/assemblies", {
+      const faltan = (data.totalSinSalir || 0) + (data.sinCorreo || 0);
+      setSentOkId(a.id);
+      setSentOkText(
+        `Convocatoria enviada a ${data.sent} ${data.sent === 1 ? "correo" : "correos"}.` +
+          (faltan > 0
+            ? ` ${faltan} ${faltan === 1 ? "unidad quedó" : "unidades quedaron"} sin recibirla (sin correo o con el correo mal escrito): entrégasela por otro medio, porque la ley pide convocar a cada propietario.`
+            : "")
+      );
+      const marca = await fetch("/api/assemblies", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: a.id, action: "mark_convoked" }),
-      });
-      setSentOkId(a.id);
+      }).catch(() => null);
+      if (!marca?.ok) setActionError("La convocatoria salió por correo, pero no quedó marcada. Usa «Marcar enviada»; no la envíes otra vez.");
       await load(propertyId);
     } catch {
-      setActionError("Error de red al enviar.");
+      setActionError("Se perdió la conexión mientras se enviaba. Puede que sí haya salido: revisa «Enviados» en Comunicados antes de repetirla.");
     } finally {
       setBusyId(null);
     }
@@ -375,6 +352,8 @@ La Administración`;
                 items={properties.map((p) => ({ id: p.id, etiqueta: p.name }))}
               />
 
+              <p className="k-apoyo" style={{ margin: "0 0 20px" }}>{QUE_HACE}</p>
+
               {/* Formulario */}
               {showForm && (
                 <form onSubmit={createAssembly} className="as-form">
@@ -405,6 +384,12 @@ La Administración`;
                           <option value="virtual">Virtual</option>
                           <option value="mixta">Mixta</option>
                         </Selector>
+                        {modality !== "presencial" && (
+                          <p className="k-apoyo" style={{ marginTop: 8 }}>
+                            Verifica que tu reglamento lo permita y guarda prueba de quién participó y qué decidió (Art. 42, Ley 675): SOPH.IA no
+                            registra la asistencia ni los votos.
+                          </p>
+                        )}
                       </Campo>
                       <Campo id="as-lugar" etiqueta={modality === "virtual" ? "Enlace de la reunión" : "Lugar"} className="ancho">
                         <Entrada
@@ -421,20 +406,14 @@ La Administración`;
                     </div>
 
                     {/* Comprobación del plazo legal */}
-                    {noticeDays !== null && (
+                    {antelacion && (
                       <div style={{ marginBottom: 18 }}>
                         <Aviso
                           enLinea
                           rol={null}
-                          tipo={noticeWarning ? "aviso" : "ok"}
-                          titulo={noticeDays >= 0 ? `Convocas con ${noticeDays} días de antelación.` : "La fecha seleccionada ya pasó."}
-                          texto={
-                            type === "ordinaria"
-                              ? noticeWarning
-                                ? "La ley exige mínimo 15 días calendario para asamblea ordinaria (Art. 39, Ley 675) — la convocatoria podría ser impugnable."
-                                : "Cumple el mínimo legal de 15 días calendario (Art. 39, Ley 675)."
-                              : undefined
-                          }
+                          tipo={antelacion.nivel === "cumple" || antelacion.nivel === "sin_minimo" ? "ok" : "aviso"}
+                          titulo={antelacion.titulo}
+                          texto={antelacion.texto}
                         />
                       </div>
                     )}
@@ -474,18 +453,16 @@ La Administración`;
                 <Vacio
                   icono={Landmark}
                   titulo="Sin asambleas convocadas en esta propiedad"
-                  texto="La convocatoria valida los plazos de la Ley 675 y los términos del acta se vigilan desde la Bitácora."
+                  texto="La convocatoria revisa la antelación que pide la Ley 675, y los términos del acta se vigilan aquí y en la Bitácora."
                   acciones={!showForm ? <Boton flecha="crea" onClick={() => setShowForm(true)}>Nueva convocatoria</Boton> : undefined}
                 />
               ) : (
                 <ul className="as-lista" aria-label="Asambleas">
                   {assemblies.map((a) => {
-                    const when = new Date(a.date);
-                    const meetingDay = new Date(when.getFullYear(), when.getMonth(), when.getDate());
-                    const actaDue = addBusinessDays(meetingDay, 20);
-                    const impugEnd = new Date(meetingDay);
-                    impugEnd.setMonth(impugEnd.getMonth() + 2);
-                    const past = meetingDay.getTime() < Date.now();
+                    const terminos = terminosDeLaAsamblea(new Date(a.date));
+                    const past = terminos.reunion <= fechaEnBogota(new Date());
+                    // Con cuánta antelación se envió de verdad (no con cuánta se creó): es lo que importa si alguien impugna.
+                    const envio = a.convokedAt ? evaluarAntelacion(a.type, terminos.reunion, fechaEnBogota(new Date(a.convokedAt))) : null;
                     const cancelled = a.status === "cancelada";
                     const meta = TIPO_META[a.type] ?? TIPO_META.ordinaria;
 
@@ -508,8 +485,8 @@ La Administración`;
                           <p className="as-datos">
                             {past ? (
                               <>
-                                Acta: antes del {fmtShort(actaDue)}
-                                {a.actaReadyAt ? " ✓ publicada" : ""} · Impugnación hasta {fmtShort(impugEnd)}
+                                Acta: a más tardar el {fmtShort(terminos.acta)}
+                                {a.actaReadyAt ? " ✓ publicada" : ""} · Impugnación hasta {fmtShort(terminos.impugnacion)} (fechas de referencia)
                               </>
                             ) : (
                               <>
@@ -520,10 +497,18 @@ La Administración`;
                           </p>
                         )}
 
+                        {!cancelled && envio && a.convokedAt && envio.dias >= 0 && (
+                          <p className="as-datos">
+                            Convocatoria marcada como enviada el {fmtShort(fechaEnBogota(new Date(a.convokedAt)))}, con {envio.dias}{" "}
+                            {envio.dias === 1 ? "día" : "días"} de antelación
+                            {envio.nivel === "insuficiente" ? " — menos de los 15 que pide la ley para la ordinaria: podría ser impugnable." : "."}
+                          </p>
+                        )}
+
                         {sentOkId === a.id && (
                           <p className="as-enviada" role="status">
                             <Check aria-hidden="true" focusable="false" />
-                            Convocatoria enviada por correo a las unidades.
+                            {sentOkText}
                           </p>
                         )}
 
@@ -588,7 +573,12 @@ La Administración`;
           </>
         }
       >
-        <p>Consumirá parte de tu cuota mensual de correos.</p>
+        {porEnviar?.convokedAt && <p>Ya figura como enviada: tus propietarios la recibirían otra vez.</p>}
+        <p>
+          Consumirá parte de tu cuota mensual de correos. Sale a los correos del directorio: si en una unidad está el del arrendatario,
+          el propietario no la recibe. La ley pide además adjuntar la relación de quienes adeudan expensas comunes (Art. 39, parágrafo 2):
+          SOPH.IA no la agrega.
+        </p>
       </Modal>
 
       <Modal
@@ -613,7 +603,10 @@ La Administración`;
           </>
         }
       >
-        <p>Sus términos desaparecerán de la Bitácora. Podrás restaurarla después.</p>
+        <p>
+          Sus términos desaparecerán de la Bitácora y podrás restaurarla después. Cancelarla aquí no les avisa a los propietarios: si ya
+          recibieron la convocatoria, infórmales con un comunicado.
+        </p>
       </Modal>
     </div>
   );

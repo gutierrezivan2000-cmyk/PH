@@ -83,9 +83,8 @@ Nombre: [Según información proporcionada o PENDIENTE DE COMPLETAR]
 
 ## REFERENCIA LEGAL
 
-Conforme al Artículo 43 de la Ley 675 de 2001:
-- De toda reunión se levantará un acta firmada por presidente y secretario.
-- Debe indicar: fecha, hora, lugar, forma de convocatoria, quórum verificado, asuntos tratados, proposiciones planteadas, votaciones realizadas y decisiones adoptadas.
+- Asamblea: el artículo 47 de la Ley 675 de 2001 pide acta firmada por presidente y secretario, con tipo de reunión, forma de la convocatoria, orden del día, asistentes con su calidad, unidad y coeficiente, y los votos de cada caso.
+- Consejo de administración: sesiona y decide con la mayoría de sus MIEMBROS, sin coeficientes, salvo que el reglamento pida más (artículo 54). Su acta deja constancia de fecha, hora, lugar, asistentes, quórum, asuntos tratados, votaciones y decisiones.
 
 IMPORTANTE: Responde SOLO con el contenido del Acta en formato Markdown.
 
@@ -119,7 +118,7 @@ ${consolidatedContent}
 
 2. **Extensión proporcional a los datos**: Si la transcripción o resumen es extenso, genera un acta detallada. Si es breve, genera un acta breve pero fiel. NO rellenes con contenido inventado.
 
-3. **Carácter legal**: Esta es un acta conforme a la Ley 675 de 2001, Art. 43. Los datos inventados en un acta constituyen falsedad documental.
+3. **Carácter legal**: El acta es un documento con efectos legales (Ley 675 de 2001). Los datos inventados en un acta constituyen falsedad documental.
 
 4. **Estructura adaptativa**: Sigue la estructura formal de acta pero SOLO desarrolla los puntos documentados en los insumos. No agregues secciones con contenido genérico.
 

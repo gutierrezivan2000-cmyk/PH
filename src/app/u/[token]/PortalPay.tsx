@@ -33,10 +33,11 @@ function loadCheckout(): Promise<void> {
   });
 }
 
-export function PortalPay({ token, balanceText }: { token: string; balanceText: string }) {
+export function PortalPay({ token, balanceText, pruebas = false }: { token: string; balanceText: string; pruebas?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [testMode, setTestMode] = useState(false);
+  // Se avisa ANTES de pagar, no después: el residente no debe creer que quedó al día con un pago de prueba.
+  const [testMode, setTestMode] = useState(pruebas);
 
   async function pay() {
     setError("");

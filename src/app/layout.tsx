@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import "@/components/kit/fuentes";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 
@@ -66,12 +67,6 @@ export default function RootLayout({
   return (
     <html lang="es" className="h-full" data-paleta="calma" suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap"
-          rel="stylesheet"
-        />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

@@ -22,6 +22,7 @@ const METHOD_LABELS: Record<string, string> = {
   efectivo: "Efectivo",
   transferencia: "Transferencia",
   consignacion: "Consignación",
+  online: "en línea",
   otro: "Otro",
 };
 

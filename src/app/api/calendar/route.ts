@@ -10,6 +10,7 @@ import {
   type BuildingFeatures,
   type AssemblyDerivedItem,
 } from "@/lib/compliance";
+import { fechaEnBogota } from "@/lib/dias-habiles";
 import { categoryForKind, defaultTitle, assetDescription } from "@/lib/common-assets";
 import { getProperties, getDemoCommonAssets, DEMO_USER } from "@/lib/demo-store";
 
@@ -107,12 +108,13 @@ export async function GET() {
           where: { propertyId: { in: propIds } },
         });
 
-        // Monthly report auto-completion: any completed generation this month.
+        // Monthly report auto-completion: any completed generation this month (el mes de Bogotá, no el del servidor).
+        const [anio, mes] = fechaEnBogota(today).split("-").map(Number);
         const gens = await db.generation.findMany({
           where: {
             userId,
-            year: today.getFullYear(),
-            month: today.getMonth() + 1,
+            year: anio,
+            month: mes,
             status: "completed",
           },
           select: { propertyId: true },

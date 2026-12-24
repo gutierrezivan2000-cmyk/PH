@@ -7,7 +7,7 @@
  */
 import { AGING_LABELS, agingBucket, computeAgingReport, computeUnitSummary } from "@/lib/cartera";
 import { addBusinessDays, assemblyItems, generateAutoItems, monthlyReportItem, parseFeatures, CATEGORY_LABELS } from "@/lib/compliance";
-import { computeBudgetExecution, sanitizeBudgetItems } from "@/lib/presupuesto";
+import { computeBudgetExecution, saldoDelFondo, sanitizeBudgetItems } from "@/lib/presupuesto";
 import type { ComingSoonKey } from "@/lib/feature-flags";
 import {
   construirBriefing,
@@ -99,7 +99,12 @@ export async function cargarPresupuesto(userId: string, propertyId: string, anio
     where: { propertyId, userId, date: { gte: new Date(anio, 0, 1), lt: new Date(anio + 1, 0, 1) } },
     select: { itemId: true, type: true, amount: true },
   });
-  const e = computeBudgetExecution(sanitizeBudgetItems(presupuesto.items), movimientos);
+  const previo = await db.ledgerEntry.groupBy({
+    by: ["type"],
+    where: { propertyId, userId, type: { in: ["fondo_aporte", "fondo_retiro"] }, date: { lt: new Date(anio, 0, 1) } },
+    _sum: { amount: true },
+  });
+  const e = computeBudgetExecution(sanitizeBudgetItems(presupuesto.items), movimientos, saldoDelFondo(previo));
   return {
     anio,
     ingresos: { presupuestado: e.ingresos.budgeted, ejecutado: e.ingresos.executed },

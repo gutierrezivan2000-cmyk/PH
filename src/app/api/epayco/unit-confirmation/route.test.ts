@@ -159,7 +159,7 @@ describe("confirmación de pago de una unidad con la P_KEY cifrada en la base de
     expect(db.unitPayment.create).not.toHaveBeenCalled();
     expect(db.unitPaymentOrder.updateMany).toHaveBeenCalledWith({
       where: { id: "o1", status: "pending" },
-      data: { status: "needs_review", failReason: "invalid_signature" },
+      data: { status: "needs_review", failReason: "invalid_signature", callbackRef: "R-1" },
     });
   });
 
@@ -187,7 +187,7 @@ describe("confirmación de pago de una unidad con la P_KEY cifrada en la base de
     expect(db.unitPayment.create).not.toHaveBeenCalled();
     expect(db.unitPaymentOrder.updateMany).toHaveBeenCalledWith({
       where: { id: "o1", status: "pending" },
-      data: { status: "needs_review", failReason: "key_unreadable" },
+      data: { status: "needs_review", failReason: "key_unreadable", callbackRef: "R-1" },
     });
     for (const prohibido of [P_KEY, "7731", guardada]) {
       expect(texto).not.toContain(prohibido);
@@ -225,7 +225,9 @@ describe("confirmación de pago de una unidad con la P_KEY cifrada en la base de
     const r = await confirmar(firmar(P_KEY));
 
     expect(await r.json()).toEqual({ received: true, test: true });
-    expect(db.unitPaymentOrder.update.mock.calls[0][0].data).toMatchObject({ status: "test", epaycoRef: "R-1" });
+    const marca = db.unitPaymentOrder.updateMany.mock.calls[0][0];
+    expect(marca.data).toMatchObject({ status: "test", callbackRef: "R-1" });
+    expect(marca.where.status.in).not.toContain("completed"); // un cobro ya acreditado no vuelve atrás
     expect(db.unitPayment.create).not.toHaveBeenCalled();
   });
 });

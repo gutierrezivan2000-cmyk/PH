@@ -15,7 +15,7 @@ export const SUGERENCIAS: Record<AgentId, { titulo: string; prompt: string }[]> 
       prompt: "¿Qué mayoría exige la Ley 675 para aprobar el presupuesto anual en asamblea ordinaria y cómo se calcula el quórum?",
     },
     {
-      titulo: "Sancionar a un copropietario moroso",
+      titulo: "Qué hacer con un copropietario en mora",
       prompt: "¿Qué puede y qué no puede hacer la administración frente a un copropietario en mora? Explícame los límites legales.",
     },
     {

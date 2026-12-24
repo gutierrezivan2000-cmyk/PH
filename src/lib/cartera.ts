@@ -132,28 +132,24 @@ export function computeUnitSummary(
   today: Date
 ): UnitSummary {
   const base = diaBogota(today);
-  let charged = 0;
-  let overdueAmount = 0;
-  let oldestOverdue: number | null = null;
-
-  for (const c of charges) {
-    charged += c.amount;
-    const open = c.amount - c.paidAmount;
-    if (open <= 0) continue;
-    const dueDay = diaBogota(new Date(c.dueDate));
-    if (dueDay < base) {
-      overdueAmount += open;
-      if (oldestOverdue === null || dueDay < oldestOverdue) oldestOverdue = dueDay;
-    }
-  }
-
+  const charged = charges.reduce((s, c) => s + c.amount, 0);
   const balance = charged - paymentsTotal;
 
+  // Lo vencido, cargo por cargo, DESPUÉS de descontar el saldo a favor que aún no está imputado (FIFO, igual que al pagar): así ni
+  // el monto ni los días de mora salen de una cuota que el crédito ya cubre.
+  let overdueAmount = 0;
+  let oldestOverdue: number | null = null;
+  for (const c of pendientesDespuesDelCredito(charges, paymentsTotal)) {
+    const dueDay = diaBogota(new Date(c.dueDate));
+    if (dueDay >= base) continue;
+    overdueAmount += c.pendiente;
+    if (oldestOverdue === null || dueDay < oldestOverdue) oldestOverdue = dueDay;
+  }
+
   // A unit that prepaid (credit) or paid more than its per-charge allocations
-  // reflect must NEVER show as overdue: FIFO only runs at payment time, so a
-  // credit is not yet imputed to charges created later. Cap the overdue amount
-  // by the real balance so mora, aging, intereses and cobranza never contradict
-  // the account balance. (balance <= 0 → nothing overdue at all.)
+  // reflect must NEVER show as overdue. Cap the overdue amount by the real
+  // balance so mora, aging, intereses and cobranza never contradict the
+  // account balance. (balance <= 0 → nothing overdue at all.)
   const cappedOverdue = Math.max(0, Math.min(overdueAmount, balance));
 
   const overdueDays =
@@ -245,6 +241,73 @@ export function interesMora(overdueBase: number, ratePct: number): number {
   return Math.round(overdueBase * (ratePct / 100));
 }
 
+/**
+ * Fecha de corte de los intereses de un mes: el último día de ese mes o, si el mes está en curso, hoy (días de Bogotá).
+ * null si el mes todavía no empieza: no se liquida mora de un mes que no ha pasado.
+ */
+export function corteDeIntereses(anio: number, mes: number, hoy: Date = new Date()): Date | null {
+  const diaDeHoy = diaBogota(hoy);
+  if (Date.UTC(anio, mes - 1, 1) > diaDeHoy) return null;
+  const corte = Math.min(Date.UTC(anio, mes, 0), diaDeHoy);
+  return new Date(corte + 12 * 3600000); // mediodía UTC, como las demás fechas de la cartera: el mismo día en Bogotá
+}
+
+/**
+ * Interés de mora de UNA unidad en un mes, proporcional a los días que cada cuota estuvo vencida dentro de ese mes.
+ *
+ * - `tasaPct` es la tasa mensual: una cuota vencida todo el mes paga la tasa completa; una que venció el día 10 paga desde el 11.
+ *   Cobrarle el mes entero por un solo día de mora pasaría el tope legal (Art. 30, Ley 675).
+ * - Nunca se liquida sobre intereses anteriores (no hay interés sobre interés) ni sobre lo que un saldo a favor ya cubre.
+ */
+export function interesDelMes(
+  cargos: (ChargeLike & { type: string })[],
+  pagosTotal: number,
+  tasaPct: number,
+  anio: number,
+  mes: number,
+  corte: Date
+): number {
+  const diaDeCorte = diaBogota(corte);
+  const finDelMesAnterior = Date.UTC(anio, mes - 1, 0);
+  const diasDelMes = new Date(Date.UTC(anio, mes, 0)).getUTCDate();
+  let baseProporcional = 0;
+  for (const c of pendientesDespuesDelCredito(cargos, pagosTotal)) {
+    if (c.type === "interes") continue;
+    const desde = Math.max(diaBogota(new Date(c.dueDate)), finDelMesAnterior);
+    const dias = Math.round((diaDeCorte - desde) / 86400000);
+    if (dias <= 0) continue;
+    baseProporcional += c.pendiente * Math.min(1, dias / diasDelMes);
+  }
+  return interesMora(baseProporcional, tasaPct);
+}
+
+// ── Montos escritos a mano ──────────────────────────────────────────────────
+
+/**
+ * Pesos escritos o pegados por una persona: «350.000», «$ 1.250.000», «350,000», «350.000,00», «350,000.00», «350000».
+ * El último separador es decimal solo si le siguen una o dos cifras; con tres, es de miles. Los centavos se redondean.
+ * Devuelve null si no se entiende, para pedir el dato otra vez en lugar de guardar otro valor: «350,000» se registraba como $350.
+ */
+export function parseMontoCOP(raw: string): number | null {
+  const t = raw.replace(/^\s*(cop)?\s*\$?/i, "").replace(/\s/g, "");
+  if (/^\d+$/.test(t)) return Number(t);
+  const m = /^(\d{1,3}(?:([.,])\d{3})*|\d+)(?:([.,])(\d{1,2}))?$/.exec(t);
+  if (!m) return null;
+  const [, entero, miles, decimal, centavos] = m;
+  if (miles && decimal === miles) return null; // «1.234.56»: no se sabe qué quiso decir
+  // Un solo tipo de separador de miles: «1.234,567» no es un monto.
+  if (miles && entero.includes(miles === "." ? "," : ".")) return null;
+  const pesos = Number(entero.replace(/[.,]/g, ""));
+  if (centavos && pesos < 1000) return null; // «1.5» o «350.00»: nadie cobra $1,50; seguramente quiso decir otra cosa
+  return Math.round(pesos + (centavos ? Number(`0.${centavos}`) : 0));
+}
+
+/** Porcentaje escrito a mano («1,25», «0.85», «2 %»). Aquí el punto y la coma son decimales. null si no es un número. */
+export function parsePorcentaje(raw: string): number | null {
+  const t = raw.replace(/[%\s]/g, "").replace(",", ".");
+  return /^\d+(\.\d+)?$/.test(t) ? Number(t) : null;
+}
+
 // ── Bulk-import token parsing (units) ───────────────────────────────────────
 
 /**
@@ -259,8 +322,12 @@ export function parseNumericToken(
   const t = raw.trim().replace(/^\$/, "").replace(/\s/g, "");
   if (!t) return null;
   // Colombian thousands format: 1.234.567 (dots) — treat as integer fee.
-  if (/^\d{1,3}(\.\d{3})+$/.test(t)) {
+  if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) {
     return { kind: "fee", value: parseInt(t.replace(/\./g, ""), 10) };
+  }
+  // «350,000» (Excel en inglés): con coma de miles. «1,250» no: ahí la coma es el decimal de un coeficiente.
+  if (/^\d{3}(,\d{3})+$|^\d{1,3}(,\d{3}){2,}$/.test(t)) {
+    return { kind: "fee", value: parseInt(t.replace(/,/g, ""), 10) };
   }
   if (!/^\d+([.,]\d+)?$/.test(t)) return null;
   const value = parseFloat(t.replace(",", "."));
@@ -268,4 +335,32 @@ export function parseNumericToken(
   if (Number.isInteger(value) && value >= 1000) return { kind: "fee", value };
   if (value > 0 && value < 100) return { kind: "coef", value };
   return null;
+}
+
+/** Un celular (3XXXXXXXXX) o fijo nacional (60XXXXXXXX), con o sin +57 y con espacios o guiones. null si no lo es. */
+export function parseTelefono(raw: string): string | null {
+  const d = raw.trim().replace(/^\+/, "").replace(/[\s().-]/g, "");
+  const m = /^(?:57)?(3\d{9}|60\d{8})$/.exec(d);
+  return m ? m[1] : null;
+}
+
+// «0,0125», «1,25» o «1,234»; no «1,350000», que son dos datos (coeficiente 1 y cuota de 350.000).
+const COMA_DECIMAL = /(^|,\s*)(?:(0),(?=\d{1,8}\s*(?:%|,|$))|(\d{1,2}),(?=(?:\d{1,3}|0\d{1,7})\s*(?:%|,|$)))/g;
+
+/**
+ * Parte una línea pegada («Apto 101, María, maria@x.com, 1,25, 350.000») en sus datos. La coma entre dos cifras pegadas es decimal
+ * («1,25»), no un separador: al partir por ella, el coeficiente 1,25 se guardaba como 1. Con tabuladores o punto y coma (copiado de
+ * Excel) un número con coma es siempre un solo dato.
+ */
+export function partirLineaDeUnidad(linea: string): string[] {
+  const partes: string[] = [];
+  for (const tramo of /[;\t]/.test(linea) ? linea.split(/[;\t]/) : [linea]) {
+    if (/^\s*\$?\d+(,\d+)+\s*%?\s*$/.test(tramo) && tramo !== linea) partes.push(tramo);
+    else {
+      // La coma decimal se protege con una marca mientras se parte por las demás.
+      const protegido = tramo.replace(COMA_DECIMAL, (_t, antes: string, cero?: string, entero?: string) => `${antes}${cero ?? entero}\u0001`);
+      partes.push(...protegido.split(",").map((p) => p.replace("\u0001", ",")));
+    }
+  }
+  return partes.map((p) => p.trim().replace(/%$/, "").trim()).filter(Boolean);
 }

@@ -8,9 +8,10 @@ import { computeUnitSummary } from "@/lib/cartera";
 import { registrarEvento } from "@/lib/agentes/eventos";
 import {
   TIPOS_DE_CERTIFICADO,
+  carteraEnUso,
   decidirPazYSalvo,
   validarMotivoDeRevocacion,
-  vigenciaPorDefecto,
+  validarVigencia,
   type TipoDeCertificado,
 } from "@/lib/certificados";
 
@@ -92,21 +93,9 @@ export async function POST(req: NextRequest) {
   if (!recipientName?.trim()) {
     return NextResponse.json({ error: "El nombre del titular es requerido." }, { status: 400 });
   }
-  if (validUntil) {
-    // Real calendar-date validation: reject both non-parsing values
-    // (2026-13-05) and silently-rolling ones (2026-02-31).
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(validUntil);
-    const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
-    if (
-      !m ||
-      !d ||
-      d.getUTCFullYear() !== +m[1] ||
-      d.getUTCMonth() !== +m[2] - 1 ||
-      d.getUTCDate() !== +m[3]
-    ) {
-      return NextResponse.json({ error: "Fecha de validez inválida." }, { status: 400 });
-    }
-  }
+  // Todo certificado vence: si no se indica una fecha, se aplica la vigencia por defecto del tipo.
+  const vigencia = validarVigencia(validUntil, type as TipoDeCertificado);
+  if (!vigencia.ok) return NextResponse.json({ error: vigencia.error }, { status: 400 });
 
   if (IS_DEMO) return NextResponse.json({ ok: true, demo: true }, { status: 201 });
 
@@ -137,7 +126,7 @@ export async function POST(req: NextRequest) {
     // a unit is selected its directory label wins over any stale free text.
     let safeUnitId: string | null = null;
     let label = "";
-    let cartera: { enMora: number; saldo: number } | null = null;
+    let cartera: { enMora: number; saldo: number; enUso: boolean } | null = null;
     const SELECCION_DE_UNIDAD = {
       label: true,
       charges: { select: { amount: true, paidAmount: true, dueDate: true } },
@@ -145,7 +134,7 @@ export async function POST(req: NextRequest) {
     } as const;
     const aCartera = (unit: { charges: { amount: number; paidAmount: number; dueDate: Date }[]; payments: { amount: number }[] }) => {
       const resumen = computeUnitSummary(unit.charges, unit.payments.reduce((s, p) => s + p.amount, 0), new Date());
-      return { enMora: resumen.overdueAmount, saldo: resumen.balance };
+      return { enMora: resumen.overdueAmount, saldo: resumen.balance, enUso: carteraEnUso(unit.charges) };
     };
     if (unitId) {
       const unit = await db.unit.findFirst({ where: { id: unitId, propertyId }, select: SELECCION_DE_UNIDAD });
@@ -199,8 +188,7 @@ export async function POST(req: NextRequest) {
     }
     meta.emitidoEn = new Date().toISOString();
     if (recipientDocument?.trim()) meta.recipientDocument = recipientDocument.trim().slice(0, 30);
-    // Todo certificado vence: si no se indica una fecha, se aplica la vigencia por defecto del tipo.
-    meta.validUntil = validUntil || vigenciaPorDefecto(tipo);
+    meta.validUntil = vigencia.validUntil;
     if (residesSince?.trim()) meta.residesSince = residesSince.trim().slice(0, 100);
     if (note?.trim()) meta.note = note.trim().slice(0, 600);
 

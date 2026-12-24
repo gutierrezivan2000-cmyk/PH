@@ -8,7 +8,7 @@ import {
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
-import { fmtCOP, computeAgingReport } from "@/lib/cartera";
+import { fmtCOP, computeAgingReport, parseMontoCOP, parsePorcentaje } from "@/lib/cartera";
 import { waLink, paymentReminderMessage } from "@/lib/whatsapp";
 import {
   AccionesFila,
@@ -20,6 +20,7 @@ import {
   CabeceraPieza,
   Campo,
   Entrada,
+  ErrorCarga,
   Esqueleto,
   Estado,
   Etiqueta,
@@ -82,6 +83,26 @@ interface RecentPayment {
   receivedAt: string;
 }
 
+/** Un cobro de la unidad elegida, para poder anular uno mal hecho. */
+interface UnitCharge {
+  id: string;
+  concept: string;
+  amount: number;
+  paidAmount: number;
+  dueDate: string;
+}
+
+/** Pago en línea de un residente que no se pudo acreditar solo (ver /api/cartera/pagos-en-linea). */
+interface OnlineOrder {
+  id: string;
+  unitLabel: string;
+  amount: number;
+  reference: string | null;
+  createdAt: string;
+  reason: string;
+  canCredit: boolean;
+}
+
 type PanelId = "" | "causar" | "pago" | "cobro" | "intereses" | "carta";
 
 const MONTHS = [
@@ -95,6 +116,8 @@ const METODOS: Record<string, string> = {
   consignacion: "Consignación",
   otro: "Otro",
 };
+/** «online» lo pone el sistema al acreditar un pago de ePayco: se muestra, pero no se elige al registrar un pago a mano. */
+const NOMBRE_METODO: Record<string, string> = { ...METODOS, online: "Pago en línea" };
 
 /** Las cinco tareas de la cartera, cada una con su icono y su color: se elige una y se abre su formulario. */
 const ACCIONES: Array<{ id: Exclude<PanelId, "">; icono: LucideIcon; tono: Tono; titulo: string; texto: string }> = [
@@ -247,6 +270,12 @@ function CarteraPage() {
   const [units, setUnits] = useState<UnitRow[]>([]);
   const [kpis, setKpis] = useState<CarteraKpis | null>(null);
   const [loading, setLoading] = useState(true);
+  // «No se pudo cargar» no es lo mismo que «no hay nada»: sin distinguirlos, un fallo de red decía que la propiedad no tenía unidades.
+  const [propsError, setPropsError] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  // Propiedad cuya cartera está en pantalla: mientras no sea la elegida se pinta el esqueleto, nunca las cifras de la anterior.
+  const [loadedFor, setLoadedFor] = useState("");
+  const reqSeq = useRef(0);
   const [upgrade, setUpgrade] = useState(false);
   const [panel, setPanel] = useState<PanelId>("");
   // Errores del formulario abierto (los éxitos salen como aviso flotante: avisar()).
@@ -256,6 +285,9 @@ function CarteraPage() {
   // Confirmaciones en un <Modal> (antes window.confirm).
   const [porEliminarPago, setPorEliminarPago] = useState<RecentPayment | null>(null);
   const [porLiquidar, setPorLiquidar] = useState<number | null>(null);
+  const [porAnularCobro, setPorAnularCobro] = useState<UnitCharge | null>(null);
+  const [porAnularMes, setPorAnularMes] = useState<"admin" | "interes" | null>(null);
+  const [porResolver, setPorResolver] = useState<{ orden: OnlineOrder; accion: "credit" | "dismiss" } | null>(null);
   const [porEnviarCarta, setPorEnviarCarta] = useState(false);
 
   // Intereses
@@ -293,26 +325,43 @@ function CarteraPage() {
   const [chAmount, setChAmount] = useState("");
   const [chType, setChType] = useState("extraordinaria");
   const [chDue, setChDue] = useState(todayIso());
+  const [unitCharges, setUnitCharges] = useState<UnitCharge[]>([]);
+
+  // Pagos en línea por revisar
+  const [onlineOrders, setOnlineOrders] = useState<OnlineOrder[]>([]);
 
   const load = useCallback(async (pid: string) => {
     if (!pid) return;
+    const seq = ++reqSeq.current;
+    setLoadError(false);
+    // Aparte y sin esperar: si falla, la cartera se ve igual.
+    fetch(`/api/cartera/pagos-en-linea?propertyId=${pid}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (seq === reqSeq.current && Array.isArray(d?.orders)) setOnlineOrders(d.orders);
+      })
+      .catch(() => {});
     try {
       const res = await fetch(`/api/cartera?propertyId=${pid}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad
       if (res.status === 403 && data.code === "plan_upgrade") {
         setUpgrade(true);
         return;
       }
-      if (res.ok) {
-        setUpgrade(false);
-        setUnits(data.units || []);
-        setKpis(data.kpis || null);
-        if (data.meta?.tasaMora != null) {
-          setRate((prev) => prev || String(data.meta.tasaMora));
-        }
+      if (!res.ok) {
+        setLoadError(true);
+        return;
+      }
+      setUpgrade(false);
+      setUnits(data.units || []);
+      setKpis(data.kpis || null);
+      setLoadedFor(pid);
+      if (data.meta?.tasaMora != null) {
+        setRate((prev) => prev || String(data.meta.tasaMora));
       }
     } catch {
-      // keep
+      if (seq === reqSeq.current) setLoadError(true);
     }
   }, []);
 
@@ -320,12 +369,16 @@ function CarteraPage() {
     fetch("/api/properties")
       .then((r) => r.json())
       .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
+        if (!Array.isArray(data)) {
+          setPropsError(true);
+          return;
+        }
+        if (data.length > 0) {
           setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
           setPropertyId(data[0].id);
         }
       })
-      .catch(() => {})
+      .catch(() => setPropsError(true))
       .finally(() => setLoading(false));
   }, []);
 
@@ -338,6 +391,10 @@ function CarteraPage() {
       setCartaUnit("");
       setCartaSubject("");
       setCartaContent("");
+      setUnits([]);
+      setKpis(null);
+      setOnlineOrders([]);
+      setRate(""); // la tasa guardada es de cada propiedad
       load(propertyId);
     }
   }, [propertyId, load]);
@@ -359,7 +416,7 @@ function CarteraPage() {
                 (a: RecentPayment, b: RecentPayment) =>
                   new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
               )
-              .slice(0, 5)
+              .slice(0, 12)
           );
         }
       })
@@ -368,6 +425,30 @@ function CarteraPage() {
       active = false;
     };
   }, [payUnit, units]);
+
+  // Los cobros de la unidad elegida en «Cobro extra»: es donde se anula uno mal hecho.
+  useEffect(() => {
+    if (!chUnit) {
+      setUnitCharges([]);
+      return;
+    }
+    let active = true;
+    fetch(`/api/cartera/unit/${chUnit}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (active && Array.isArray(data.charges)) {
+          setUnitCharges(
+            [...data.charges]
+              .sort((a: UnitCharge, b: UnitCharge) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime())
+              .slice(0, 24)
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [chUnit, units]);
 
   function irAlPanel() {
     setTimeout(() => document.getElementById("ca-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
@@ -400,6 +481,7 @@ function CarteraPage() {
       const parts = [`${MONTHS[month - 1]} ${year}`];
       if (data.skippedExisting > 0) parts.push(`${data.skippedExisting} ya existían`);
       if (data.skippedNoFee > 0) parts.push(`${data.skippedNoFee} unidades sin cuota configurada`);
+      if (data.creditApplied > 0) parts.push(`${fmtCOP(data.creditApplied)} se cubrieron con saldos a favor`);
       avisar({
         tipo: "ok",
         titulo: `${data.created} ${data.created === 1 ? "cuota causada." : "cuotas causadas."}`,
@@ -416,9 +498,9 @@ function CarteraPage() {
 
   async function registrarPago(e: React.FormEvent) {
     e.preventDefault();
-    const amt = parseInt(payAmount.replace(/[.$\s]/g, ""), 10);
-    if (!payUnit || !Number.isFinite(amt) || amt <= 0) {
-      setError("Selecciona la unidad y un monto válido.");
+    const amt = parseMontoCOP(payAmount);
+    if (!payUnit || !amt) {
+      setError("Selecciona la unidad y escribe el monto en pesos, por ejemplo 350.000.");
       return;
     }
     // La misma clave mientras el pago sea el mismo: si la respuesta se pierde y se reintenta, el servidor no duplica el pago.
@@ -476,9 +558,81 @@ function CarteraPage() {
         await load(propertyId);
         setPayUnit((u) => u); // retrigger recent payments
       } else {
-        const data = await res.json();
-        setError(data.error || "No se pudo eliminar.");
+        const data = await res.json().catch(() => null);
+        setError(data?.error || "No se pudo eliminar.");
       }
+    } catch {
+      setError("Error de red: el pago no se eliminó.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Confirmado en el <Modal> (porAnularCobro).
+  async function anularCobro(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/cartera/charges?id=${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(data?.error || "No se pudo anular el cobro.");
+        return;
+      }
+      avisar({
+        tipo: "ok",
+        titulo: "Cobro anulado.",
+        texto: data?.released > 0 ? `${fmtCOP(data.released)} que ya se habían abonado volvieron a la cuenta de la unidad.` : undefined,
+      });
+      await load(propertyId);
+    } catch {
+      setError("Error de red: el cobro no se anuló.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Confirmado en el <Modal> (porAnularMes): las cuotas o los intereses del mes elegido en el formulario.
+  async function anularMes(tipo: "admin" | "interes") {
+    const [m, y] = tipo === "admin" ? [month, year] : [intMonth, intYear];
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/cartera/causar?propertyId=${propertyId}&type=${tipo}&month=${m}&year=${y}`, { method: "DELETE" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(data?.error || "No se pudo anular el mes.");
+        return;
+      }
+      const que = `${tipo === "admin" ? "cuotas" : "intereses"} de ${MONTHS[m - 1].toLowerCase()} ${y}`;
+      avisar(
+        data.deleted > 0
+          ? { tipo: "ok", titulo: "Mes anulado.", texto: `Se anularon las ${que} en ${plural(data.deleted, "unidad", "unidades")} (${fmtCOP(data.total)}).` }
+          : { tipo: "info", titulo: "No había nada que anular.", texto: `No hay ${que} en esta propiedad.` }
+      );
+      await load(propertyId);
+    } catch {
+      setError("Error de red: no se anuló nada.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Confirmado en el <Modal> (porResolver).
+  async function resolverPagoEnLinea(id: string, accion: "credit" | "dismiss") {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/cartera/pagos-en-linea", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action: accion }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok) avisar({ tipo: "ok", titulo: accion === "credit" ? "Pago acreditado en la cartera." : "Aviso descartado." });
+      else avisar({ tipo: "error", titulo: "No se pudo resolver el pago.", texto: data?.error });
+      await load(propertyId);
+    } catch {
+      avisar({ tipo: "error", titulo: "Error de red.", texto: "El pago sigue por revisar." });
     } finally {
       setBusy(false);
     }
@@ -486,9 +640,9 @@ function CarteraPage() {
 
   async function crearCobro(e: React.FormEvent) {
     e.preventDefault();
-    const amt = parseInt(chAmount.replace(/[.$\s]/g, ""), 10);
-    if (!chUnit || !chConcept.trim() || !Number.isFinite(amt) || amt <= 0) {
-      setError("Completa unidad, concepto y monto.");
+    const amt = parseMontoCOP(chAmount);
+    if (!chUnit || !chConcept.trim() || !amt) {
+      setError("Completa la unidad, el concepto y el monto en pesos, por ejemplo 120.000.");
       return;
     }
     setBusy(true);
@@ -525,8 +679,8 @@ function CarteraPage() {
 
   // Valida la tasa y abre la confirmación; la liquidación real es liquidarIntereses().
   function pedirLiquidacion() {
-    const pct = parseFloat(rate.replace(",", "."));
-    if (!Number.isFinite(pct) || pct <= 0) {
+    const pct = parsePorcentaje(rate);
+    if (!pct) {
       setError("Indica una tasa mensual válida (ej: 2.1).");
       return;
     }
@@ -642,18 +796,31 @@ function CarteraPage() {
   }
 
   async function saveUnitField(unitId: string, field: "monthlyFee" | "coeficiente", raw: string) {
-    const clean = raw.replace(/[.$\s%]/g, "").replace(",", ".");
-    const value = clean === "" ? null : Number(clean);
-    if (value !== null && !Number.isFinite(value)) return;
+    const vacio = raw.trim() === "";
+    // El coeficiente lleva decimales con punto o coma: quitarle los puntos, como a la cuota, guardaba 1.25 como 125.
+    const value = vacio ? null : field === "monthlyFee" ? parseMontoCOP(raw) : parsePorcentaje(raw);
+    if (!vacio && value === null) {
+      avisar({
+        tipo: "error",
+        titulo: field === "monthlyFee" ? "No entendimos esa cuota." : "No entendimos ese coeficiente.",
+        texto: field === "monthlyFee" ? "Escríbela en pesos, por ejemplo 350.000." : "Escríbelo en porcentaje, por ejemplo 1,25.",
+      });
+      return;
+    }
     try {
       const res = await fetch(`/api/properties/${propertyId}/units`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: unitId, [field]: value }),
       });
-      if (res.ok) await load(propertyId);
+      if (res.ok) {
+        await load(propertyId);
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      avisar({ tipo: "error", titulo: "No se guardó el cambio.", texto: data?.error });
     } catch {
-      // silent — the reload keeps state truthful
+      avisar({ tipo: "error", titulo: "No se guardó el cambio.", texto: "Error de red. Inténtalo de nuevo." });
     }
   }
 
@@ -829,7 +996,15 @@ function CarteraPage() {
             />
           )}
 
-          {!loading && !upgrade && properties.length === 0 && (
+          {!loading && propsError && (
+            <ErrorCarga
+              titulo="No pudimos cargar tus copropiedades."
+              texto="Es un problema de conexión; tus datos siguen guardados."
+              acciones={<Boton variante="secundario" onClick={() => window.location.reload()}>Reintentar</Boton>}
+            />
+          )}
+
+          {!loading && !upgrade && !propsError && properties.length === 0 && (
             <Vacio
               titulo="Crea una propiedad primero para gestionar su cartera."
               texto="La cartera se lleva por copropiedad: sus unidades, sus cuotas y sus pagos."
@@ -848,6 +1023,50 @@ function CarteraPage() {
                   items={properties.map((p) => ({ id: p.id, etiqueta: p.name }))}
                 />
               </div>
+
+              {loadError && (
+                <ErrorCarga
+                  titulo="No pudimos cargar la cartera."
+                  texto="Es un problema de conexión, no que la propiedad esté vacía. Tus cobros y pagos siguen guardados."
+                  acciones={<Boton variante="secundario" onClick={() => load(propertyId)}>Reintentar</Boton>}
+                />
+              )}
+              {!loadError && loadedFor !== propertyId && <Esqueleto variante="completo" filas={4} etiquetaAccesible="Cargando la cartera…" />}
+              {loadedFor === propertyId && (
+              <>
+              {/* Pagos en línea que no se pudieron acreditar solos: lo primero que se debe mirar, porque hay plata recibida sin anotar. */}
+              {onlineOrders.length > 0 && (
+                <div className="ca-panel">
+                  <Panel nivel={2} icono={HandCoins} tono="amber" titulo="Pagos en línea por revisar" nota={plural(onlineOrders.length, "pago", "pagos")}>
+                    <p className="ca-nota">
+                      Búscalos por su referencia en tu panel de ePayco. Si el dinero entró, acredítalo aquí (no uses «Registrar pago»: quedaría dos veces). Si no entró, descártalo.
+                    </p>
+                    <div className="ca-recientes">
+                      <ul>
+                        {onlineOrders.map((o) => (
+                          <li key={o.id}>
+                            <span className="f">{fechaCompacta(o.createdAt)}</span>
+                            <b>{fmtCOP(o.amount)}</b>
+                            <span>
+                              {o.unitLabel}{o.reference ? ` · Ref. ${o.reference}` : ""}. {o.reason}
+                            </span>
+                            <AccionesFila>
+                              {o.canCredit && (
+                                <BotonFila icono={HandCoins} tono="green" onClick={() => setPorResolver({ orden: o, accion: "credit" })} aria-label={`Acreditar el pago de ${o.unitLabel}`}>
+                                  Acreditar
+                                </BotonFila>
+                              )}
+                              <BotonFila icono={Trash2} tono="slate" onClick={() => setPorResolver({ orden: o, accion: "dismiss" })} aria-label={`Descartar el pago de ${o.unitLabel}`}>
+                                Descartar
+                              </BotonFila>
+                            </AccionesFila>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </Panel>
+                </div>
+              )}
 
               {/* ¿Qué quieres hacer? — cada tarea con su icono y su color */}
               <div className="ca-acciones">
@@ -922,6 +1141,9 @@ function CarteraPage() {
                         <Boton icono={CalendarPlus} tono="blue" onClick={causar} cargando={busy} textoCargando="Causando…">
                           Causar {MONTHS[month - 1]}
                         </Boton>
+                        <Boton variante="secundario" icono={Trash2} onClick={() => setPorAnularMes("admin")} disabled={busy}>
+                          Anular lo causado
+                        </Boton>
                         <Boton variante="secundario" onClick={cerrarPanel}>Cancelar</Boton>
                       </div>
                     </>
@@ -973,7 +1195,7 @@ function CarteraPage() {
                               <li key={p.id}>
                                 <span className="f">{fechaCompacta(p.receivedAt)}</span>
                                 <b>{fmtCOP(p.amount)}</b>
-                                <span className="m">{METODOS[p.method] ?? p.method}{p.reference ? ` · ${p.reference}` : ""}</span>
+                                <span className="m">{NOMBRE_METODO[p.method] ?? p.method}{p.reference ? ` · ${p.reference}` : ""}</span>
                                 <BotonIcono
                                   etiquetaAccesible={`Eliminar el pago de ${fmtCOP(p.amount)} del ${fechaLarga(p.receivedAt)}`}
                                   tam={40}
@@ -1024,6 +1246,32 @@ function CarteraPage() {
                         </Boton>
                         <Boton variante="secundario" onClick={cerrarPanel}>Cancelar</Boton>
                       </div>
+
+                      {chUnit && unitCharges.length > 0 && (
+                        <div className="ca-recientes">
+                          <h4>Cobros de esta unidad</h4>
+                          <ul>
+                            {unitCharges.map((c) => (
+                              <li key={c.id}>
+                                <span className="f">{fechaCompacta(c.dueDate)}</span>
+                                <b>{fmtCOP(c.amount)}</b>
+                                <span className="m">
+                                  {c.concept}
+                                  {c.paidAmount >= c.amount ? " · pagado" : c.paidAmount > 0 ? ` · abonado ${fmtCOP(c.paidAmount)}` : ""}
+                                </span>
+                                <BotonIcono
+                                  etiquetaAccesible={`Anular el cobro «${c.concept}» de ${fmtCOP(c.amount)}`}
+                                  tam={40}
+                                  sinBorde
+                                  onClick={() => setPorAnularCobro(c)}
+                                >
+                                  <Trash2 />
+                                </BotonIcono>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </form>
                   )}
 
@@ -1035,7 +1283,7 @@ function CarteraPage() {
                           enLinea
                           tipo="info"
                           titulo="Tope legal: 1,5 veces el interés bancario corriente, sin exceder la usura (Art. 30, Ley 675)."
-                          texto="Consulta la tasa certificada por la Superfinanciera para tu mes. Se crea un cobro de interés por cada unidad con saldo vencido, una sola vez por mes y nunca sobre intereses anteriores."
+                          texto="Consulta la tasa certificada por la Superfinanciera para tu mes. Se crea un cobro por cada unidad con saldo vencido, proporcional a los días en mora de ese mes, una sola vez y nunca sobre intereses anteriores. Registra antes los pagos recibidos y liquida al cierre del mes: el mes en curso solo se cobra hasta hoy."
                         />
                       </div>
                       <div className="ca-campos">
@@ -1056,6 +1304,9 @@ function CarteraPage() {
                       <div className="ca-pie">
                         <Boton icono={Percent} tono="orange" onClick={pedirLiquidacion} cargando={busy} textoCargando="Liquidando…">
                           Liquidar intereses
+                        </Boton>
+                        <Boton variante="secundario" icono={Trash2} onClick={() => setPorAnularMes("interes")} disabled={busy}>
+                          Anular los del mes
                         </Boton>
                         <Boton variante="secundario" onClick={cerrarPanel}>Cancelar</Boton>
                       </div>
@@ -1289,6 +1540,8 @@ function CarteraPage() {
                   </div>
                 </Seccion>
               )}
+              </>
+              )}
             </>
           )}
         </Pieza>
@@ -1323,6 +1576,99 @@ function CarteraPage() {
         )}
       </Modal>
 
+      {/* ¿Anular este cobro? */}
+      <Modal
+        abierto={!!porAnularCobro}
+        alCerrar={() => setPorAnularCobro(null)}
+        titulo="¿Anular este cobro?"
+        acciones={
+          <>
+            <Boton variante="secundario" onClick={() => setPorAnularCobro(null)}>Cancelar</Boton>
+            <Boton
+              variante="peligro"
+              lleno
+              onClick={() => {
+                const c = porAnularCobro;
+                setPorAnularCobro(null);
+                if (c) void anularCobro(c.id);
+              }}
+            >
+              Anular cobro
+            </Boton>
+          </>
+        }
+      >
+        {porAnularCobro && (
+          <p>
+            «{porAnularCobro.concept}» por {fmtCOP(porAnularCobro.amount)} dejará de cobrarse.
+            {porAnularCobro.paidAmount > 0
+              ? ` Los pagos no se tocan: los ${fmtCOP(porAnularCobro.paidAmount)} ya abonados pasan a sus otros cobros o quedan como saldo a favor.`
+              : ""}
+          </p>
+        )}
+      </Modal>
+
+      {/* ¿Anular el mes? */}
+      <Modal
+        abierto={porAnularMes !== null}
+        alCerrar={() => setPorAnularMes(null)}
+        titulo={
+          porAnularMes === "interes"
+            ? `¿Anular los intereses de ${MONTHS[intMonth - 1]} ${intYear}?`
+            : `¿Anular las cuotas de ${MONTHS[month - 1]} ${year}?`
+        }
+        acciones={
+          <>
+            <Boton variante="secundario" onClick={() => setPorAnularMes(null)}>Cancelar</Boton>
+            <Boton
+              variante="peligro"
+              lleno
+              onClick={() => {
+                const t = porAnularMes;
+                setPorAnularMes(null);
+                if (t) void anularMes(t);
+              }}
+            >
+              Anular en todas las unidades
+            </Boton>
+          </>
+        }
+      >
+        <p>
+          Se borran {porAnularMes === "interes" ? "los intereses" : "las cuotas de administración"} de ese mes en todas las unidades de {propiedad?.name ?? "la copropiedad"}.
+          Los pagos no se tocan: lo que ya se había abonado pasa a otros cobros o queda como saldo a favor. Después puedes volver a {porAnularMes === "interes" ? "liquidarlos" : "causar el mes"}.
+        </p>
+      </Modal>
+
+      {/* ¿Acreditar o descartar este pago en línea? */}
+      <Modal
+        abierto={!!porResolver}
+        alCerrar={() => setPorResolver(null)}
+        titulo={porResolver?.accion === "credit" ? "¿Acreditar este pago?" : "¿Descartar este aviso?"}
+        acciones={
+          <>
+            <Boton variante="secundario" onClick={() => setPorResolver(null)}>Cancelar</Boton>
+            <Boton
+              onClick={() => {
+                const r = porResolver;
+                setPorResolver(null);
+                if (r) void resolverPagoEnLinea(r.orden.id, r.accion);
+              }}
+            >
+              {porResolver?.accion === "credit" ? "Acreditar pago" : "Descartar"}
+            </Boton>
+          </>
+        }
+      >
+        {porResolver && (
+          <p>
+            {porResolver.accion === "credit"
+              ? `Se abonarán ${fmtCOP(porResolver.orden.amount)} a ${porResolver.orden.unitLabel}. Hazlo solo si ya viste el dinero en tu cuenta de ePayco.`
+              : `El pago de ${fmtCOP(porResolver.orden.amount)} de ${porResolver.orden.unitLabel} saldrá de esta lista sin abonarse. Si ePayco lo confirma después, se acreditará solo.`}
+          </p>
+        )}
+      </Modal>
+
       {/* ¿Liquidar intereses? */}
       <Modal
         abierto={porLiquidar !== null}
@@ -1348,7 +1694,8 @@ function CarteraPage() {
         }
       >
         <p>
-          Se cobrará el {porLiquidar}% mensual sobre los saldos en mora. Se creará un cobro de interés por cada unidad morosa, una sola vez por mes.
+          Se cobrará el {porLiquidar}% mensual sobre los saldos vencidos, proporcional a los días en mora de ese mes. Se creará un cobro de interés por cada unidad morosa, una sola vez por mes.
+          {intMonth === now.getMonth() + 1 && intYear === now.getFullYear() ? " El mes no ha terminado: solo se cobrarán los días hasta hoy." : ""}
         </p>
       </Modal>
 

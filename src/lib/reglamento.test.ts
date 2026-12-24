@@ -7,7 +7,7 @@ const { db, parsers } = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({ db }));
 vi.mock("@/lib/parsers", () => parsers);
 
-import { esLecturaFallida, getReglamentoText } from "./reglamento";
+import { MAX_POR_PREGUNTA, apartesParaPregunta, esLecturaFallida, getReglamentoText } from "./reglamento";
 
 describe("esLecturaFallida: un marcador de error no es el reglamento", () => {
   it("reconoce los marcadores que devuelven los lectores cuando fallan", () => {
@@ -180,5 +180,42 @@ describe("getReglamentoText: de quién es el archivo", () => {
   it("sin documentos devuelve vacío", async () => {
     expect(await getReglamentoText(PROP)).toBe("");
     expect(fetchSimulado).not.toHaveBeenCalled();
+  });
+});
+
+/* ════════════════════════════════════════════════════════════════════
+   Reglamentos largos: que no se pierda lo que está al final
+   ════════════════════════════════════════════════════════════════════ */
+
+describe("reglamento largo (más de lo que cabe en una pregunta)", () => {
+  const relleno = (n: number) => `ARTÍCULO ${n}. De los coeficientes y las expensas comunes.\n${"Los propietarios contribuirán según su coeficiente. ".repeat(25)}`;
+  const MASCOTAS = "ARTÍCULO 171. MASCOTAS. Se permite máximo dos perros por unidad, siempre con correa en zonas comunes.";
+  const largo = [...Array.from({ length: 170 }, (_, i) => relleno(i + 1)), MASCOTAS, ...Array.from({ length: 10 }, (_, i) => relleno(i + 172))].join("\n");
+
+  it("getReglamentoText devuelve también el final (antes cortaba en 45.000 caracteres)", async () => {
+    db.propertyDocument.findMany.mockResolvedValue([fila("d1", propio("a"), { extractedText: largo })]);
+    expect(largo.length).toBeGreaterThan(200_000);
+    expect(await getReglamentoText(PROP)).toContain(MASCOTAS);
+  });
+
+  it("la pregunta encuentra el artículo aunque esté al final, sin tildes, en singular y dentro del tope", () => {
+    for (const q of ["¿Puedo tener una mascota?", "cuantos perros se permiten", "MASCOTAS"]) {
+      const r = apartesParaPregunta(largo, q);
+      expect(r.parcial).toBe(true);
+      expect(r.texto, q).toContain(MASCOTAS);
+      expect(r.texto.length).toBeLessThanOrEqual(MAX_POR_PREGUNTA);
+    }
+  });
+
+  it("si cabe completo va completo; y sin palabras que coincidan entrega el comienzo, marcado como parcial", () => {
+    expect(apartesParaPregunta("ARTÍCULO 1. Hola.", "piscina")).toEqual({ texto: "ARTÍCULO 1. Hola.", parcial: false });
+    const r = apartesParaPregunta(largo, "xilófono");
+    expect(r.parcial).toBe(true);
+    expect(r.texto.startsWith("ARTÍCULO 1.")).toBe(true);
+  });
+
+  it("un texto sin saltos de línea también se puede partir", () => {
+    const sinSaltos = `${"palabra ".repeat(20_000)}la piscina abre a las nueve${" palabra".repeat(5_000)}`;
+    expect(apartesParaPregunta(sinSaltos, "horario de la piscina").texto).toContain("la piscina abre a las nueve");
   });
 });

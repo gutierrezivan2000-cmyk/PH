@@ -5,6 +5,11 @@
 // and related norms). The API layer merges these with ComplianceRecord rows
 // (done/dismissed marks + custom items) and with Generation data (monthly
 // report status).
+//
+// Las fechas se calculan con el calendario de Bogotá (lib/dias-habiles) y no con la zona del servidor: en producción el servidor
+// corre en UTC y una asamblea de las 7 p. m. allá ya es «mañana», así que todos sus términos salían corridos un día.
+
+import { diasEntre, fechaEnBogota, sumarDias, sumarDiasHabiles, sumarMeses } from "@/lib/dias-habiles";
 
 export interface BuildingFeatures {
   ascensor?: boolean;
@@ -56,12 +61,9 @@ function lastDayOfMonth(y: number, m: number): number {
   return new Date(y, m, 0).getDate();
 }
 
-/** Days from `from` (today) to the ISO date. Negative = overdue. */
+/** Días calendario desde el instante `from` (su fecha en Bogotá) hasta la fecha. Negativo = vencida. */
 export function daysUntil(dueDate: string, from: Date): number {
-  const [y, m, d] = dueDate.split("-").map(Number);
-  const due = new Date(y, m - 1, d);
-  const base = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-  return Math.round((due.getTime() - base.getTime()) / 86400000);
+  return diasEntre(fechaEnBogota(from), dueDate);
 }
 
 const WINDOW_PAST_DAYS = 180; // keep overdue items visible for 6 months
@@ -78,15 +80,17 @@ export function generateAutoItems(
 ): AutoItem[] {
   const f = features || {};
   const items: AutoItem[] = [];
-  const years = [today.getFullYear() - 1, today.getFullYear(), today.getFullYear() + 1];
+  const anio = Number(fechaEnBogota(today).slice(0, 4));
+  const years = [anio - 1, anio, anio + 1];
 
   for (const y of years) {
-    // Asamblea ordinaria — dentro de los 3 primeros meses del año (Art. 39, Ley 675).
+    // Asamblea ordinaria — en la fecha del reglamento o, si no la fija, en los 3 meses siguientes al cierre del período
+    // presupuestal (Art. 39, Ley 675): el 31 de marzo cuando el período es el año calendario, que es lo usual.
     items.push({
       key: `asamblea-${y}`,
       title: `Asamblea ordinaria ${y}`,
       description:
-        "Celebrar la asamblea general ordinaria dentro de los tres (3) primeros meses del año (Art. 39, Ley 675 de 2001). La convocatoria debe enviarse con mínimo 15 días calendario de antelación.",
+        "Celebrar la asamblea general ordinaria en la fecha que fije el reglamento o, si no la fija, dentro de los tres (3) meses siguientes al cierre del período presupuestal (Art. 39, Ley 675 de 2001). La convocatoria debe enviarse con mínimo 15 días calendario de antelación.",
       category: "legal",
       dueDate: iso(y, 3, 31),
     });
@@ -101,12 +105,24 @@ export function generateAutoItems(
       dueDate: iso(y, 12, 15),
     });
 
+    // Lavado de tanques: casi todos los edificios tienen; el que no, descarta la obligación una vez.
+    for (const [semestre, mes, dia, nombre] of [["s1", 6, 30, "1er"], ["s2", 12, 31, "2do"]] as const) {
+      items.push({
+        key: `tanques-${y}-${semestre}`,
+        title: `Lavado de tanques de agua (${nombre} semestre ${y})`,
+        description:
+          "Lavar y desinfectar los tanques de agua potable al menos cada seis meses (Decreto 1575 de 2007, art. 10). Guarda el certificado de quien lo hace. Si tu copropiedad no tiene tanques, descarta esta obligación.",
+        category: "mantenimiento",
+        dueDate: iso(y, mes, dia),
+      });
+    }
+
     if (f.ascensor) {
       items.push({
         key: `ascensor-${y}`,
         title: `Certificación de ascensores ${y}`,
         description:
-          "Inspección y certificación anual de ascensores por organismo acreditado (NTC 5926 y norma local aplicable).",
+          "Inspección y certificación anual de ascensores por un organismo acreditado (NTC 5926). La exigen normas locales, como las de Bogotá: confirma la de tu municipio.",
         category: "mantenimiento",
         dueDate: iso(y, 12, 31),
       });
@@ -117,7 +133,7 @@ export function generateAutoItems(
         key: `piscina-${y}`,
         title: `Cumplimiento normativo de piscina ${y}`,
         description:
-          "Verificar cumplimiento de la Ley 1209 de 2008 (seguridad en piscinas): certificado, dispositivos de seguridad, personal y registros al día.",
+          "Verificar el cumplimiento de la Ley 1209 de 2008 (seguridad en piscinas): concepto o certificado, dispositivos de seguridad, personal y registros al día. Las normas técnicas cambiaron en 2026: confirma con la secretaría de salud los ajustes que te aplican.",
         category: "mantenimiento",
         dueDate: iso(y, 12, 31),
       });
@@ -149,7 +165,7 @@ export function generateAutoItems(
         key: `sgsst-${y}`,
         title: `Autoevaluación SG-SST ${y}`,
         description:
-          "Realizar la autoevaluación anual del Sistema de Gestión de Seguridad y Salud en el Trabajo (Resolución 0312 de 2019 / Decreto 1072 de 2015) para empleados directos de la copropiedad.",
+          "Realizar la autoevaluación anual del Sistema de Gestión de Seguridad y Salud en el Trabajo (Resolución 0312 de 2019 / Decreto 1072 de 2015) de la copropiedad. También aplica a quien contrata personal de forma civil o comercial.",
         category: "sgsst",
         dueDate: iso(y, 12, 31),
       });
@@ -184,9 +200,8 @@ export function generateAutoItems(
  * API when a completed Generation exists for (property, month, year).
  */
 export function monthlyReportItem(today: Date): AutoItem {
-  const y = today.getFullYear();
-  const m = today.getMonth() + 1;
-  const monthName = today.toLocaleDateString("es-CO", { month: "long" });
+  const [y, m] = fechaEnBogota(today).split("-").map(Number);
+  const monthName = today.toLocaleDateString("es-CO", { month: "long", timeZone: "America/Bogota" });
   return {
     key: `informe-${y}-${m}`,
     title: `Informe de gestión de ${monthName}`,
@@ -199,22 +214,63 @@ export function monthlyReportItem(today: Date): AutoItem {
 
 // ── Assembly-derived deadlines (Ley 675) ────────────────────────────────────
 
-/** Add n business days (Mon–Fri) to a date. Ignores Colombian holidays, which
- *  makes the computed deadline slightly EARLIER than the legal one — a
- *  conservative reminder, never a late one. */
+/**
+ * El instante en que TERMINA el n-ésimo día hábil (hora de Bogotá, con los festivos de Colombia) contado desde el día siguiente a
+ * `from`. Sirve para comparar con «ahora»: el propio día del vencimiento todavía no está vencido.
+ */
 export function addBusinessDays(from: Date, n: number): Date {
-  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-  let remaining = n;
-  while (remaining > 0) {
-    d.setDate(d.getDate() + 1);
-    const day = d.getDay();
-    if (day !== 0 && day !== 6) remaining--;
-  }
-  return d;
+  const vence = sumarDiasHabiles(fechaEnBogota(from), n);
+  return new Date(Date.parse(`${sumarDias(vence, 1)}T05:00:00.000Z`) - 1);
 }
 
-function toIso(d: Date): string {
-  return iso(d.getFullYear(), d.getMonth() + 1, d.getDate());
+/** Antelación mínima de la convocatoria a asamblea ORDINARIA, en días calendario (Art. 39, Ley 675 de 2001). */
+export const DIAS_DE_ANTELACION = 15;
+
+export type Antelacion = {
+  /** Días calendario entre el envío y la reunión. */
+  dias: number;
+  nivel: "pasada" | "insuficiente" | "justa" | "cumple" | "sin_minimo";
+  titulo: string;
+  texto: string;
+};
+
+/**
+ * ¿Alcanza la antelación de la convocatoria? `envio` y `reunion` son fechas de Bogotá (AAAA-MM-DD).
+ * La ley pide «no inferior a quince (15) días calendario» para la ordinaria y no fija un mínimo para la extraordinaria. Con 15 días
+ * exactos se avisa: hay quienes no cuentan ni el día del envío ni el de la reunión, y así quedarían 14.
+ */
+export function evaluarAntelacion(tipo: string, reunion: string, envio: string): Antelacion {
+  const dias = diasEntre(envio, reunion);
+  const titulo = dias < 0 ? "La fecha seleccionada ya pasó." : `Convocas con ${dias} ${dias === 1 ? "día" : "días"} de antelación.`;
+  if (dias < 0) {
+    return { dias, nivel: "pasada", titulo, texto: "Úsala solo para dejar registrada una asamblea que ya se hizo y vigilar los términos de su acta." };
+  }
+  if (tipo !== "ordinaria") {
+    return {
+      dias,
+      nivel: "sin_minimo",
+      titulo,
+      texto: "La Ley 675 no fija un mínimo para la asamblea extraordinaria: revisa el plazo que diga tu reglamento. Solo se puede decidir sobre lo que esté en el orden del día (Art. 39).",
+    };
+  }
+  if (dias < DIAS_DE_ANTELACION) {
+    return { dias, nivel: "insuficiente", titulo, texto: "La ley exige mínimo 15 días calendario para la asamblea ordinaria (Art. 39, Ley 675): la convocatoria podría ser impugnable." };
+  }
+  if (dias === DIAS_DE_ANTELACION) {
+    return { dias, nivel: "justa", titulo, texto: "Estás justo en el mínimo de 15 días calendario (Art. 39, Ley 675). Hay quienes no cuentan el día del envío ni el de la reunión: si puedes, deja al menos un día más." };
+  }
+  return { dias, nivel: "cumple", titulo, texto: "Si la envías hoy, cumple el mínimo legal de 15 días calendario (Art. 39, Ley 675)." };
+}
+
+/** Fecha de la reunión de segunda convocatoria: tercer día hábil siguiente al de la inicial (Art. 41, Ley 675), salvo el reglamento. */
+export function fechaDeSegundaConvocatoria(reunion: string): string {
+  return sumarDiasHabiles(reunion, 3);
+}
+
+/** Los términos que corren desde la reunión: publicar el acta (Art. 47) y fin de la ventana de impugnación. */
+export function terminosDeLaAsamblea(date: Date): { reunion: string; acta: string; impugnacion: string } {
+  const reunion = fechaEnBogota(date);
+  return { reunion, acta: sumarDiasHabiles(reunion, 20), impugnacion: sumarMeses(reunion, 2) };
 }
 
 export interface AssemblyLike {
@@ -232,53 +288,49 @@ export interface AssemblyDerivedItem extends AutoItem {
 }
 
 /** Legal deadlines derived from an assembly (skips cancelled ones):
- *  - ordinaria: enviar convocatoria ≥15 días calendario antes (Art. 39).
+ *  - ordinaria: enviar convocatoria ≥15 días calendario antes (Art. 39); la fecha deja un día de margen.
  *  - acta disponible dentro de los 20 días hábiles siguientes (Art. 47).
- *  - ventana de impugnación: 2 meses desde la reunión (Art. 49). */
+ *  - ventana de impugnación: 2 meses desde la reunión (Art. 49, Ley 675; Art. 382, Código General del Proceso). */
 export function assemblyItems(a: AssemblyLike, today: Date): AssemblyDerivedItem[] {
   if (a.status === "cancelada") return [];
   const items: AssemblyDerivedItem[] = [];
-  const meetingDay = new Date(a.date.getFullYear(), a.date.getMonth(), a.date.getDate());
-  const dateLabel = meetingDay.toLocaleDateString("es-CO", {
+  const { reunion, acta, impugnacion } = terminosDeLaAsamblea(a.date);
+  const dateLabel = a.date.toLocaleDateString("es-CO", {
     day: "numeric",
     month: "long",
+    timeZone: "America/Bogota",
   });
 
   if (a.type === "ordinaria") {
-    const convDue = new Date(meetingDay);
-    convDue.setDate(convDue.getDate() - 15);
     items.push({
       key: `asamblea-conv-${a.id}`,
       title: `Enviar convocatoria (asamblea del ${dateLabel})`,
       description:
-        "La convocatoria a asamblea ordinaria debe enviarse con una antelación no inferior a 15 días calendario (Art. 39, Ley 675 de 2001).",
+        "La convocatoria a asamblea ordinaria debe enviarse con una antelación no inferior a 15 días calendario (Art. 39, Ley 675 de 2001). Esta fecha deja un día de margen, porque hay quienes no cuentan el día del envío ni el de la reunión.",
       category: "asamblea",
-      dueDate: toIso(convDue),
+      dueDate: sumarDias(reunion, -(DIAS_DE_ANTELACION + 1)),
       autoDone: !!a.convokedAt,
     });
   }
 
-  const meetingPassed = meetingDay.getTime() <= today.getTime();
-  if (meetingPassed || a.status === "realizada") {
+  if (reunion <= fechaEnBogota(today) || a.status === "realizada") {
     items.push({
       key: `asamblea-acta-${a.id}`,
       title: `Publicar acta (asamblea del ${dateLabel})`,
       description:
         "El acta debe estar disponible para los propietarios dentro de los 20 días hábiles siguientes a la reunión (Art. 47, Ley 675 de 2001).",
       category: "asamblea",
-      dueDate: toIso(addBusinessDays(meetingDay, 20)),
+      dueDate: acta,
       autoDone: !!a.actaReadyAt,
     });
 
-    const impugEnd = new Date(meetingDay);
-    impugEnd.setMonth(impugEnd.getMonth() + 2);
     items.push({
       key: `asamblea-impug-${a.id}`,
       title: `Fin de ventana de impugnación (asamblea del ${dateLabel})`,
       description:
-        "Las decisiones de la asamblea pueden impugnarse judicialmente dentro de los 2 meses siguientes (Art. 49, Ley 675 de 2001). Conserva acta, convocatoria y listado de asistencia.",
+        "Las decisiones de la asamblea pueden impugnarse judicialmente dentro de los 2 meses siguientes (Art. 49, Ley 675 de 2001, y Art. 382, Código General del Proceso). Es una fecha de referencia. Conserva acta, convocatoria y listado de asistencia.",
       category: "asamblea",
-      dueDate: toIso(impugEnd),
+      dueDate: impugnacion,
       autoDone: false,
     });
   }

@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  Building2, ChevronDown, CircleCheck, Files, Home, Inbox, LoaderCircle, Lock, MessageSquareText, RotateCcw, User,
+  AlarmClock, Building2, ChevronDown, CircleCheck, Files, Home, Inbox, LoaderCircle, Lock, MessageSquareText, RotateCcw, User,
   type LucideIcon,
 } from "lucide-react";
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
+import { correoEnTexto } from "@/lib/correos";
+import { NOTA_DEL_PLAZO, textoDelPlazo, type PlazoDePqrs } from "@/lib/pqrs";
 import {
   Aviso,
   Boton,
@@ -44,7 +46,12 @@ interface Pqrs {
   createdAt: string;
   messages: PqrsMessage[];
   property?: { name: string };
+  /** Plazo de referencia para responder; null si ya está resuelta o cerrada. */
+  plazo?: PlazoDePqrs | null;
 }
+
+/** El plazo con su color: a tiempo gris · por vencer ámbar · vencida rojo. */
+const TONO_DEL_PLAZO: Record<PlazoDePqrs["estado"], Tono> = { a_tiempo: "slate", por_vencer: "amber", vencida: "red" };
 
 /** Cada tipo de solicitud con su color: petición azul · queja naranja · reclamo rojo · sugerencia verde. */
 const TYPE_META: Record<string, { label: string; tono: Tono }> = {
@@ -164,15 +171,27 @@ function PqrsInboxPage() {
         setMsg({ ok: false, text: data.error || "No se pudo actualizar." });
         return;
       }
-      setMsg({ ok: true, text: data.notified ? "Respuesta enviada y notificada por correo." : "Actualizado." });
+      setMsg({
+        ok: true,
+        text: data.repetida
+          ? "Esa misma respuesta ya había quedado guardada: no se envió dos veces."
+          : data.notified
+            ? "Respuesta enviada y notificada por correo."
+            : opts.reply
+              ? `Respuesta guardada. ${data.motivoSinAviso || "El residente la verá en su portal (no se le envió correo)."}`
+              : "Estado actualizado.",
+      });
       setReply("");
       await load(filter);
+    } catch {
+      setMsg({ ok: false, text: "Se perdió la conexión. Recarga la página y revisa si tu respuesta quedó guardada antes de repetirla." });
     } finally {
       setBusy(false);
     }
   }
 
   const pending = (counts.radicado || 0) + (counts.en_proceso || 0);
+  const vencidas = list.filter((p) => p.plazo?.estado === "vencida").length;
 
   return (
     <div>
@@ -231,7 +250,15 @@ function PqrsInboxPage() {
                     {pending} {pending === 1 ? "pendiente" : "pendientes"}
                   </Etiqueta>
                 )}
+                {vencidas > 0 && (
+                  <Etiqueta icono={AlarmClock} tono="red">
+                    {vencidas} {vencidas === 1 ? "vencida" : "vencidas"}
+                  </Etiqueta>
+                )}
               </div>
+              {list.some((p) => p.plazo) && (
+                <p className="k-apoyo" style={{ margin: "0 0 16px" }}>{NOTA_DEL_PLAZO}</p>
+              )}
 
               {msg && (
                 <div style={{ marginBottom: 16 }}>
@@ -252,7 +279,7 @@ function PqrsInboxPage() {
                     const st = STATUS_META[p.status] || STATUS_META.radicado;
                     const tipo = TYPE_META[p.type] || { label: p.type, tono: "slate" as Tono };
                     const isOpen = expanded === p.id;
-                    const correo = p.residentContact && /[^@\s]+@[^@\s]+\.[^@\s]+/.test(p.residentContact);
+                    const correo = correoEnTexto(p.residentContact);
                     return (
                       <li key={p.id} className={unir("pq-item", isOpen && "abierta")} data-h={st.tono}>
                         <button
@@ -277,6 +304,9 @@ function PqrsInboxPage() {
                                 <span><Home aria-hidden="true" focusable="false" />{p.unitLabel}</span>
                               )}
                               <span>{fecha(p.createdAt)}</span>
+                              {p.plazo && (
+                                <Etiqueta icono={AlarmClock} tono={TONO_DEL_PLAZO[p.plazo.estado]}>{textoDelPlazo(p.plazo)}</Etiqueta>
+                              )}
                             </span>
                           </span>
                           <Etiqueta icono={st.icono} tono={st.tono}>{st.label}</Etiqueta>
@@ -320,13 +350,16 @@ function PqrsInboxPage() {
                                   herramientas={
                                     correo ? (
                                       <Casilla
-                                        etiqueta="Notificar por correo"
+                                        etiqueta={`Avisarle por correo a ${correo}`}
                                         checked={notify}
                                         onChange={(e) => setNotify(e.target.checked)}
                                       />
                                     ) : undefined
                                   }
                                 />
+                                {!correo && (
+                                  <p className="k-apoyo">El residente no dejó un correo: verá tu respuesta cuando abra su portal.</p>
+                                )}
                                 <div className="pq-estados">
                                   <span>Cambiar estado:</span>
                                   {["en_proceso", "resuelto", "cerrado"].filter((s) => s !== p.status).map((s) => (

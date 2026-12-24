@@ -154,6 +154,8 @@ export default function ResidentesPage() {
   // La llave guardada ya no se puede leer (cambió la clave de cifrado del servidor): hay que volver a ingresarla.
   const [payKeyIlegible, setPayKeyIlegible] = useState(false);
   const [payTest, setPayTest] = useState(true);
+  // El modo que rige hoy en el portal (el guardado), no el de la casilla que se está editando.
+  const [payTestGuardado, setPayTestGuardado] = useState(true);
   const [paySaving, setPaySaving] = useState(false);
   // Solo presentación: mientras no llega (o si falla) /api/pagos/config no se afirma «Sin configurar».
   const [payConsulta, setPayConsulta] = useState<"cargando" | "lista" | "error">("cargando");
@@ -183,6 +185,7 @@ export default function ResidentesPage() {
           setPayKeyGuardada(!!d.pKeyConfigured);
           setPayKeyIlegible(!!d.pKeyIlegible);
           setPayTest(d.test !== false);
+          setPayTestGuardado(d.test !== false);
           setPayConsulta("lista");
         } else {
           setPayConsulta("error");
@@ -200,12 +203,16 @@ export default function ResidentesPage() {
         body: JSON.stringify({ publicKey: payPublicKey, pCustId: payCustId, pKey: payKey, test: payTest }),
       });
       if (res.ok) {
+        setPayConsulta("lista");
         setMsg({
           ok: true,
           text: !carteraAbierta
             ? "Pago en línea configurado. Se activará en el portal cuando Cartera esté disponible."
-            : "Pago en línea configurado. Los residentes con saldo ya pueden pagar desde su portal.",
+            : payTest
+              ? "Pago en línea guardado en modo de pruebas. No se cobra dinero real ni se abona a la cartera: cuando termines de probar, desactiva «Modo de pruebas»."
+              : "Pago en línea configurado. Los residentes con saldo ya pueden pagar desde su portal.",
         });
+        setPayTestGuardado(payTest);
         const llaveNueva = !!payKey.trim();
         setPayConfigured(!!(payPublicKey && payCustId && (llaveNueva || (payKeyGuardada && !payKeyIlegible))));
         if (llaveNueva) {
@@ -958,7 +965,9 @@ export default function ResidentesPage() {
                                   // estado de cuenta, hoy pausada con Cartera: decir que
                                   // "ya pueden pagar" sería falso.
                                   ? "Se activará cuando Cartera esté disponible."
-                                  : "Los residentes con saldo pueden pagar desde su portal."
+                                  : payTestGuardado
+                                    ? "Está en modo de pruebas: los pagos del portal no cobran dinero real ni se abonan a la cartera."
+                                    : "Los residentes con saldo pueden pagar desde su portal."
                                 : payConsulta === "error"
                                   ? "No pudimos consultar la configuración de pago."
                                   : payKeyIlegible
@@ -1050,7 +1059,7 @@ export default function ResidentesPage() {
         }
       >
         <Campo id="res-lineas" etiqueta="Una unidad por línea"
-          ayuda="Unidad, nombre, correo y teléfono separados por comas; puedes dejar fuera lo que no tengas.">
+          ayuda="Unidad, nombre, correo, teléfono, coeficiente y cuota separados por comas; puedes dejar fuera lo que no tengas.">
           <AreaTexto
             id="res-lineas"
             data-autofocus

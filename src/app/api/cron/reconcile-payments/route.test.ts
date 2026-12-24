@@ -1,24 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { db, verify, applyFifo } = vi.hoisted(() => ({
+const { db, verify, applyFifo, registrar } = vi.hoisted(() => ({
   db: {
     unitPaymentOrder: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     unitPayment: { create: vi.fn() },
+    user: { findUnique: vi.fn() },
+    unit: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
   verify: vi.fn(),
   applyFifo: vi.fn(),
+  registrar: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ db }));
 vi.mock("@/lib/epayco", () => ({ verifyTransaction: verify }));
-vi.mock("@/lib/cartera", () => ({ applyPaymentFifoTx: applyFifo }));
+vi.mock("@/lib/cartera", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/cartera")>()), applyPaymentFifoTx: applyFifo }));
+vi.mock("@/lib/agentes/eventos", () => ({ registrarEvento: registrar }));
 vi.mock("@/lib/ensure-admin-schema", () => ({ ensureAdminSchema: async () => {} }));
 
 import { GET } from "./route";
 
 const req = () =>
   new Request("http://x/api/cron/reconcile-payments", { headers: { authorization: "Bearer sec" } }) as never;
-const orden = (id: string) => ({ id, ref: `ref-${id}`, userId: "u1", propertyId: "p1", unitId: "un1", amount: 100_000, test: false });
+const orden = (id: string) => ({ id, ref: `ref-${id}`, userId: "u1", propertyId: "p1", unitId: "un1", amount: 100_000, status: "pending", test: false, callbackRef: null, respuestaRef: null });
+const COMERCIO = "98765";
 
 beforeEach(() => {
   vi.stubEnv("CRON_SECRET", "sec");
@@ -27,6 +32,9 @@ beforeEach(() => {
   db.$transaction.mockReset();
   verify.mockReset();
   applyFifo.mockReset();
+  registrar.mockReset();
+  db.user.findUnique.mockReset().mockResolvedValue({ epaycoPCustId: COMERCIO });
+  db.unit.findUnique.mockReset().mockResolvedValue({ label: "Apto 1" });
   db.unitPaymentOrder.updateMany.mockResolvedValue({ count: 0 });
   db.unitPaymentOrder.update.mockResolvedValue({});
   db.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<void>) =>
@@ -51,7 +59,7 @@ describe("GET reconcile-payments", () => {
     db.unitPaymentOrder.findMany.mockResolvedValueOnce(abandonadas).mockResolvedValueOnce([pagada]);
     verify.mockImplementation(async (ref: string) =>
       ref === "ref-pagada"
-        ? { success: true, status: "ok", data: { x_cod_response: "1", x_amount: "100000", x_ref_payco: "EP1", x_id_invoice: ref } }
+        ? { success: true, status: "ok", data: { x_cod_response: "1", x_amount: "100000", x_ref_payco: "EP1", x_id_invoice: ref, x_cust_id_cliente: COMERCIO } }
         : { success: false, status: "error", data: null }
     );
     const r = await GET(req());
@@ -68,7 +76,7 @@ describe("GET reconcile-payments", () => {
     verify.mockImplementation((ref: string) =>
       ref === "ref-lenta"
         ? new Promise(() => {})
-        : Promise.resolve({ success: true, status: "ok", data: { x_cod_response: "1", x_amount: "100000", x_ref_payco: "EP2", x_id_invoice: ref } })
+        : Promise.resolve({ success: true, status: "ok", data: { x_cod_response: "1", x_amount: "100000", x_ref_payco: "EP2", x_id_invoice: ref, x_cust_id_cliente: COMERCIO } })
     );
     const p = GET(req());
     await vi.advanceTimersByTimeAsync(9_000);

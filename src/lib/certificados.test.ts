@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseUrlPublica, decidirPazYSalvo, estaVencido, hoyEnBogota, validarMotivoDeRevocacion, vigenciaPorDefecto } from "./certificados";
+import { baseUrlPublica, carteraEnUso, decidirPazYSalvo, estaVencido, hoyEnBogota, validarMotivoDeRevocacion, validarVigencia, vigenciaPorDefecto } from "./certificados";
 
 describe("decidirPazYSalvo", () => {
   it("no se emite si la cartera dice que la unidad tiene valores vencidos", () => {
@@ -22,6 +22,39 @@ describe("decidirPazYSalvo", () => {
   it("sin unidad del directorio hay que declarar que se verificó; con la declaración queda como «declarado»", () => {
     expect(decidirPazYSalvo({ cartera: null, confirmaAlDia: false })).toMatchObject({ ok: false, codigo: "falta_confirmacion" });
     expect(decidirPazYSalvo({ cartera: null, confirmaAlDia: true })).toEqual({ ok: true, verificacion: { origen: "declarado" } });
+  });
+});
+
+describe("cartera sin uso: un saldo de $0 no prueba nada", () => {
+  const ahora = new Date("2026-12-23T15:00:00Z");
+  it("sin cobros o con el último de hace meses no está en uso", () => {
+    expect(carteraEnUso([], ahora)).toBe(false);
+    expect(carteraEnUso([{ dueDate: "2026-06-10T00:00:00Z" }], ahora)).toBe(false);
+    expect(carteraEnUso([{ dueDate: "2026-06-10T00:00:00Z" }, { dueDate: "2026-12-10T00:00:00Z" }], ahora)).toBe(true);
+    expect(carteraEnUso([{ dueDate: "2027-01-10T00:00:00Z" }], ahora)).toBe(true); // ya causado, aún no vence
+  });
+  it("el paz y salvo pide la declaración y queda como «declarado», nunca como verificado con la cartera", () => {
+    const cartera = { enMora: 0, saldo: 0, enUso: false };
+    expect(decidirPazYSalvo({ cartera, confirmaAlDia: false })).toMatchObject({ ok: false, codigo: "falta_confirmacion" });
+    expect(decidirPazYSalvo({ cartera, confirmaAlDia: true })).toEqual({ ok: true, verificacion: { origen: "declarado" } });
+  });
+  it("una deuda vieja sigue bloqueando aunque la cartera ya no se use y aunque se declare lo contrario", () => {
+    expect(decidirPazYSalvo({ cartera: { enMora: 90_000, saldo: 90_000, enUso: false }, confirmaAlDia: true })).toMatchObject({ ok: false, codigo: "saldo_pendiente" });
+  });
+});
+
+describe("validarVigencia", () => {
+  const ahora = new Date("2026-12-24T01:00:00Z"); // 23 de diciembre, 8 p. m. en Bogotá
+  it("vacía usa la vigencia por defecto y hoy mismo vale", () => {
+    expect(validarVigencia(undefined, "paz_y_salvo", ahora)).toEqual({ ok: true, validUntil: "2027-01-22" });
+    expect(validarVigencia("2026-12-23", "paz_y_salvo", ahora)).toEqual({ ok: true, validUntil: "2026-12-23" });
+  });
+  it("rechaza lo que no es una fecha, lo ya vencido y lo que pasa de un año", () => {
+    for (const v of ["2027-13-05", "2027-02-31", "31/12/2026", 20261231]) {
+      expect(validarVigencia(v, "paz_y_salvo", ahora)).toMatchObject({ ok: false, error: "Fecha de validez inválida." });
+    }
+    expect(validarVigencia("2026-12-22", "paz_y_salvo", ahora)).toMatchObject({ ok: false, error: expect.stringContaining("ya pasó") });
+    expect(validarVigencia("2062-12-31", "residencia", ahora)).toMatchObject({ ok: false, error: expect.stringContaining("un año") });
   });
 });
 

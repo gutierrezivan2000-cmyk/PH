@@ -1,8 +1,12 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import type { Metadata } from "next";
 import { db } from "@/lib/db";
 import { CheckCircle2, XCircle, ShieldQuestion } from "lucide-react";
+
+// La página muestra el nombre del titular y la unidad: se abre con el código, no desde un buscador.
+export const metadata: Metadata = { title: "Verificación de documentos", robots: { index: false, follow: false } };
 
 const TYPE_LABELS: Record<string, string> = {
   paz_y_salvo: "Paz y Salvo",
@@ -39,6 +43,8 @@ export default async function VerificarPage({
   // Consulta pública: se limita por IP para que no sirva para probar códigos en masa (los códigos de 72 bits no se adivinan,
   // pero el abuso sigue sin ser gratis).
   let limitado = false;
+  // La base falló al buscar el certificado: no se puede decir que no exista (sería llamar falso a un documento auténtico).
+  let fallo = false;
   if (process.env.DEMO_MODE !== "true") {
     try {
       const { headers } = await import("next/headers");
@@ -89,6 +95,7 @@ export default async function VerificarPage({
       });
     } catch (e) {
       console.error("[verificar]", e);
+      fallo = true;
     }
   }
 
@@ -153,14 +160,18 @@ export default async function VerificarPage({
                 <ShieldQuestion className="h-8 w-8 flex-shrink-0" style={{ color: "var(--warn-text)" }} />
                 <div>
                   <p className="text-[16px] font-semibold" style={{ color: "var(--warn-text)" }}>
-                    {limitado ? "Demasiadas consultas. Intenta en unos minutos" : "Documento no encontrado"}
+                    {limitado
+                      ? "Demasiadas consultas. Intenta en unos minutos"
+                      : fallo
+                        ? "No pudimos consultar el documento"
+                        : "Documento no encontrado"}
                   </p>
                   <p className="text-[12px]" style={{ color: "var(--ink-3)" }}>
                     Código: <span style={{ fontFamily: "monospace" }}>{code.slice(0, 40)}</span>
                   </p>
                 </div>
               </div>
-              {limitado ? (
+              {limitado || fallo ? (
                 <p className="text-[13px] leading-relaxed" style={{ color: "var(--ink-2)" }}>
                   No pudimos consultar el documento en este momento. <strong>Esto no significa que sea falso</strong>:
                   vuelva a intentarlo en unos minutos.
@@ -210,7 +221,7 @@ export default async function VerificarPage({
                     : []),
                   { label: "Expedido", value: fecha(cert.createdAt) },
                   ...(meta.validUntil
-                    ? [{ label: cert.type === "paz_y_salvo" ? "Paz y salvo hasta" : "Válido hasta", value: fecha(new Date(`${meta.validUntil}T12:00:00`)) }]
+                    ? [{ label: "Válido hasta", value: fecha(new Date(`${meta.validUntil}T12:00:00`)) }]
                     : []),
                   ...(!isValid && cert.revokedAt
                     ? [{ label: "Revocado el", value: fecha(cert.revokedAt) }]
@@ -233,9 +244,9 @@ export default async function VerificarPage({
 
               <p className="text-[11px] leading-relaxed mt-5" style={{ color: "var(--ink-4)" }}>
                 {isExpired
-                  ? "Este certificado es auténtico pero su periodo de validez ya venció. Solicite a la administración un paz y salvo actualizado."
+                  ? "Este certificado es auténtico pero su periodo de validez ya venció. Solicite a la administración uno actualizado."
                   : isValid
-                    ? "Este certificado fue expedido digitalmente por la administración de la copropiedad a través de SOPH.IA. Compare los datos anteriores con el documento físico o PDF recibido."
+                    ? "Este certificado fue expedido digitalmente por la administración de la copropiedad a través de SOPH.IA y refleja el estado de la unidad en la fecha de expedición. Compare los datos anteriores con el documento físico o PDF recibido."
                     : "Este certificado fue revocado por la administración y ya no es válido, aunque el documento físico o PDF siga circulando."}
               </p>
             </>

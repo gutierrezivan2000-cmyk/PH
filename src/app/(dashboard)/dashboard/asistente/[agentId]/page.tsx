@@ -11,6 +11,8 @@ import { AudioRecorder } from "@/components/dashboard/AudioRecorder";
 import { RespuestaMarkdown } from "@/components/agents/RespuestaMarkdown";
 import { TarjetasDeAcciones, type AccionUI } from "@/components/agents/TarjetasDeAcciones";
 import { BarraDeUso, type UsoVista } from "@/components/agents/BarraDeUso";
+import { GuiasDeAgente } from "@/components/agents/GuiasDeAgente";
+import { tomarPedido } from "@/components/dashboard/pedido";
 import { AGENTS, isValidAgentId, isIncludedAgent, INCLUDED_AGENT_IDS, type AgentId } from "@/lib/agents";
 import { saveAudio, getPendingAudios, deleteAudio } from "@/lib/audio-storage";
 import { MAX_IMAGE_BYTES, MAX_IMAGE_MB_LABEL, isImageMediaType } from "@/lib/chat-limits";
@@ -219,22 +221,17 @@ a.asis-ficha:hover { background: var(--hl); border-color: var(--accent); }
 .asis-escribe .cuerpo { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-height: 56px; }
 .asis-escribe .asis-herr { margin: 0; font-size: 14px; color: var(--ink-2); }
 .asis-herr-en { margin: 0 0 14px; min-height: 24px; color: var(--ink-2); }
-.asis-bloq { max-width: 560px; margin-top: 4px; padding: 18px 20px 20px; border: 1px solid var(--line-strong); border-radius: 24px; background: var(--surface-1); box-shadow: var(--sh-1); }
-.asis-bloq h3 { margin: 0; font: 800 21px/1.15 var(--f-sans); letter-spacing: -.015em; }
-.asis-bloq p { margin: 8px 0 14px; font-size: 15px; line-height: 1.45; color: var(--ink-2); }
 
-.asis-bienv { padding: 40px 0 24px; max-width: 780px; }
-.asis-bienv h3 { margin: 18px 0 0; font: 800 36px/1.05 var(--f-sans); letter-spacing: -.03em; }
-.asis-bienv > p { margin: 12px 0 0; max-width: 60ch; font-size: 17px; line-height: 1.5; color: var(--ink-2); }
-.asis-bienv > p.asis-rot { margin-top: 26px; font-size: 14px; font-weight: 800; color: var(--ink-2); }
-.asis-bienv > p.asis-nota { margin-top: 18px; font-size: 14px; line-height: 1.45; color: var(--ink-3); }
-.asis-sugs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
-.asis-sug { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 44px; padding: 14px 16px;
-  border: 1px solid var(--line); border-radius: 20px; background: var(--surface-1); box-shadow: var(--sh-1); color: var(--ink); text-align: left; cursor: pointer; }
-.asis-sug:hover { border-color: var(--h-line); background: linear-gradient(120deg, var(--h-soft), transparent 80%), var(--surface-1); }
-.asis-sug b { font-size: 15px; font-weight: 800; line-height: 1.25; }
-.asis-sug span { font-size: 14px; line-height: 1.4; color: var(--ink-3);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.asis-bienv { padding: 40px 0 24px; max-width: 720px; }
+.asis-bienv h3 { margin: 16px 0 0; font: 740 34px/1.08 var(--f-titulo); }
+.asis-bienv > p { margin: 10px 0 0; max-width: 58ch; font-size: 17px; line-height: 1.5; color: var(--ink-2); }
+.asis-bienv > p.asis-nota { margin-top: 10px; font-size: 14.5px; line-height: 1.45; color: var(--ink-3); }
+.asis-sugs { margin: 24px 0 12px; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.asis-sug { display: block; width: 100%; min-height: 44px; padding: 13px 10px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.asis-sug:hover { background: var(--hl); }
+.asis-sug b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
+.asis-sug span { margin-top: 2px; font-size: 14.5px; line-height: 1.4; color: var(--ink-3);
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 
 .asis-redactar { padding: 12px 0 14px; }
 .asis-redactar .k-redactor textarea { max-height: 160px; overflow-y: auto; }
@@ -285,8 +282,6 @@ a.asis-ficha:hover { background: var(--hl); border-color: var(--accent); }
   .asis-bienv > .k-sg { --t: 48px; }
   .asis-bienv h3 { margin-top: 12px; font-size: 28px; }
   .asis-bienv > p { font-size: 15px; }
-  .asis-bienv > p.asis-rot { margin-top: 18px; }
-  .asis-sugs { grid-template-columns: minmax(0, 1fr); }
   .asis-hilo-conv { padding-top: 16px; }
   .asis-redactar { padding: 10px 0 12px; }
   .asis-redactar .k-redactor textarea { min-height: 52px; padding: 12px 12px 4px; font-size: 16px; }
@@ -299,6 +294,23 @@ a.asis-ficha:hover { background: var(--hl); border-color: var(--accent); }
   .asis-pend .k-ic { width: 44px; height: 44px; }
 }
 `;
+
+/**
+ * Un pedido escrito en Inicio o en el buscador: llega por sessionStorage (no por la URL) y se manda solo, una vez, cuando el chat ya
+ * está en pantalla (o sea, cuando la cuenta puede usar este agente).
+ */
+function EnviarPedido({ agente, enviar }: { agente: string; enviar: (texto: string) => void }) {
+  const actual = useRef(enviar);
+  useEffect(() => { actual.current = enviar; });
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const pedido = tomarPedido(agente);
+      if (pedido) actual.current(pedido);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [agente]);
+  return null;
+}
 
 export default function AgentPage() {
   const params = useParams();
@@ -776,7 +788,7 @@ export default function AgentPage() {
           {
             id: `err-${Date.now()}`,
             role: "assistant",
-            content: errorCode === "agent_locked" ? "__AGENT_LOCKED__" : errorMsg,
+            content: errorMsg,
             createdAt: new Date().toISOString(),
           },
         ]);
@@ -852,6 +864,7 @@ export default function AgentPage() {
                 setHerramientaEnCurso(
                   nombre === "generar_hoja_de_calculo" ? "Generando la hoja de cálculo…"
                     : nombre === "generar_documento_word" ? "Generando el documento de Word…"
+                    : nombre === "consultar_guia" ? "Revisando su guía sobre el tema…"
                     : nombre === "consultar_operacion" ? "Consultando los datos de la copropiedad…"
                     : nombre === "guardar_en_memoria" ? "Guardando en la memoria de la copropiedad…"
                     : nombre === "proponer_accion" ? "Preparando la acción para tu aprobación…"
@@ -1318,26 +1331,23 @@ export default function AgentPage() {
                  pedir. Arranca con preguntas concretas de su oficio, que de paso
                  enseñan lo que el agente sabe hacer. */
               <div className="asis-bienv" data-h={AGENTES[idKit].tono}>
-                <Sigilo agente={idKit} ancho={60} />
-                <h3>Pregúntale a {agent.name}</h3>
+                <EnviarPedido agente={agentId} enviar={(t) => enviarSugerencia(t)} />
+                <Sigilo agente={idKit} ancho={52} />
+                <h3>¿En qué te ayuda {agent.name}?</h3>
                 <p>{agent.description}</p>
-                <p className="asis-rot">Prueba con</p>
-                <div className="asis-sugs" role="group" aria-label="Preguntas sugeridas">
+                <ul className="asis-sugs" aria-label="Preguntas sugeridas">
                   {(SUGERENCIAS[agentId as AgentId] || []).map((sug) => (
-                    <button
-                      key={sug.titulo}
-                      type="button"
-                      className="asis-sug"
-                      onClick={() => enviarSugerencia(sug.prompt)}
-                    >
-                      <b>{sug.titulo}</b>
-                      <span>{sug.prompt}</span>
-                    </button>
+                    <li key={sug.titulo}>
+                      <button type="button" className="asis-sug" onClick={() => enviarSugerencia(sug.prompt)}>
+                        <b>{sug.titulo}</b>
+                        <span>{sug.prompt}</span>
+                      </button>
+                    </li>
                   ))}
-                </div>
+                </ul>
+                <GuiasDeAgente agente={idKit} />
                 <p className="asis-nota">
-                  También puedes adjuntar documentos o grabar una nota de voz, y pedirle que te entregue el
-                  resultado en Excel, Word o PDF.
+                  También puedes adjuntar documentos o grabar una nota de voz, y pedir el resultado en Excel, Word o PDF.
                 </p>
               </div>
             ) : loadingMessages ? (
@@ -1347,37 +1357,6 @@ export default function AgentPage() {
             ) : (
               <div className="asis-hilo-conv">
                 {messages.map((msg) => {
-                  /* Agente complemento bloqueado: tarjeta de planes en vez de respuesta. */
-                  if (msg.content === "__AGENT_LOCKED__") {
-                    return (
-                      <RespuestaAgente key={msg.id} agente={idKit} hora={fechaMensaje(msg.createdAt)}>
-                        <div className="asis-bloq">
-                          <h3>{agent.name} es un agente complemento</h3>
-                          <p>
-                            Actívalo por USD&nbsp;5 al mes y desbloquea{" "}
-                            {agent.title?.toLowerCase() ?? "sus capacidades"}.
-                          </p>
-                          <div className="k-btns">
-                            <Boton flecha="avanza" onClick={() => router.push("/dashboard/suscripcion")}>
-                              Ver planes y complementos
-                            </Boton>
-                            <Boton
-                              variante="secundario"
-                              onClick={() =>
-                                window.open(
-                                  process.env.NEXT_PUBLIC_WHATSAPP_SUPPORT_URL || "https://wa.me/573001112233",
-                                  "_blank"
-                                )
-                              }
-                            >
-                              Hablar con soporte
-                            </Boton>
-                          </div>
-                        </div>
-                      </RespuestaAgente>
-                    );
-                  }
-
                   /* El mensaje del usuario va en su recuadro a la derecha; los
                      archivos que SUBIÓ van antes del texto: acompañan a la pregunta. */
                   if (msg.role === "user") {

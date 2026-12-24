@@ -426,6 +426,11 @@ model UnitPaymentOrder {
   failReason  String?
   // Unique: one ePayco transaction can settle AT MOST one order (anti-replay).
   epaycoRef   String?   @unique
+  // Referencia numérica que trajo el último aviso de ePayco (sirve para volver a preguntar y para que el administrador la busque
+  // en su panel). No acredita nada por sí sola y no es única: un aviso sin firma no puede bloquear otro pago.
+  callbackRef  String?
+  // Referencia con la que ePayco devolvió al residente a /pago/respuesta: la conciliación la usa para volver a consultar.
+  respuestaRef String?
   createdAt   DateTime  @default(now())
   completedAt DateTime?
 

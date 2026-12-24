@@ -6,10 +6,16 @@ import {
   parseFeatures,
   addBusinessDays,
   assemblyItems,
+  evaluarAntelacion,
+  fechaDeSegundaConvocatoria,
+  terminosDeLaAsamblea,
 } from "./compliance";
 
+/** Un instante a esa hora de Bogotá. Las reglas usan el calendario de Bogotá, no el de la máquina que corre la prueba. */
+const bogota = (fecha: string, hora = "12:00") => new Date(`${fecha}T${hora}:00-05:00`);
+
 // Fixed reference date: 2026-07-18 (mid-July).
-const TODAY = new Date(2026, 6, 18);
+const TODAY = bogota("2026-07-18");
 
 describe("daysUntil", () => {
   it("returns 0 for today", () => {
@@ -22,8 +28,9 @@ describe("daysUntil", () => {
     expect(daysUntil("2026-07-10", TODAY)).toBe(-8);
   });
   it("ignores the time-of-day of the reference date", () => {
-    const lateNight = new Date(2026, 6, 18, 23, 59);
-    expect(daysUntil("2026-07-19", lateNight)).toBe(1);
+    // 11:59 p. m. en Bogotá ya es el 19 en UTC: sigue siendo el 18 para el administrador.
+    expect(daysUntil("2026-07-19", bogota("2026-07-18", "23:59"))).toBe(1);
+    expect(daysUntil("2026-07-19", bogota("2026-07-18", "00:01"))).toBe(1);
   });
 });
 
@@ -100,7 +107,7 @@ describe("generateAutoItems — feature-driven obligations", () => {
 
   it("clamps the insurance day to short months (Jan 31 → Feb never overflows)", () => {
     // Anniversary Feb 29 in a non-leap year must clamp to Feb 28.
-    const items = generateAutoItems({ polizaVence: "2024-02-29" }, new Date(2026, 0, 10));
+    const items = generateAutoItems({ polizaVence: "2024-02-29" }, bogota("2026-01-10"));
     const item = items.find((i) => i.key === "poliza-2026");
     expect(item).toBeDefined();
     expect(item!.dueDate).toBe("2026-02-28");
@@ -121,21 +128,73 @@ describe("monthlyReportItem", () => {
   });
 
   it("handles February month-end", () => {
-    const item = monthlyReportItem(new Date(2026, 1, 5));
+    const item = monthlyReportItem(bogota("2026-02-05"));
     expect(item.dueDate).toBe("2026-02-28");
+  });
+
+  it("la noche del último día del mes en Bogotá todavía es el informe de ese mes", () => {
+    const item = monthlyReportItem(bogota("2026-07-31", "20:00")); // en UTC ya es 1 de agosto
+    expect(item.key).toBe("informe-2026-7");
+    expect(item.title).toContain("julio");
   });
 });
 
 describe("addBusinessDays", () => {
-  it("skips weekends", () => {
-    // Friday 2026-07-17 + 1 business day = Monday 2026-07-20
-    const r = addBusinessDays(new Date(2026, 6, 17), 1);
-    expect([r.getFullYear(), r.getMonth(), r.getDate()]).toEqual([2026, 6, 20]);
+  it("salta fines de semana Y festivos: del viernes 17 de julio de 2026 al martes 21 (el lunes 20 es festivo)", () => {
+    expect(addBusinessDays(bogota("2026-07-17"), 1).toISOString()).toBe("2026-07-22T04:59:59.999Z"); // fin del 21 en Bogotá
   });
-  it("computes 20 business days = 4 calendar weeks", () => {
-    // Wednesday 2026-03-25 + 20 business days = Wednesday 2026-04-22
-    const r = addBusinessDays(new Date(2026, 2, 25), 20);
-    expect([r.getFullYear(), r.getMonth(), r.getDate()]).toEqual([2026, 3, 22]);
+
+  it("el día del vencimiento todavía no está vencido; al día siguiente sí", () => {
+    const vence = addBusinessDays(bogota("2026-10-02", "21:00"), 15).getTime(); // radicada de noche
+    expect(vence).toBe(bogota("2026-10-26").getTime() + (12 * 3600_000 - 1)); // 12 de octubre es festivo
+    expect(vence < bogota("2026-10-26", "23:00").getTime()).toBe(false);
+    expect(vence < bogota("2026-10-27", "00:01").getTime()).toBe(true);
+  });
+});
+
+describe("terminosDeLaAsamblea", () => {
+  it("20 días hábiles saltando Semana Santa y 2 meses de calendario", () => {
+    // Miércoles 25 de marzo de 2026, 7 p. m.: no cuentan el 2 y 3 de abril.
+    expect(terminosDeLaAsamblea(bogota("2026-03-25", "19:00"))).toEqual({
+      reunion: "2026-03-25",
+      acta: "2026-04-24",
+      impugnacion: "2026-05-25",
+    });
+  });
+
+  it("una asamblea de noche no se corre al día siguiente (7 p. m. en Bogotá ya es mañana en UTC)", () => {
+    expect(terminosDeLaAsamblea(new Date("2026-03-26T00:00:00Z")).reunion).toBe("2026-03-25");
+  });
+
+  it("31 de diciembre + 2 meses es el último de febrero, no el 3 de marzo", () => {
+    expect(terminosDeLaAsamblea(bogota("2026-12-31", "18:00")).impugnacion).toBe("2027-02-28");
+  });
+});
+
+describe("fechaDeSegundaConvocatoria (Art. 41)", () => {
+  it("es el tercer día hábil siguiente al de la reunión inicial", () => {
+    expect(fechaDeSegundaConvocatoria("2027-03-10")).toBe("2027-03-15"); // miércoles → lunes
+    expect(fechaDeSegundaConvocatoria("2027-03-18")).toBe("2027-03-24"); // jueves; el lunes 22 es San José
+    expect(fechaDeSegundaConvocatoria("2027-03-24")).toBe("2027-03-31"); // Semana Santa
+  });
+});
+
+describe("evaluarAntelacion (Art. 39)", () => {
+  const nivel = (tipo: string, reunion: string, envio: string) => evaluarAntelacion(tipo, reunion, envio).nivel;
+  it("ordinaria: menos de 15 no alcanza, 15 justos avisa y 16 cumple", () => {
+    expect(nivel("ordinaria", "2027-03-20", "2027-03-06")).toBe("insuficiente"); // 14
+    expect(nivel("ordinaria", "2027-03-20", "2027-03-05")).toBe("justa"); // 15
+    expect(nivel("ordinaria", "2027-03-20", "2027-03-04")).toBe("cumple"); // 16
+    expect(evaluarAntelacion("ordinaria", "2027-03-20", "2027-03-06").titulo).toBe("Convocas con 14 días de antelación.");
+  });
+  it("extraordinaria: no se inventa un mínimo legal que la ley no fija", () => {
+    const r = evaluarAntelacion("extraordinaria", "2027-03-20", "2027-03-18");
+    expect(r.nivel).toBe("sin_minimo");
+    expect(r.texto).toMatch(/no fija un mínimo/);
+    expect(r.texto).not.toMatch(/15 días/);
+  });
+  it("una fecha pasada se dice como tal", () => {
+    expect(nivel("ordinaria", "2027-03-01", "2027-03-05")).toBe("pasada");
   });
 });
 
@@ -143,43 +202,43 @@ describe("assemblyItems", () => {
   const base = {
     id: "asm1",
     type: "ordinaria",
-    date: new Date(2026, 2, 25, 19, 0), // Wed Mar 25 2026, 7pm
+    date: bogota("2026-03-25", "19:00"), // miércoles, 7 p. m. (en UTC ya es 26)
     status: "convocada",
     convokedAt: null as Date | null,
     actaReadyAt: null as Date | null,
   };
 
-  it("before the meeting: only the convocatoria item, due 15 days ahead", () => {
-    const items = assemblyItems(base, new Date(2026, 2, 1));
+  it("antes de la reunión: solo la convocatoria, con un día de margen sobre los 15 de ley", () => {
+    const items = assemblyItems(base, bogota("2026-03-01"));
     const keys = items.map((i) => i.key);
     expect(keys).toContain("asamblea-conv-asm1");
     expect(keys).not.toContain("asamblea-acta-asm1");
     const conv = items.find((i) => i.key === "asamblea-conv-asm1")!;
-    expect(conv.dueDate).toBe("2026-03-10"); // Mar 25 - 15 días calendario
+    expect(conv.dueDate).toBe("2026-03-09"); // 25 de marzo − 16
     expect(conv.autoDone).toBe(false);
   });
 
   it("convocatoria marks auto-done once convokedAt is set", () => {
     const items = assemblyItems(
-      { ...base, convokedAt: new Date(2026, 2, 5) },
-      new Date(2026, 2, 6)
+      { ...base, convokedAt: bogota("2026-03-05") },
+      bogota("2026-03-06")
     );
     expect(items.find((i) => i.key === "asamblea-conv-asm1")!.autoDone).toBe(true);
   });
 
   it("after the meeting: acta due in 20 business days + impugnación in 2 months", () => {
-    const items = assemblyItems(base, new Date(2026, 3, 1));
+    const items = assemblyItems(base, bogota("2026-04-01"));
     const acta = items.find((i) => i.key === "asamblea-acta-asm1")!;
     const impug = items.find((i) => i.key === "asamblea-impug-asm1")!;
-    expect(acta.dueDate).toBe("2026-04-22"); // 20 días hábiles desde Mar 25
+    expect(acta.dueDate).toBe("2026-04-24"); // 20 días hábiles, sin Jueves ni Viernes Santo
     expect(impug.dueDate).toBe("2026-05-25"); // 2 meses
     expect(acta.autoDone).toBe(false);
   });
 
   it("acta item auto-done when actaReadyAt is set", () => {
     const items = assemblyItems(
-      { ...base, status: "realizada", actaReadyAt: new Date(2026, 3, 2) },
-      new Date(2026, 3, 3)
+      { ...base, status: "realizada", actaReadyAt: bogota("2026-04-02") },
+      bogota("2026-04-03")
     );
     expect(items.find((i) => i.key === "asamblea-acta-asm1")!.autoDone).toBe(true);
   });
@@ -187,13 +246,13 @@ describe("assemblyItems", () => {
   it("extraordinaria has no 15-day convocatoria item", () => {
     const items = assemblyItems(
       { ...base, type: "extraordinaria" },
-      new Date(2026, 2, 1)
+      bogota("2026-03-01")
     );
     expect(items.some((i) => i.key.startsWith("asamblea-conv"))).toBe(false);
   });
 
   it("cancelled assemblies produce nothing", () => {
-    expect(assemblyItems({ ...base, status: "cancelada" }, new Date(2026, 2, 1))).toEqual([]);
+    expect(assemblyItems({ ...base, status: "cancelada" }, bogota("2026-03-01"))).toEqual([]);
   });
 });
 

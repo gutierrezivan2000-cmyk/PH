@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notFound, redirect } from "next/navigation";
@@ -8,6 +9,8 @@ import { headers } from "next/headers";
 import { hoyEnBogota } from "@/lib/certificados";
 import QRCode from "qrcode";
 import { PrintButton } from "./PrintButton";
+
+export const metadata: Metadata = { title: "Certificado", robots: { index: false, follow: false } };
 
 const TYPE_TITLES: Record<string, string> = {
   paz_y_salvo: "PAZ Y SALVO",
@@ -105,15 +108,16 @@ export default async function ImprimirCertificadoPage({
         ) : (
           ","
         )}{" "}
-        se encuentra <strong>A PAZ Y SALVO</strong> por todo concepto de cuotas de
-        administración y demás obligaciones económicas con la copropiedad
+        se encuentra <strong>A PAZ Y SALVO</strong> por concepto de cuotas de
+        administración y demás expensas comunes vencidas a la fecha de expedición de
+        este documento.
         {meta.validUntil ? (
           <>
             {" "}
-            hasta el <strong>{fechaDesdeIso(meta.validUntil)}</strong>
+            Este paz y salvo es válido hasta el <strong>{fechaDesdeIso(meta.validUntil)}</strong>{" "}
+            y no cubre las obligaciones que se causen después de expedido.
           </>
         ) : null}
-        .
       </>
     ) : (
       <>

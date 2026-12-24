@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireCartera } from "@/lib/cartera-server";
 import {
   computeBudgetExecution,
+  saldoDelFondo,
   type BudgetItem,
   type LedgerLike,
 } from "@/lib/presupuesto";
@@ -44,16 +45,21 @@ export async function GET(req: NextRequest) {
 
     const yearStart = new Date(year, 0, 1);
     const yearEnd = new Date(year + 1, 0, 1);
-    const [budget, entries] = await Promise.all([
+    const [budget, entries, fondoPrevio] = await Promise.all([
       db.budget.findUnique({ where: { propertyId_year: { propertyId, year } } }),
       db.ledgerEntry.findMany({
         where: { propertyId, date: { gte: yearStart, lt: yearEnd } },
         orderBy: { date: "asc" },
       }),
+      db.ledgerEntry.groupBy({
+        by: ["type"],
+        where: { propertyId, type: { in: ["fondo_aporte", "fondo_retiro"] }, date: { lt: yearStart } },
+        _sum: { amount: true },
+      }),
     ]);
 
     const items = (budget?.items as BudgetItem[] | undefined) ?? [];
-    const exec = computeBudgetExecution(items, entries as unknown as LedgerLike[]);
+    const exec = computeBudgetExecution(items, entries as unknown as LedgerLike[], saldoDelFondo(fondoPrevio));
 
     const XLSX = await import("xlsx");
     const wb = XLSX.utils.book_new();
@@ -78,8 +84,9 @@ export async function GET(req: NextRequest) {
     rows.push([]);
     rows.push(["FONDO DE IMPREVISTOS (Art. 35, Ley 675)"]);
     rows.push(["Requerido (1% del presupuesto de gastos)", exec.fondo.required]);
-    rows.push(["Aportes", exec.fondo.aportes]);
-    rows.push(["Retiros", exec.fondo.retiros]);
+    rows.push([`Saldo que venía de antes de ${year}`, exec.fondo.anterior]);
+    rows.push([`Aportes de ${year}`, exec.fondo.aportes]);
+    rows.push([`Retiros de ${year}`, exec.fondo.retiros]);
     rows.push(["Saldo del fondo", exec.fondo.balance]);
     rows.push(["Cumple mínimo legal", exec.fondo.compliant ? "SÍ" : "NO"]);
 
@@ -92,7 +99,7 @@ export async function GET(req: NextRequest) {
     const mov: (string | number)[][] = [["Fecha", "Tipo", "Concepto", "Rubro", "Monto", "Nota"]];
     for (const e of entries) {
       mov.push([
-        new Date(e.date).toISOString().slice(0, 10),
+        new Date(e.date).toLocaleDateString("en-CA", { timeZone: "America/Bogota" }),
         TYPE_LABELS[e.type] || e.type,
         e.concept,
         e.itemId ? itemName.get(e.itemId) || "" : "",

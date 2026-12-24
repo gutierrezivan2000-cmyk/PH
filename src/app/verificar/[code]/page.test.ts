@@ -14,7 +14,7 @@ vi.mock("@/lib/ensure-admin-schema", () => ({ ensureAdminSchema: async () => {} 
 vi.mock("@/lib/rate-limit", () => limite);
 vi.mock("next/headers", () => ({ headers: async () => new Headers(peticion.cabeceras) }));
 
-import VerificarPage from "./page";
+import VerificarPage, { metadata } from "./page";
 
 const CODIGO = "ABCD1234efgh";
 const LIMITADO = "Demasiadas consultas. Intenta en unos minutos";
@@ -90,6 +90,30 @@ describe("/verificar/[code] — límite por IP con failClosed", () => {
     expect(db.$queryRaw).toHaveBeenCalledTimes(1);
     expect(html).toContain(LIMITADO);
     expect(db.certificate.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("si la base falla al buscarlo NO dice que el documento sea falso", async () => {
+    db.certificate.findUnique.mockRejectedValue(new Error("conexión perdida"));
+    const html = await pagina();
+    expect(html).toContain("No pudimos consultar el documento");
+    expect(html).toContain("Esto no significa que sea falso");
+    expect(html).not.toContain("no debe considerarse");
+    expect(html).not.toContain("Documento no encontrado");
+  });
+
+  it("un código que no existe sí se dice como tal", async () => {
+    db.certificate.findUnique.mockResolvedValue(null);
+    expect(await pagina()).toContain("no debe considerarse");
+  });
+
+  it("vencido o revocado nunca aparece como vigente, y no se indexa en buscadores", async () => {
+    db.certificate.findUnique.mockResolvedValue({ ...certificado, meta: { validUntil: "2020-01-31" } });
+    expect(await pagina()).toContain("vigencia vencida");
+    db.certificate.findUnique.mockResolvedValue({ ...certificado, status: "revoked", revokedAt: new Date("2026-11-01T12:00:00Z") });
+    const html = await pagina();
+    expect(html).toContain("Documento REVOCADO");
+    expect(html).not.toContain("Documento auténtico y vigente");
+    expect(metadata.robots).toEqual({ index: false, follow: false });
   });
 
   it("un código mal formado no toca la base y se muestra como no encontrado", async () => {

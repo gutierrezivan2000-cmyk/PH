@@ -1,12 +1,18 @@
 export const runtime = "nodejs";
+export const maxDuration = 300; // hasta 1.000 unidades = 10 lotes de correo, con pausas y reintentos
 
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { exigirModulo } from "@/lib/modulos-acceso";
 import { registrarEvento } from "@/lib/agentes/eventos";
+import { separarCorreos } from "@/lib/correos";
 import { rateLimit } from "@/lib/rate-limit";
+import { tomarTurno } from "@/lib/una-sola-vez";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
+
+/** El mismo comunicado (copropiedad, asunto y texto) no se manda dos veces dentro de esta ventana. */
+const VENTANA_SIN_REPETIR_MS = 10 * 60 * 1000;
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -119,22 +125,24 @@ export async function POST(req: NextRequest) {
     }
 
     const units = await db.unit.findMany({
-      where: { propertyId, email: { not: null } },
+      where: { propertyId },
       select: { email: true },
     });
-    const recipients = Array.from(
-      new Set(units.map((u) => u.email!.toLowerCase()))
-    );
+    // Las direcciones mal escritas se apartan y se informan: una sola hacía que el proveedor rechazara el lote entero.
+    const { enviables: recipients, malEscritos } = separarCorreos(units.map((u) => u.email));
+    const sinCorreo = units.filter((u) => !u.email?.trim()).length;
     if (recipients.length === 0) {
       return NextResponse.json(
-        { error: "Esta propiedad no tiene destinatarios con correo. Agrega unidades primero." },
+        {
+          error: malEscritos.length
+            ? "Los correos registrados en esta propiedad están mal escritos. Corrígelos en Destinatarios antes de enviar."
+            : "Esta propiedad no tiene destinatarios con correo. Agrega unidades primero.",
+        },
         { status: 400 }
       );
     }
 
-    // Freno de ráfagas: la cuota se lee antes de enviar y se descuenta después,
-    // así que peticiones paralelas la leerían todas en 0. Limitar el ritmo por
-    // usuario (atómico, y deniega si la base falla) acota ese margen.
+    // Freno de ráfagas por usuario (atómico, y deniega si la base falla).
     const ritmo = await rateLimit(`announce:${session.user.id}`, {
       max: 3,
       windowMs: 60_000,
@@ -154,36 +162,60 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const asunto = subject.trim().replace(/\s+/g, " ");
+    const texto = content.trim();
+
+    // Doble clic, dos pestañas o reintento tras una red lenta: el mismo comunicado sale una sola vez.
+    const turno = await tomarTurno("comunicado", [session.user.id, propertyId, asunto, texto], VENTANA_SIN_REPETIR_MS);
+    if (!turno.ok) {
+      return turno.noDisponible
+        ? NextResponse.json({ error: "Servicio temporalmente no disponible. Intenta de nuevo en unos segundos." }, { status: 503, headers: { "Retry-After": "30" } })
+        : NextResponse.json(
+            { error: "Este mismo comunicado se envió (o se está enviando) hace menos de 10 minutos. Revisa «Enviados» antes de repetirlo.", code: "ya_enviado" },
+            { status: 409 }
+          );
+    }
+
     // Reserva atómica ANTES de enviar: dos envíos simultáneos no pueden pasarse de la cuota.
     const limiteMensual = await getEmailQuota(session.user.id, isBeta);
     const reserva = await reservarEmails(session.user.id, recipients.length, limiteMensual);
     if (!reserva.allowed) {
+      await turno.soltar();
       if (reserva.unavailable) {
         return NextResponse.json({ error: reserva.reason }, { status: 503, headers: { "Retry-After": "30" } });
       }
       return NextResponse.json({ error: reserva.reason, code: "email_quota" }, { status: 403 });
     }
 
-    const admin = await db.user.findUnique({
-      where: { id: session.user.id },
-      select: { name: true, email: true, company: true, logoUrl: true, brandColor: true },
-    });
-
-    let resultado: { sent: number; failed: number };
+    // El registro se crea ANTES de enviar. Al revés, si la base fallaba al final, los correos ya habían salido pero la pantalla decía
+    // «error», el comunicado no quedaba en ninguna parte y el administrador lo volvía a mandar a todo el edificio.
+    let resultado: { sent: number; failed: number; fallidos?: string[] };
+    let announcement: { id: string; subject: string } | null = null;
     try {
+      const admin = await db.user.findUnique({
+        where: { id: session.user.id },
+        select: { name: true, email: true, company: true, logoUrl: true, brandColor: true },
+      });
+      announcement = await db.announcement.create({
+        data: { userId: session.user.id, propertyId, subject: asunto, content: texto, status: "sending", recipientCount: 0 },
+        select: { id: true, subject: true },
+      });
       resultado = await sendAnnouncementEmails({
         recipients,
-        subject: subject.trim(),
-        contentHtml: textToEmailHtml(content),
+        subject: asunto,
+        contentHtml: textToEmailHtml(texto),
         propertyName: property.name,
         senderName: admin?.company || admin?.name || "Administración",
         replyTo: admin?.email || undefined,
         logoUrl: admin?.logoUrl,
         brandColor: admin?.brandColor,
+        clave: `comunicado-${announcement.id}`,
       });
     } catch (e) {
-      // No se envió nada de forma confiable: se devuelve toda la reserva.
+      // No salió nada: se devuelve la reserva, se borra el registro a medias y se deja reintentar.
       await liberarEmails(session.user.id, recipients.length);
+      if (announcement) await db.announcement.deleteMany({ where: { id: announcement.id, userId: session.user.id } }).catch(() => {});
+      await turno.soltar();
       throw e;
     }
     const { sent, failed } = resultado;
@@ -192,23 +224,20 @@ export async function POST(req: NextRequest) {
     await liberarEmails(session.user.id, recipients.length - sent);
 
     if (sent === 0) {
+      await db.announcement.deleteMany({ where: { id: announcement.id, userId: session.user.id } }).catch(() => {});
+      await turno.soltar();
       return NextResponse.json(
-        { error: "No se pudo enviar el comunicado. Verifica la configuración de correo e intenta de nuevo." },
+        { error: "No se pudo enviar el comunicado: no salió ningún correo. Intenta de nuevo en unos minutos; si sigue igual, escribe a soporte." },
         { status: 502 }
       );
     }
 
-    const announcement = await db.announcement.create({
-      data: {
-        userId: session.user.id,
-        propertyId,
-        subject: subject.trim(),
-        content: content.trim(),
-        status: "sent",
-        recipientCount: sent,
-        sentAt: new Date(),
-      },
-    });
+    // Ya salió: si falla esta actualización se dice que se envió (repetirlo duplicaría los correos); queda como «sin confirmar».
+    try {
+      await db.announcement.update({ where: { id: announcement.id }, data: { status: "sent", recipientCount: sent, sentAt: new Date() } });
+    } catch (e) {
+      console.error("[announcements POST] el comunicado salió pero no se pudo cerrar su registro:", announcement.id, e);
+    }
 
     await registrarEvento({
       userId: session.user.id,
@@ -220,7 +249,19 @@ export async function POST(req: NextRequest) {
       refId: announcement.id,
     });
 
-    return NextResponse.json({ ok: true, sent, failed, id: announcement.id }, { status: 201 });
+    return NextResponse.json(
+      {
+        ok: true,
+        sent,
+        failed,
+        id: announcement.id,
+        // Para que el administrador sepa a quién le falta: direcciones que no salieron, mal escritas y unidades sin correo.
+        sinSalir: [...(resultado.fallidos ?? []), ...malEscritos].slice(0, 20),
+        totalSinSalir: failed + malEscritos.length,
+        sinCorreo,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("[announcements POST]", error);
     return NextResponse.json({ error: "Error al enviar el comunicado" }, { status: 500 });

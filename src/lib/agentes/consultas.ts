@@ -4,7 +4,7 @@
  * Cada respuesta es texto compacto con tope (los resultados de herramienta entran al contexto del modelo).
  */
 import { fmtCOP, computeUnitSummary } from "@/lib/cartera";
-import { computeBudgetExecution, sanitizeBudgetItems } from "@/lib/presupuesto";
+import { computeBudgetExecution, saldoDelFondo, sanitizeBudgetItems } from "@/lib/presupuesto";
 import type { ComingSoonKey } from "@/lib/feature-flags";
 import { construirBriefing, fechaCorta } from "./briefing";
 import { asegurarEsquema, cargarCartera, cargarDatosDePropiedad, cargarVencimientos, type Visibles } from "./briefing-datos";
@@ -97,7 +97,8 @@ export async function consultarOperacion(userId: string, visibles: Visibles, enF
       const b = await db.budget.findFirst({ where: { propertyId: propiedad.id, userId, year: anio } });
       if (!b) return `${encabezado}\nNo hay presupuesto del ${anio}.`;
       const movs = await db.ledgerEntry.findMany({ where: { propertyId: propiedad.id, userId, date: { gte: new Date(anio, 0, 1), lt: new Date(anio + 1, 0, 1) } }, select: { itemId: true, type: true, amount: true } });
-      const e = computeBudgetExecution(sanitizeBudgetItems(b.items), movs);
+      const previo = await db.ledgerEntry.groupBy({ by: ["type"], where: { propertyId: propiedad.id, userId, type: { in: ["fondo_aporte", "fondo_retiro"] }, date: { lt: new Date(anio, 0, 1) } }, _sum: { amount: true } });
+      const e = computeBudgetExecution(sanitizeBudgetItems(b.items), movs, saldoDelFondo(previo));
       const fila = (r: { concept: string; budgeted: number; executed: number; pct: number }) => `- ${recortar(r.concept, 45)}: ${fmtCOP(r.executed)} de ${fmtCOP(r.budgeted)} (${Math.round(r.pct)} %)`;
       return limitar([`${encabezado} ${anio}`, `Fondo de imprevistos: saldo ${fmtCOP(e.fondo.balance)} / requerido ${fmtCOP(e.fondo.required)}`, `Resultado (ingresos − gastos ejecutados): ${fmtCOP(e.resultado)}`, "Ingresos:", ...e.ingresos.rows.slice(0, 20).map(fila), "Gastos:", ...e.gastos.rows.slice(0, 30).map(fila)].join("\n"));
     }

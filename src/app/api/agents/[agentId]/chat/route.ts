@@ -11,7 +11,7 @@ import {
 } from "@/lib/chat-limits";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { AGENTS, isValidAgentId, isComingSoonAgent } from "@/lib/agents";
+import { isValidAgentId, isComingSoonAgent } from "@/lib/agents";
 import { canAccessAgent } from "@/lib/plan";
 import { cupoDeAudioMensual, limitesDelPlan, usoDelChat } from "@/lib/uso-chat-servidor";
 import { inicioDelDiaBogota, mensajeDeAgotado } from "@/lib/uso-chat";
@@ -22,6 +22,7 @@ import { ensureAgentTables, isMissingRelationError } from "@/lib/ensure-agent-ta
 import { configDeFuncion, esfuerzoDelTurno, parametroDeEsfuerzo } from "@/lib/ia/modelos";
 import { agentePausadoAbierto } from "@/lib/agentes/acceso";
 import { contextoOperativo } from "@/lib/agentes/briefing-datos";
+import { HERRAMIENTA_GUIA, instruccionesDe, leerGuia } from "@/lib/agentes/entrenamiento";
 import { HERRAMIENTAS_OPERACION, ejecutarOperacion, esHerramientaDeOperacion } from "@/lib/agentes/herramientas";
 import { modulosDeLaCuenta } from "@/lib/modulos-acceso";
 import { parseAttachments, seTranscribe, type ParsedAttachment } from "@/lib/parse-attachment";
@@ -376,8 +377,7 @@ export async function POST(
 
     // ── Build system prompt with memory + property docs ─────────────────────
     step = "build-system-prompt";
-    const agent = AGENTS[agentId];
-    let systemPrompt = agent.systemPrompt;
+    let systemPrompt = instruccionesDe(agentId);
 
     // Los seis agentes comparten esta capacidad, así que se añade aquí una vez
     // en lugar de repetirla en cada prompt. Las descripciones de las
@@ -388,7 +388,7 @@ export async function POST(
 FORMATO DE TUS RESPUESTAS
 La interfaz muestra formato: usa encabezados, listas y TABLAS cuando aclaren
 —plazos, mayorías, comparativas, cuotas—. No abuses: en una respuesta corta
-basta el texto corrido. Cita los artículos de la Ley 675 en negrita.
+basta el texto corrido. Pon en negrita la norma que citas.
 
 ARCHIVOS DESCARGABLES
 Puedes entregar archivos de verdad: hojas de cálculo (.xlsx), documentos de Word (.docx) y PDF.
@@ -732,7 +732,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                 system: systemBlocks,
                 messages: mensajes,
                 // Las herramientas de operación solo existen con datos reales (no en el demo).
-                tools: IS_DEMO ? HERRAMIENTAS_ARCHIVO : [...HERRAMIENTAS_ARCHIVO, ...HERRAMIENTAS_OPERACION],
+                tools: IS_DEMO ? [HERRAMIENTA_GUIA, ...HERRAMIENTAS_ARCHIVO] : [HERRAMIENTA_GUIA, ...HERRAMIENTAS_ARCHIVO, ...HERRAMIENTAS_OPERACION],
                 // En la última vuelta se le quita la posibilidad de pedir más herramientas: tiene que responder con lo que ya reunió.
                 ...(vuelta === MAX_DE_VUELTAS - 1 ? { tool_choice: { type: "none" as const } } : {}),
               });
@@ -787,6 +787,13 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                     `event: herramienta\ndata: ${JSON.stringify({ nombre: llamada.name })}\n\n`
                   )
                 );
+
+                // Su biblioteca de guías: texto propio, sin red ni base de datos.
+                if (llamada.name === HERRAMIENTA_GUIA.name) {
+                  const g = leerGuia(agentId, (llamada.input ?? {}) as Record<string, unknown>);
+                  resultados.push({ type: "tool_result", tool_use_id: llamada.id, is_error: g.esError, content: g.texto });
+                  continue;
+                }
 
                 // Herramientas de operación: consultar datos reales, guardar en la memoria, proponer una acción (que aprueba la persona).
                 if (esHerramientaDeOperacion(llamada.name)) {

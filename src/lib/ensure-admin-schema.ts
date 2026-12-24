@@ -526,6 +526,9 @@ const STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "UnitPaymentOrder_status_idx" ON "UnitPaymentOrder"("status")`,
   `ALTER TABLE "UnitPaymentOrder" ADD COLUMN IF NOT EXISTS "test" BOOLEAN NOT NULL DEFAULT false`,
   `ALTER TABLE "UnitPaymentOrder" ADD COLUMN IF NOT EXISTS "failReason" TEXT`,
+  // Referencias que da ePayco antes de poder acreditar: con ellas la conciliación vuelve a preguntar y el administrador busca el pago.
+  `ALTER TABLE "UnitPaymentOrder" ADD COLUMN IF NOT EXISTS "callbackRef" TEXT`,
+  `ALTER TABLE "UnitPaymentOrder" ADD COLUMN IF NOT EXISTS "respuestaRef" TEXT`,
   // Anti-replay: one ePayco transaction can settle AT MOST one order.
   `CREATE UNIQUE INDEX IF NOT EXISTS "UnitPaymentOrder_epaycoRef_key" ON "UnitPaymentOrder"("epaycoRef")`,
   `CREATE TABLE IF NOT EXISTS "Charge" (

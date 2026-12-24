@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import type { Metadata } from "next";
 import { db } from "@/lib/db";
 import { fmtCOP, computeUnitSummary } from "@/lib/cartera";
 import { waLink, residentToAdminMessage } from "@/lib/whatsapp";
@@ -10,6 +11,9 @@ import { PortalAssistant } from "./PortalAssistant";
 import { PortalPay } from "./PortalPay";
 import { moduloAbiertoParaPropietario } from "@/lib/modulos-acceso";
 import { blobEsDeLaCopropiedad } from "@/lib/documento-propiedad";
+
+// El enlace ES la credencial de la unidad: nunca en un buscador (la política de referencia del sitio ya no manda la ruta a terceros).
+export const metadata: Metadata = { title: "Portal de tu unidad", robots: { index: false, follow: false } };
 
 const DOC_LABELS: Record<string, string> = {
   reglamento_interno: "Reglamento interno",
@@ -69,6 +73,10 @@ export default async function ResidentPortalPage({
     logoUrl: string | null;
     brandColor: string | null;
     epaycoPublicKey: string | null;
+    epaycoPCustId?: string | null;
+    epaycoTest?: boolean;
+    /** Solo si hay P_KEY guardada: la llave no se lleva a la página. */
+    tienePKey?: boolean;
   }
   interface AnnouncementView {
     id: string;
@@ -87,11 +95,14 @@ export default async function ResidentPortalPage({
   let unit: UnitView | null = null;
   let carteraAbierta = false;
   let pqrsAbierta = false;
+  let pqrsRecibe = false;
   let admin: AdminView | null = null;
   let announcements: AnnouncementView[] = [];
   let documents: DocumentView[] = [];
   let summary: ReturnType<typeof computeUnitSummary>;
   let movements: Movement[] = [];
+  // Una unidad sin un solo cobro ni pago da saldo $0, pero eso no significa «al día»: la administración no lleva su cartera aquí.
+  let carteraConDatos = true;
 
   if (IS_DEMO) {
     // El demo es una superficie de venta: los tokens sembrados en
@@ -164,10 +175,11 @@ export default async function ResidentPortalPage({
     const [dbAdmin, dbAnnouncements, dbDocuments] = await Promise.all([
       db.user.findUnique({
         where: { id: dbUnit.property.userId },
-        select: { name: true, company: true, logoUrl: true, brandColor: true, epaycoPublicKey: true },
+        select: { name: true, company: true, logoUrl: true, brandColor: true, epaycoPublicKey: true, epaycoPCustId: true, epaycoPKey: true, epaycoTest: true },
       }),
       db.announcement.findMany({
-        where: { propertyId: dbUnit.propertyId },
+        // Solo los que salieron: uno a medio enviar o que falló no se muestra como comunicado.
+        where: { propertyId: dbUnit.propertyId, status: "sent" },
         orderBy: { createdAt: "desc" },
         take: 8,
         select: { id: true, subject: true, content: true, sentAt: true, createdAt: true },
@@ -179,15 +191,21 @@ export default async function ResidentPortalPage({
       }),
     ]);
     // Cartera y PQRS están en lanzamiento gradual: el portal los muestra solo si el módulo está abierto para el administrador.
-    [carteraAbierta, pqrsAbierta] = await Promise.all([
+    const { ownerHasCarteraPlan } = await import("@/lib/cartera-server");
+    [carteraAbierta, pqrsAbierta, pqrsRecibe] = await Promise.all([
       moduloAbiertoParaPropietario("cartera", dbUnit.property.userId),
       moduloAbiertoParaPropietario("pqrs", dbUnit.property.userId),
+      ownerHasCarteraPlan(dbUnit.property.userId, "pqrs"),
     ]);
-    admin = dbAdmin;
+    if (dbAdmin) {
+      const { epaycoPKey, ...resto } = dbAdmin;
+      admin = { ...resto, tienePKey: Boolean(epaycoPKey) };
+    }
     announcements = dbAnnouncements;
     // Solo se listan los documentos que el portal sabe servir: el enlace de uno cuyo archivo no es de esta copropiedad daría 404.
     documents = dbDocuments.filter((d) => blobEsDeLaCopropiedad(d.url, dbUnit.propertyId, dbUnit.property.userId));
 
+    carteraConDatos = dbUnit.charges.length > 0 || dbUnit.payments.length > 0;
     const paymentsTotal = dbUnit.payments.reduce((s, p) => s + p.amount, 0);
     summary = computeUnitSummary(dbUnit.charges, paymentsTotal, new Date());
     movements = [
@@ -202,7 +220,8 @@ export default async function ResidentPortalPage({
     admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor) ? admin.brandColor : "#7c3aed";
   const issuer = admin?.company || admin?.name || "Administración";
   const owes = summary.balance > 0;
-  const payEnabled = owes && !!admin?.epaycoPublicKey;
+  // Con las llaves a medias la API rechaza el cobro: el botón solo llevaría al residente a un error.
+  const payEnabled = owes && !!admin?.epaycoPublicKey && !!admin.epaycoPCustId && !!admin.tienePKey;
   // Host shown in the footer so the resident knows where to recover the link.
   const issuerHost = (process.env.NEXT_PUBLIC_APP_URL || "")
     .replace(/^https?:\/\//, "")
@@ -275,6 +294,18 @@ export default async function ResidentPortalPage({
               </p>
             </div>
           </div>
+        ) : !carteraConDatos ? (
+          <div style={cardStyle}>
+            <div style={{ padding: "18px 20px" }}>
+              <p style={{ ...sectionTitle, margin: "0 0 6px" }}>
+                <Wallet style={{ width: 14, height: 14 }} />
+                Estado de cuenta
+              </p>
+              <p style={{ fontSize: 13, color: "#4b5563", margin: 0, lineHeight: 1.5 }}>
+                Tu unidad todavía no tiene cobros ni pagos registrados aquí. Consulta tu estado de cuenta con la administración.
+              </p>
+            </div>
+          </div>
         ) : (
           <div style={cardStyle}>
             <div style={{ padding: "18px 20px", background: owes ? "#fef2f2" : "#f0fdf4", borderBottom: "1px solid #ececef" }}>
@@ -297,7 +328,7 @@ export default async function ResidentPortalPage({
               )}
               {payEnabled && (
                 <div style={{ marginTop: 14 }}>
-                  <PortalPay token={token} balanceText={fmtCOP(summary.balance)} />
+                  <PortalPay token={token} balanceText={fmtCOP(summary.balance)} pruebas={admin?.epaycoTest ?? true} />
                 </div>
               )}
             </div>
@@ -382,13 +413,13 @@ export default async function ResidentPortalPage({
                   Peticiones, quejas y reclamos — muy pronto
                 </p>
                 <p style={{ fontSize: 12.5, color: "#9ca3af", margin: "2px 0 0" }}>
-                  Mientras tanto, escríbenos por WhatsApp.
+                  {waHref ? "Mientras tanto, escríbenos por WhatsApp." : "Mientras tanto, comunícate directamente con la administración."}
                 </p>
               </div>
             </div>
           </div>
         ) : (
-          <PortalPqrs token={token} accent={accent} />
+          <PortalPqrs token={token} accent={accent} recibe={pqrsRecibe} />
         )}
 
         {/* Documentos */}

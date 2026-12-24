@@ -36,7 +36,11 @@ function fecha(d: string) {
   return new Date(d).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-export function PortalPqrs({ token, accent }: { token: string; accent: string }) {
+/**
+ * `recibe`: la administración puede recibir solicitudes nuevas por aquí. Si no (su plan no lo cubre), no se muestra un formulario que
+ * al enviarlo daría error: solo las solicitudes anteriores y a quién acudir.
+ */
+export function PortalPqrs({ token, accent, recibe = true }: { token: string; accent: string; recibe?: boolean }) {
   const [list, setList] = useState<Pqrs[]>([]);
   const [open, setOpen] = useState(false);
   const [type, setType] = useState("peticion");
@@ -102,13 +106,19 @@ export function PortalPqrs({ token, accent }: { token: string; accent: string })
         <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#6b7280", margin: 0 }}>
           Peticiones, quejas y reclamos
         </p>
-        <button
+        {recibe && <button
           onClick={() => { setOpen((v) => !v); setResult(null); }}
           style={{ background: open ? "#f3f4f6" : accent, color: open ? "#374151" : "#fff", border: "none", borderRadius: 999, padding: "7px 16px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
         >
           {open ? "Cancelar" : "Nueva solicitud"}
-        </button>
+        </button>}
       </div>
+
+      {!recibe && (
+        <p style={{ fontSize: 13, color: "#6b7280", lineHeight: 1.6, margin: "0 0 12px" }}>
+          La administración no está recibiendo solicitudes nuevas por este medio. Comunícate directamente con ella.
+        </p>
+      )}
 
       {result && (
         <div style={{ borderRadius: 10, padding: "10px 14px", fontSize: 13, marginBottom: 12, background: result.ok ? "#f0fdf4" : "#fef2f2", color: result.ok ? "#15803d" : "#b91c1c", border: `1px solid ${result.ok ? "#bbf7d0" : "#fecaca"}` }}>
@@ -116,7 +126,7 @@ export function PortalPqrs({ token, accent }: { token: string; accent: string })
         </div>
       )}
 
-      {open && (
+      {open && recibe && (
         <form onSubmit={submit} style={{ background: "#fff", border: "1px solid #ececef", borderRadius: 14, padding: 16, marginBottom: 12, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             <div style={{ flex: "1 1 140px" }}>
@@ -143,9 +153,14 @@ export function PortalPqrs({ token, accent }: { token: string; accent: string })
             </div>
             <div style={{ flex: "1 1 140px" }}>
               <label style={label}>Correo o teléfono (opcional)</label>
-              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Para responderte" style={input} maxLength={120} />
+              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Para avisarte la respuesta" style={input} maxLength={120} />
             </div>
           </div>
+          <p style={{ fontSize: 12, color: "#6b7280", lineHeight: 1.5, margin: 0 }}>
+            La administración de tu copropiedad recibe estos datos para atender tu solicitud. La respuesta siempre queda aquí, en tu
+            portal. Conoce la{" "}
+            <a href="/legal/habeas-data" target="_blank" rel="noopener noreferrer" style={{ color: accent }}>política de datos personales</a>.
+          </p>
           <button type="submit" disabled={busy} style={{ background: accent, color: "#fff", border: "none", borderRadius: 999, padding: "11px 20px", fontSize: 14, fontWeight: 700, cursor: "pointer", opacity: busy ? 0.6 : 1, alignSelf: "flex-start" }}>
             {busy ? "Enviando…" : "Radicar solicitud"}
           </button>
@@ -178,6 +193,11 @@ export function PortalPqrs({ token, accent }: { token: string; accent: string })
                         <p style={{ fontSize: 13.5, color: "#374151", margin: 0, whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{m.content}</p>
                       </div>
                     ))}
+                    {recibe && p.messages.some((m) => m.fromAdmin) && (
+                      <p style={{ fontSize: 12, color: "#6b7280", lineHeight: 1.5, margin: 0 }}>
+                        ¿Necesitas agregar algo? Radica una nueva solicitud y menciona el número {p.code}.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

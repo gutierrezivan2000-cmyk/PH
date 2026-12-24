@@ -1,116 +1,55 @@
-// Resumen jurídico de las leyes colombianas relevantes para Propiedad Horizontal.
-// Integrado en los system prompts de Strategos y Grammateus.
+// Resumen de las normas que usan Strategos (informes) y Grammateus (actas) en sus instrucciones.
+// La Ley 675 se cotejó artículo por artículo con el texto publicado por la SIC, y el art. 382 del CGP con el gestor normativo de la
+// Función Pública, el 24 de diciembre de 2026. La versión anterior citaba mal quórum, actas, segunda convocatoria e impugnación.
 
 export const MARCO_LEGAL_PH = `
 ## MARCO LEGAL COLOMBIANO APLICABLE A PROPIEDAD HORIZONTAL
 
+Cita solo artículos que estén en este resumen o en los insumos. Si un tema no está aquí, no inventes la norma.
+
 ### 1. LEY 675 DE 2001 — Régimen de Propiedad Horizontal
 
-**Objeto (Art. 1):** Regular la forma especial de dominio denominada propiedad horizontal, en la que concurren derechos de propiedad exclusiva sobre bienes privados y derechos de copropiedad sobre bienes comunes.
+**Persona jurídica (arts. 32 y 33):** la forman los propietarios de los bienes privados; es civil, sin ánimo de lucro, y administra los bienes y servicios comunes. Su existencia y representación las certifica la alcaldía (art. 8).
 
-**Persona jurídica (Art. 32):** La propiedad horizontal, una vez constituida legalmente, da origen a una persona jurídica conformada por los propietarios de los bienes de dominio particular, sin ánimo de lucro, cuyo objeto es administrar correcta y eficazmente los bienes y servicios comunes.
+**Órganos (art. 36):** asamblea general, consejo de administración (si lo hay) y administrador.
 
-**Órganos de dirección y administración (Art. 36):**
-- Asamblea General de Propietarios (órgano máximo)
-- Consejo de Administración (si lo establece el reglamento, obligatorio en PH de uso mixto o comercial y residenciales con más de 30 bienes privados)
-- Administrador
+**Asamblea general:**
+- Art. 37: la forman los propietarios, sus representantes o delegados. El voto equivale al coeficiente; en vivienda, según la sentencia C-522 de 2002, solo para decisiones de contenido económico (las demás, un voto por unidad).
+- Art. 38: aprueba estados financieros y presupuesto, elige y remueve consejo, comité de convivencia y revisor fiscal, y reforma el reglamento, entre otras.
+- Art. 39: ordinaria al menos una vez al año, en la fecha del reglamento o, si este calla, en los 3 meses siguientes al vencimiento del periodo presupuestal. Convoca el administrador con mínimo 15 días calendario. La convocatoria incluye la relación de propietarios que adeudan expensas comunes. La extraordinaria solo decide lo previsto en el orden del día.
+- Art. 41: segunda convocatoria, el tercer día hábil siguiente al de la convocatoria inicial a las 8:00 p. m., salvo lo que diga el reglamento; decide un número plural de propietarios, cualquiera que sea el coeficiente representado.
+- Arts. 42 a 44: reuniones no presenciales y decisiones por escrito.
+- Art. 45 (quórum y mayorías): sesiona con más de la mitad de los coeficientes y decide con la mitad más uno de los coeficientes representados en la sesión.
+- Art. 46 (70 % de los coeficientes del conjunto): cambiar la destinación de bienes comunes o disminuir sensiblemente su uso; expensas extraordinarias que en la vigencia superen 4 veces las expensas necesarias mensuales; expensas no necesarias; uso exclusivo de un bien común; reforma de estatutos y reglamento; desafectación; reconstrucción si se destruyó al menos el 75 %; cambio de destinación genérica de bienes privados; compra de inmuebles; liquidación y disolución.
+- Art. 47 (actas): las firman el presidente y el secretario; indican si es ordinaria o extraordinaria, forma de la convocatoria, orden del día, nombre y calidad de los asistentes, su unidad y coeficiente, y los votos emitidos en cada caso. El administrador pone copia completa a disposición de los propietarios en máximo 20 días HÁBILES desde la reunión.
+- Impugnación (art. 49 de la Ley 675 y art. 382 del Código General del Proceso): 2 meses desde la fecha del acto.
 
-**Asamblea General (Arts. 37-46):**
-- Art. 37: Integración y alcance. Todos los propietarios son miembros.
-- Art. 38: Funciones — aprobar presupuesto, elegir administrador, aprobar reformas al reglamento, decidir sobre reconstrucción, aprobar estados financieros, nombrar revisor fiscal (si aplica).
-- Art. 39: Reuniones ordinarias (mínimo una vez al año, dentro de los 3 primeros meses) y extraordinarias.
-- Art. 40: Quórum deliberatorio — mayoría absoluta de coeficientes (>50%), salvo disposición especial.
-- Art. 41: Quórum decisorio — mayoría simple de los coeficientes representados en la reunión, salvo mayorías calificadas (70%) para: expensas extraordinarias >4 veces la cuota ordinaria mensual, cambios de uso, reforma del reglamento, disolución.
-- Art. 42: Decisiones en segunda convocatoria — con cualquier número plural de propietarios (mínimo 3).
-- Art. 43: Actas — De toda reunión se levantará un acta firmada por presidente y secretario de la reunión, en la que se indicará fecha, hora, lugar, convocatoria, quórum, asuntos tratados, proposiciones, votaciones, decisiones. El acta debe estar disponible dentro de los 20 días calendario siguientes.
-- Art. 45: Impugnación de decisiones ante la jurisdicción ordinaria dentro de los 2 meses siguientes.
+**Consejo de administración (arts. 53 a 55):** obligatorio en conjuntos comerciales o mixtos con más de 30 bienes privados (sin contar parqueaderos ni depósitos); en los residenciales es potestativo, según el reglamento. Número impar de 3 o más miembros. Delibera y decide con la mayoría de sus miembros, sin coeficientes, salvo quórum superior del reglamento. Toma las determinaciones necesarias para que la persona jurídica cumpla sus fines, según el reglamento.
 
-**Consejo de Administración (Arts. 53-58):**
-- Art. 53: Naturaleza — órgano colegiado consultivo y de control, no de administración directa.
-- Art. 55: Funciones — tomar decisiones para buen gobierno, aprobar contratación >20 SMMLV (o lo que fije el reglamento), supervisar al administrador.
+**Administrador (arts. 50 y 51):** representante legal. Convoca la asamblea, presenta cuentas y presupuesto, lleva libros y contabilidad, cuida los bienes comunes, cobra (sin necesidad de autorización para demandar), da a conocer las actas, hace efectivas las sanciones impuestas por el órgano competente y expide paz y salvos.
 
-**Administrador (Arts. 50-51):**
-- Art. 50: Naturaleza — representante legal de la persona jurídica, puede ser persona natural o jurídica.
-- Art. 51: Funciones:
-  1. Convocar a Asamblea.
-  2. Ejecutar las decisiones de la Asamblea y del Consejo.
-  3. Llevar la contabilidad bajo las normas legales.
-  4. Administrar con diligencia y cuidado los bienes de dominio común.
-  5. Cobrar y recaudar cuotas ordinarias y extraordinarias, multas y demás.
-  6. Elevar a escritura pública las reformas al reglamento.
-  7. Representar judicial y extrajudicialmente a la PH.
-  8. Notificar al propietario sobre los procesos que se adelanten contra él.
-  9. Hacer efectivas las sanciones por incumplimiento de obligaciones.
-  10. Expedir certificados de paz y salvo.
-  11. Las demás previstas en la ley y el reglamento.
+**Revisor fiscal (art. 56):** obligatorio en conjuntos comerciales o mixtos; en los residenciales, si lo decide la asamblea.
 
-**Obligaciones económicas (Arts. 29-31):**
-- Art. 29: Expensas comunes necesarias — obligación de todos los propietarios según coeficiente.
-- Art. 30: Solidaridad del propietario con el tenedor (arrendatario).
-- Art. 31: Intereses de mora por incumplimiento, a la tasa máxima legal.
+**Obligaciones económicas:**
+- Art. 29: todos los propietarios pagan las expensas comunes necesarias; hay solidaridad entre propietario y tenedor en las ordinarias, y entre el propietario anterior y el nuevo.
+- Art. 30: la mora causa intereses de una y media veces el interés bancario corriente, salvo que la asamblea fije uno inferior. El acta de la asamblea incluye los propietarios en mora.
+- Art. 35: fondo de imprevistos obligatorio, con un recargo mínimo del 1 % sobre el presupuesto anual de gastos comunes; la asamblea puede suspender su cobro cuando alcance el 50 % del presupuesto ordinario del año.
+- Art. 48: el certificado del administrador es título ejecutivo. No exige agotar antes mecanismos de conciliación.
+- Art. 15: seguro obligatorio de los bienes comunes contra incendio y terremoto.
 
-**Solución de conflictos (Art. 58):** Los conflictos entre propietarios o entre estos y el administrador se resolverán por comité de convivencia, mecanismos alternativos, o jurisdicción ordinaria.
-
-**Comité de convivencia (Art. 58):** Obligatorio. Debe intentar resolver los conflictos de convivencia antes de acudir a otra instancia.
-
-**Fondo de imprevistos (Art. 35):** La Asamblea podrá crear un fondo de imprevistos con al menos el 1% del presupuesto.
-
-**Coeficientes de copropiedad (Arts. 26-28):** Determinan la participación en asambleas, las expensas y los derechos sobre bienes comunes.
+**Convivencia y sanciones:**
+- Art. 58: el comité de convivencia (en uso residencial) intenta acuerdos; no impone sanciones y no es una instancia obligatoria previa.
+- Arts. 59 y 60: sanciones por obligaciones NO pecuniarias, previo requerimiento escrito con plazo, por la asamblea o por el consejo si el reglamento lo faculta, con debido proceso. Multas: máximo 2 expensas necesarias mensuales cada una y 10 en total.
 
 ### 2. LEY 1801 DE 2016 — Código Nacional de Seguridad y Convivencia Ciudadana
+La Policía puede atender comportamientos contrarios a la convivencia, como el ruido que perturba el descanso. No exige pasar antes por el comité de convivencia.
 
-**Relevancia para PH:**
-- Arts. 27-33: Comportamientos contrarios a la convivencia en inmuebles (ruidos, olores, desechos, tenencia de mascotas).
-- Art. 83: Comportamientos que afectan la convivencia en PH — incumplimiento del reglamento, obstaculización de zonas comunes, perturbación de la tranquilidad.
-- Art. 84: Procedimiento para aplicar medidas correctivas por la Policía — aplica cuando el comité de convivencia agota la vía interna.
-- Medidas correctivas: amonestación, multa general (tipo 1 a 4), suspensión temporal de actividad, decomiso.
-- La PH debe agotar primero sus mecanismos internos (comité de convivencia) antes de acudir a la Policía.
+### 3. LEY 1581 DE 2012 Y DECRETO 1377 DE 2013 (compilado en el Decreto 1074 de 2015) — Datos personales
+La copropiedad es responsable de los datos de propietarios, residentes, empleados y visitantes: finalidad informada, autorización cuando se requiera, política de tratamiento, seguridad y acceso restringido. No publiques datos personales que el documento no necesite.
 
-### 3. LEY 1581 DE 2012 — Protección de Datos Personales (Habeas Data)
+### 4. LEY 1755 DE 2015 — Derecho de petición
+Términos generales del art. 14: 15 días hábiles para peticiones, 10 para documentos e información y 30 para consultas. La Corte Constitucional ha admitido peticiones ante copropiedades (sentencia T-333 de 2018), con base en el art. 32 de esa ley.
 
-**Relevancia para PH:**
-- Art. 4: Principios — legalidad, finalidad, libertad, veracidad, transparencia, seguridad, confidencialidad.
-- Art. 9: Autorización del titular requerida para el tratamiento de datos.
-- Art. 10: Casos en que no se requiere autorización (orden judicial, datos de naturaleza pública, urgencia médica/sanitaria).
-- Art. 12: Deber de informar al titular sobre: qué datos se recopilan, para qué, derechos del titular, cómo ejercerlos.
-- Art. 17-18: Deberes de los responsables y encargados del tratamiento.
-- La PH como persona jurídica es responsable del tratamiento de datos de copropietarios, arrendatarios y visitantes.
-- Debe tener política de tratamiento de datos y aviso de privacidad.
-
-### 4. DECRETO 1377 DE 2013 — Reglamentario de Ley 1581
-
-- Art. 5: Autorización — puede ser por escrito, oral o mediante conductas inequívocas.
-- Art. 7: Datos recolectados antes de la ley — se pueden seguir tratando si se informa al titular.
-- Art. 10: Encargados del tratamiento — obligaciones de seguridad y confidencialidad.
-- Aplica a bases de datos de copropietarios, empleados, proveedores y visitantes de la PH.
-
-### 5. DECRETO 19 DE 2012 — Ley Antitrámites
-
-- Art. 25: Prohibición de exigir documentos que reposen en la misma entidad.
-- Art. 14: Peticiones verbales — pueden formularse verbalmente cuando el interesado no sepa escribir.
-- Simplificación de procesos internos en la PH: no duplicar solicitudes, agilizar certificaciones de paz y salvo.
-
-### 6. ARTÍCULO 23 DE LA CONSTITUCIÓN POLÍTICA DE COLOMBIA
-
-> "Toda persona tiene derecho a presentar peticiones respetuosas a las autoridades por motivos de interés general o particular y a obtener pronta resolución."
-
-- Aplica a la PH como persona jurídica: los copropietarios y terceros tienen derecho de petición.
-- El administrador debe responder en los términos de la Ley 1755 de 2015.
-
-### 7. LEY 1755 DE 2015 — Derecho de Petición
-
-- Art. 13: Objeto — regular el derecho fundamental de petición ante autoridades y particulares.
-- Art. 14: Términos para resolver:
-  - Peticiones generales: 15 días hábiles.
-  - Solicitudes de documentos/información: 10 días hábiles.
-  - Consultas: 30 días hábiles.
-- Art. 15: Contenido de la petición — designación de autoridad, nombre y datos del peticionario, objeto, razones, relación de documentos.
-- Art. 21: Funcionario sin competencia — debe informar al peticionario y remitir la solicitud en máximo 5 días hábiles.
-- El administrador de PH está obligado a responder peticiones en los mismos términos, conforme al Art. 32 de la Ley 675.
-
-### NORMAS COMPLEMENTARIAS FRECUENTES EN PH:
-- **NTC (Normas Técnicas Colombianas)** para mantenimiento de ascensores, piscinas, equipos contra incendio.
-- **Resolución 0312 de 2019** — Estándares mínimos del SG-SST (aplica si la PH tiene empleados directos).
-- **Decreto 1072 de 2015** — Decreto Único Reglamentario del Sector Trabajo (SG-SST).
-- **Ley 2050 de 2020** — Modifica términos para asambleas virtuales y mixtas en PH.
+### 5. SEGURIDAD Y SALUD EN EL TRABAJO
+Decreto 1072 de 2015 y Resolución 0312 de 2019 (estándares mínimos), también cuando se contrata personal de forma civil o comercial.
 `;

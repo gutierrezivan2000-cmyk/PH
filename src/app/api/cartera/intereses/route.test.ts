@@ -4,9 +4,10 @@ const { db, registrar } = vi.hoisted(() => ({
   db: {
     property: { findFirst: vi.fn(), update: vi.fn() },
     unit: { findMany: vi.fn() },
-    charge: { findMany: vi.fn(), createMany: vi.fn() },
+    charge: { findMany: vi.fn(), createMany: vi.fn(), groupBy: vi.fn() },
     unitPayment: { groupBy: vi.fn() },
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
   registrar: vi.fn(),
@@ -29,6 +30,8 @@ beforeEach(() => {
   db.unitPayment.groupBy.mockReset().mockResolvedValue([]);
   db.charge.createMany.mockReset().mockResolvedValue({ count: 1 });
   db.$executeRaw.mockReset().mockResolvedValue(1);
+  db.$queryRaw.mockReset().mockResolvedValue([]);
+  db.charge.groupBy.mockReset().mockResolvedValue([]);
   registrar.mockReset();
   // 1ª lectura: cargos de la propiedad; 2ª: intereses ya liquidados del mes.
   db.charge.findMany.mockReset().mockImplementation(async (args: { where: { type?: string } }) =>

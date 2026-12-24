@@ -1,4 +1,5 @@
-import { Resend } from "resend";
+import { randomUUID } from "node:crypto";
+import { Resend, type CreateBatchOptions } from "resend";
 
 let _resend: Resend | null = null;
 
@@ -34,6 +35,58 @@ function getResend(): Resend {
 }
 
 const FROM_EMAIL = process.env.RESEND_FROM_EMAIL || "SOPH.IA <noreply@sophiagrouph.com>";
+
+/* ── Envío por lotes ────────────────────────────────────────────────────── */
+
+const TAMANO_DE_LOTE = 100; // tope del proveedor por petición
+const INTENTOS_POR_LOTE = 4;
+const PAUSA_ENTRE_LOTES_MS = 550; // el proveedor admite unas 2 peticiones por segundo: sin pausa, el tercer lote se perdía
+const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Errores que se arreglan esperando: saturación, límite de ritmo, red caída o la misma petición todavía en curso. */
+const PASAJEROS = new Set(["rate_limit_exceeded", "application_error", "internal_server_error", "concurrent_idempotent_requests"]);
+
+/**
+ * Manda los mensajes en lotes de 100 y devuelve las POSICIONES de los que no salieron.
+ * - Un fallo pasajero se reintenta con la MISMA clave de idempotencia: si el proveedor sí había recibido el lote y se perdió la
+ *   respuesta, no lo manda otra vez.
+ * - Si rechaza el lote por una dirección mal escrita, se repite en modo permisivo: salen los demás y solo falla esa.
+ * `clave` identifica el envío (el id del comunicado); dos envíos distintos con el mismo texto llevan claves distintas.
+ */
+async function enviarPorLotes(mensajes: CreateBatchOptions, clave: string = randomUUID()): Promise<{ fallidos: number[] }> {
+  const resend = getResend();
+  const fallidos: number[] = [];
+  for (let i = 0; i < mensajes.length; i += TAMANO_DE_LOTE) {
+    if (i > 0) await esperar(PAUSA_ENTRE_LOTES_MS);
+    const lote = mensajes.slice(i, i + TAMANO_DE_LOTE);
+    let permisivo = false;
+    let listo = false;
+    for (let intento = 1; intento <= INTENTOS_POR_LOTE && !listo; intento++) {
+      let nombre = "application_error";
+      try {
+        const res = await resend.batch.send(lote, {
+          idempotencyKey: `${clave}/${i / TAMANO_DE_LOTE}${permisivo ? "/p" : ""}`,
+          ...(permisivo ? { batchValidation: "permissive" as const } : {}),
+        });
+        if (!res.error) {
+          const rechazados = (res.data as { errors?: { index: number }[] } | null)?.errors ?? [];
+          for (const e of rechazados) fallidos.push(i + e.index);
+          listo = true;
+          break;
+        }
+        nombre = res.error.name;
+        console.error("[email] lote rechazado:", res.error.name, res.error.message);
+      } catch (e) {
+        console.error("[email] lote fallido:", e instanceof Error ? e.message : e);
+      }
+      if (nombre === "validation_error" && !permisivo) permisivo = true;
+      else if (!PASAJEROS.has(nombre)) break; // llave inválida, cuota del proveedor…: reintentar no sirve
+      else if (intento < INTENTOS_POR_LOTE) await esperar(700 * intento);
+    }
+    if (!listo) fallidos.push(...lote.map((_, j) => i + j));
+  }
+  return { fallidos };
+}
 
 export async function sendPasswordResetEmail(email: string, resetUrl: string): Promise<void> {
   const resend = getResend();
@@ -137,30 +190,23 @@ export async function sendPortalLinkEmails(params: {
   logoUrl?: string | null;
   brandColor?: string | null;
 }): Promise<{ sent: number; failed: number; failedUnits: string[] }> {
-  const resend = getResend();
   const accent =
     params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor) ? params.brandColor : "#7c3aed";
   const brandHeader = params.logoUrl
     ? `<img src="${escapeHtml(params.logoUrl)}" alt="${escapeHtml(params.senderName)}" style="max-height:44px;max-width:180px;margin:0 auto;display:block;"/>`
     : `<h1 style="color:#fff;font-size:20px;margin:0;font-weight:800;">${escapeHtml(params.senderName)}</h1>`;
 
-  let sent = 0;
-  let failed = 0;
   // Qué unidades quedaron sin enviar. Sin esto el administrador solo veía un
   // número y no tenía forma de saber a quién reenviar: la única salida era
   // repetir el envío masivo, duplicando el correo a los que sí lo recibieron
   // y volviendo a descontar cuota.
-  const failedUnits: string[] = [];
-  const CHUNK = 100;
-  for (let i = 0; i < params.recipients.length; i += CHUNK) {
-    const chunk = params.recipients.slice(i, i + CHUNK);
-    try {
-      const payload = chunk.map((rcpt) => ({
-        from: FROM_EMAIL,
-        to: rcpt.email,
-        subject: `Tu portal de ${params.propertyName} — ${rcpt.unitLabel}`,
-        ...(params.replyTo ? { replyTo: params.replyTo } : {}),
-        html: `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+  const { fallidos } = await enviarPorLotes(
+    params.recipients.map((rcpt) => ({
+      from: FROM_EMAIL,
+      to: rcpt.email,
+      subject: `Tu portal de ${params.propertyName} — ${rcpt.unitLabel}`,
+      ...(params.replyTo ? { replyTo: params.replyTo } : {}),
+      html: `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;">
   <div style="max-width:480px;margin:32px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
     <div style="background:${accent};padding:24px;text-align:center;">${brandHeader}
@@ -182,22 +228,13 @@ export async function sendPortalLinkEmails(params: {
     </div>
   </div>
 </body></html>`,
-      }));
-      const res = await resend.batch.send(payload);
-      if (res.error) {
-        console.error("[email] portal batch error:", res.error);
-        failed += chunk.length;
-        failedUnits.push(...chunk.map((c) => c.unitLabel));
-      } else {
-        sent += chunk.length;
-      }
-    } catch (e) {
-      console.error("[email] portal send failed:", e);
-      failed += chunk.length;
-      failedUnits.push(...chunk.map((c) => c.unitLabel));
-    }
-  }
-  return { sent, failed, failedUnits };
+    }))
+  );
+  return {
+    sent: params.recipients.length - fallidos.length,
+    failed: fallidos.length,
+    failedUnits: fallidos.map((i) => params.recipients[i].unitLabel),
+  };
 }
 
 /**
@@ -251,6 +288,62 @@ export async function sendMeetingReadyEmail(params: {
   }
 }
 
+const TIPO_DE_PQRS: Record<string, string> = { peticion: "Petición", queja: "Queja", reclamo: "Reclamo", sugerencia: "Sugerencia" };
+
+/**
+ * Avisa al administrador que un residente radicó una PQRS. Lleva el asunto y la unidad, no el mensaje ni el contacto del residente:
+ * eso se lee en la bandeja. No gasta el cupo de comunicados. Best-effort: nunca lanza.
+ */
+export async function sendPqrsAlertEmail(params: {
+  to: string;
+  code: string;
+  type: string;
+  subject: string;
+  unitLabel: string;
+  propertyName: string;
+  /** «Vence en 15 días hábiles (15 ene)». */
+  plazo: string;
+  url: string;
+}): Promise<{ sent: boolean }> {
+  if (!params.to || !process.env.RESEND_API_KEY) return { sent: false };
+  const tipo = TIPO_DE_PQRS[params.type] ?? "Solicitud";
+  const asunto = params.subject.replace(/\s+/g, " ").trim();
+  try {
+    const res = await getResend().emails.send(
+      {
+        from: FROM_EMAIL,
+        to: params.to,
+        subject: `${tipo} nueva de ${params.unitLabel} — ${params.propertyName} (${params.code})`.replace(/\s+/g, " ").slice(0, 180),
+        html: `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;">
+  <div style="max-width:480px;margin:40px auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+    <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9);padding:28px 24px;text-align:center;">
+      <h1 style="color:#fff;font-size:26px;margin:0;font-weight:800;letter-spacing:-0.5px;">SOPH.IA</h1>
+    </div>
+    <div style="padding:28px 24px;">
+      <h2 style="color:#1f2937;font-size:19px;margin:0 0 8px;">Tienes una ${tipo.toLowerCase()} nueva</h2>
+      <p style="color:#374151;font-size:15px;font-weight:600;margin:0 0 4px;">${escapeHtml(asunto)}</p>
+      <p style="color:#6b7280;font-size:13px;line-height:1.5;margin:0 0 16px;">${escapeHtml(params.unitLabel)} · ${escapeHtml(params.propertyName)} · ${escapeHtml(params.code)}</p>
+      ${params.plazo ? `<p style="color:#6b7280;font-size:14px;line-height:1.6;margin:0 0 24px;">Plazo de referencia para responder: <strong>${escapeHtml(params.plazo)}</strong>.</p>` : ""}
+      <div style="text-align:center;margin:0 0 8px;">
+        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#7c3aed;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Leer y responder</a>
+      </div>
+    </div>
+    <div style="border-top:1px solid #f3f4f6;padding:16px 24px;text-align:center;">
+      <p style="color:#d1d5db;font-size:11px;margin:0;">SOPH.IA &copy; ${new Date().getFullYear()}</p>
+    </div>
+  </div>
+</body></html>`,
+      },
+      { idempotencyKey: `pqrs-aviso/${params.code}` }
+    );
+    return { sent: !res.error };
+  } catch (e) {
+    console.error("[email] aviso de PQRS:", e instanceof Error ? e.message : e);
+    return { sent: false };
+  }
+}
+
 export interface AnnouncementEmailParams {
   recipients: string[];
   subject: string;
@@ -262,17 +355,20 @@ export interface AnnouncementEmailParams {
   replyTo?: string;
   logoUrl?: string | null;
   brandColor?: string | null;
+  /** Por qué recibe este correo (texto plano). Por omisión, el del directorio de la copropiedad. */
+  pie?: string;
+  /** Identifica este envío ante el proveedor (el id del comunicado): un reintento con la misma clave no lo repite. */
+  clave?: string;
 }
 
 /**
  * Send a comunicado to many recipients via Resend's batch API (chunks of 100,
  * individual `to` per message — recipients never see each other).
- * Returns how many emails were accepted.
+ * `sent` cuenta los que ACEPTÓ el proveedor (no confirma entrega ni lectura) y `fallidos` son las direcciones que no salieron.
  */
 export async function sendAnnouncementEmails(
   params: AnnouncementEmailParams
-): Promise<{ sent: number; failed: number }> {
-  const resend = getResend();
+): Promise<{ sent: number; failed: number; fallidos: string[] }> {
   const accent = params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor)
     ? params.brandColor
     : "#7c3aed";
@@ -280,6 +376,12 @@ export async function sendAnnouncementEmails(
   const brandHeader = params.logoUrl
     ? `<img src="${escapeHtml(params.logoUrl)}" alt="${escapeHtml(params.senderName)}" style="max-height:48px;max-width:200px;margin:0 auto;display:block;"/>`
     : `<h1 style="color:#fff;font-size:22px;margin:0;font-weight:800;letter-spacing:-0.5px;">${escapeHtml(params.senderName)}</h1>`;
+
+  const pie =
+    params.pie ??
+    (params.replyTo
+      ? "Lo recibes porque tu correo está en el directorio de la copropiedad: si no quieres recibir más, responde a este mensaje y pídele a la administración que lo retire."
+      : "");
 
   const html = `
 <!DOCTYPE html>
@@ -296,39 +398,27 @@ export async function sendAnnouncementEmails(
       ${params.contentHtml}
     </div>
     <div style="border-top:1px solid #f3f4f6;padding:16px 24px;text-align:center;">
-      <p style="color:#9ca3af;font-size:11px;margin:0 0 4px;">Comunicado oficial de la administración de ${escapeHtml(params.propertyName)}.</p>
+      <p style="color:#9ca3af;font-size:11px;margin:0 0 4px;">Mensaje de la administración de ${escapeHtml(params.propertyName)}.${escapeHtml(pie ? ` ${pie}` : "")}</p>
       <p style="color:#d1d5db;font-size:11px;margin:0;">Enviado con SOPH.IA &copy; ${new Date().getFullYear()}</p>
     </div>
   </div>
 </body>
 </html>`;
 
-  let sent = 0;
-  let failed = 0;
-  const CHUNK = 100;
-  for (let i = 0; i < params.recipients.length; i += CHUNK) {
-    const chunk = params.recipients.slice(i, i + CHUNK);
-    try {
-      const payload = chunk.map((to) => ({
-        from: FROM_EMAIL,
-        to,
-        subject: params.subject,
-        html,
-        ...(params.replyTo ? { replyTo: params.replyTo } : {}),
-      }));
-      const res = await resend.batch.send(payload);
-      if (res.error) {
-        console.error("[email] batch error:", res.error);
-        failed += chunk.length;
-      } else {
-        sent += chunk.length;
-      }
-    } catch (e) {
-      console.error("[email] batch send failed:", e);
-      failed += chunk.length;
-    }
-  }
-  return { sent, failed };
+  const { fallidos } = await enviarPorLotes(
+    params.recipients.map((to) => ({
+      from: FROM_EMAIL,
+      to,
+      subject: params.subject,
+      html,
+      // «Cancelar suscripción» del cliente de correo: le escribe a la administración, que es quien lleva el directorio.
+      ...(params.replyTo
+        ? { replyTo: params.replyTo, headers: { "List-Unsubscribe": `<mailto:${params.replyTo}?subject=${encodeURIComponent("No quiero recibir más correos de la copropiedad")}>` } }
+        : {}),
+    })),
+    params.clave
+  );
+  return { sent: params.recipients.length - fallidos.length, failed: fallidos.length, fallidos: fallidos.map((i) => params.recipients[i]) };
 }
 
 export async function sendVerificationEmail(email: string, code: string): Promise<void> {

@@ -8,6 +8,7 @@ import { BotonIcono } from "./Boton";
 import { Cuadro } from "./Estado";
 import { Lupa } from "./Iconos";
 import { Loseta } from "./Loseta";
+import { MarcaS } from "./MarcaS";
 import type { Tono } from "./modulos";
 import { nombreCorto, unir } from "./util";
 
@@ -34,12 +35,12 @@ export function Armazon({ indice, children, idPrincipal = "k-principal", classNa
   );
 }
 
-/** Logotipo: ficha violeta-fucsia con la «S» + «SOPH.IA». `compacta` se acepta y se ignora (lo decide el CSS). */
+/** Logotipo: el edificio con la «S» encendida + «SOPH.IA». `compacta` se acepta y se ignora (lo decide el CSS). */
 export function Marca({ compacta }: { compacta?: boolean }) {
   void compacta;
   return (
     <>
-      <span className="k-marca-s" aria-hidden="true">S</span>
+      <span className="k-marca-s" aria-hidden="true"><MarcaS tam={38} /></span>
       <span className="k-marca-w">SOPH<span>.</span>IA</span>
     </>
   );

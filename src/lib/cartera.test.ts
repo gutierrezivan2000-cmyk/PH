@@ -10,6 +10,12 @@ import {
   parseNumericToken,
   computeAgingReport,
   interesMora,
+  corteDeIntereses,
+  interesDelMes,
+  parseMontoCOP,
+  parsePorcentaje,
+  parseTelefono,
+  partirLineaDeUnidad,
 } from "./cartera";
 
 describe("fmtCOP", () => {
@@ -293,5 +299,75 @@ describe("pendientesDespuesDelCredito", () => {
       ["Marzo", 300],
     ]);
     expect(r.reduce((s, c) => s + c.pendiente, 0)).toBe(400);
+  });
+});
+
+describe("días de mora con saldo a favor sin imputar", () => {
+  it("cuenta desde la primera cuota que el saldo no cubre, no desde la que ya cubre", () => {
+    const cargos = [
+      { amount: 400, paidAmount: 0, dueDate: new Date("2026-05-10T12:00:00Z") },
+      { amount: 400, paidAmount: 0, dueDate: new Date("2026-06-10T12:00:00Z") },
+    ];
+    const s = computeUnitSummary(cargos, 500, new Date("2026-07-20T17:00:00Z"));
+    expect(s).toMatchObject({ balance: 300, overdueAmount: 300, overdueDays: 40 });
+  });
+});
+
+describe("intereses al corte", () => {
+  const cuota = (mes: string, extra = {}) => ({ type: "admin", amount: 1_000_000, paidAmount: 0, dueDate: new Date(`2026-${mes}-10T12:00:00Z`), ...extra });
+  const marzo = corteDeIntereses(2026, 3, new Date("2026-05-02T17:00:00Z"))!;
+
+  it("el corte es el último día del mes, o hoy en Bogotá si está en curso; un mes futuro no se liquida", () => {
+    expect(marzo.toISOString()).toBe("2026-03-31T12:00:00.000Z");
+    expect(corteDeIntereses(2026, 3, new Date("2026-03-15T17:00:00Z"))!.toISOString()).toBe("2026-03-15T12:00:00.000Z");
+    // 31 de marzo, 8 p. m. en Bogotá: en UTC ya es abril, pero abril no ha empezado.
+    expect(corteDeIntereses(2026, 4, new Date("2026-04-01T01:00:00Z"))).toBeNull();
+  });
+  it("mes completo en mora: tasa completa; la cuota del mes, solo los días vencidos", () => {
+    expect(interesDelMes([cuota("02")], 0, 2, 2026, 3, marzo)).toBe(20_000);
+    expect(interesDelMes([cuota("03")], 0, 2, 2026, 3, marzo)).toBe(Math.round((20_000 * 21) / 31));
+    expect(interesDelMes([cuota("04")], 0, 2, 2026, 3, marzo)).toBe(0); // vence después del corte
+  });
+  it("no cobra sobre intereses anteriores ni sobre lo que cubre un saldo a favor", () => {
+    const conInteres = [cuota("02"), cuota("02", { type: "interes", amount: 50_000 })];
+    expect(interesDelMes(conInteres, 0, 2, 2026, 3, marzo)).toBe(20_000);
+    expect(interesDelMes([cuota("02")], 400_000, 2, 2026, 3, marzo)).toBe(12_000);
+    expect(interesDelMes([cuota("02")], 1_500_000, 2, 2026, 3, marzo)).toBe(0);
+  });
+});
+
+describe("montos y porcentajes escritos a mano", () => {
+  it("entiende las formas usuales de escribir pesos", () => {
+    for (const t of ["350000", "350.000", "$350.000", "$ 350.000", "350,000", "350.000,00", "350,000.00", "COP 350.000", " 350 000 "]) {
+      expect(parseMontoCOP(t), t).toBe(350_000);
+    }
+    expect(parseMontoCOP("1.250.000")).toBe(1_250_000);
+    expect(parseMontoCOP("1,250,000.50")).toBe(1_250_001);
+  });
+  it("lo que no se entiende es null, nunca otro valor", () => {
+    for (const t of ["", "abc", "1.5", "350.00", "1.234.56", "1.234,567", "-350.000", "3.50.000", "350.000 pesos"]) expect(parseMontoCOP(t), t).toBeNull();
+  });
+  it("en un porcentaje el punto y la coma son decimales", () => {
+    expect(["1.25", "1,25", "1,25 %", "2", "0.8543"].map(parsePorcentaje)).toEqual([1.25, 1.25, 1.25, 2, 0.8543]);
+    expect(["", "x", "1.2.3", "-1"].map(parsePorcentaje)).toEqual([null, null, null, null]);
+  });
+});
+
+describe("líneas pegadas de unidades", () => {
+  it("la coma decimal no parte el coeficiente", () => {
+    expect(partirLineaDeUnidad("Apto 101, María, maria@x.com, 1,25, 350.000")).toEqual(["Apto 101", "María", "maria@x.com", "1,25", "350.000"]);
+    expect(partirLineaDeUnidad("Apto 101,María,1,350000")).toEqual(["Apto 101", "María", "1", "350000"]);
+    expect(partirLineaDeUnidad("Apto 1, 0,012345")).toEqual(["Apto 1", "0,012345"]);
+    expect(partirLineaDeUnidad("Apto 1;Pérez;1,234;350,000")).toEqual(["Apto 1", "Pérez", "1,234", "350,000"]);
+    expect(partirLineaDeUnidad("Apto 1, 1,25%")).toEqual(["Apto 1", "1,25"]);
+  });
+  it("0,854 y 0.854 son coeficientes; 350,000 es una cuota", () => {
+    expect(["0,854", "0.854", "1,234", "350,000"].map(parseNumericToken)).toEqual([
+      { kind: "coef", value: 0.854 }, { kind: "coef", value: 0.854 }, { kind: "coef", value: 1.234 }, { kind: "fee", value: 350_000 },
+    ]);
+  });
+  it("reconoce teléfonos y no los confunde con cuotas", () => {
+    expect(["3001112233", "+57 300 111 2233", "300-111-2233", "6012345678"].map(parseTelefono)).toEqual(["3001112233", "3001112233", "3001112233", "6012345678"]);
+    expect(["350000", "1.250.000", "Apto 301", "3500000"].map(parseTelefono)).toEqual([null, null, null, null]);
   });
 });

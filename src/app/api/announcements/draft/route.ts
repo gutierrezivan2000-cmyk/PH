@@ -4,7 +4,7 @@ export const maxDuration = 60;
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { exigirModulo } from "@/lib/modulos-acceso";
-import { AGENTS } from "@/lib/agents";
+import { ENTRENAMIENTOS } from "@/lib/agentes/entrenamiento";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -72,7 +72,9 @@ export async function POST(req: NextRequest) {
 
     const { generateWithClaude } = await import("@/lib/ai-client");
 
-    const system = `${AGENTS.hermes.systemPrompt}
+    const system = `Eres Hermes, quien redacta las comunicaciones de una administración de propiedad horizontal en Colombia.
+
+${ENTRENAMIENTOS.hermes.nucleo.trim()}
 
 Tarea especifica: redacta UNA circular/comunicado oficial listo para enviar por correo a los residentes de una copropiedad.
 Formato de salida OBLIGATORIO:

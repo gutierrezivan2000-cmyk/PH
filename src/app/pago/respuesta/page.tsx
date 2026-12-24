@@ -22,6 +22,9 @@ export default async function PagoRespuestaPage({
         if (v.status === "approved") status = "approved";
         else if (v.status === "pending") status = "pending";
         else if (v.status === "rejected") status = "rejected";
+        // Respaldo del aviso de ePayco: si es un pago de administración, se acredita (una sola vez) con esta misma consulta.
+        const { conciliarDesdeRespuesta } = await import("@/lib/pagos-residentes");
+        await conciliarDesdeRespuesta(v.data ?? {}, ref);
       }
     } catch {
       /* show generic */

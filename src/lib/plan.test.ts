@@ -9,6 +9,7 @@ import {
   accessibleAgents,
   GRACE_DAYS,
 } from "./plan";
+import { AGENT_IDS, COMING_SOON_AGENT_IDS } from "./agents";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -107,22 +108,11 @@ describe("hasActiveAccess", () => {
 });
 
 describe("agent access", () => {
-  it("included agents are always accessible", () => {
-    expect(canAccessAgent("themis")).toBe(true);
-    expect(canAccessAgent("chronos")).toBe(true);
-  });
-
-  it("coming-soon agents are locked even if in addonAgents", () => {
-    expect(canAccessAgent("metra", { addonAgents: ["metra"] })).toBe(false);
-    expect(canAccessAgent("hermes", { addonAgents: ["hermes"] })).toBe(false);
-  });
-
-  it("accessibleAgents excludes coming-soon add-ons", () => {
-    const list = accessibleAgents({ addonAgents: ["metra", "hermes"] });
-    expect(list).toContain("themis");
-    expect(list).toContain("chronos");
-    expect(list).not.toContain("metra");
-    expect(list).not.toContain("hermes");
+  it("los seis agentes están incluidos en todos los planes, sin complementos", () => {
+    for (const id of AGENT_IDS) expect(canAccessAgent(id), id).toBe(true);
+    expect(accessibleAgents(null)).toEqual(AGENT_IDS);
+    expect(accessibleAgents({ addonAgents: ["metra"] })).toEqual(AGENT_IDS); // un complemento viejo no duplica nada
+    expect(COMING_SOON_AGENT_IDS).toEqual([]);
   });
 });
 
@@ -149,8 +139,7 @@ describe("fase de pruebas abierta", () => {
     expect(r.status).toBe("expired");
   });
 
-  it("los agentes de pago siguen siendo de pago (la fase abre Pro, no Élite)", () => {
-    expect(canAccessAgent("themis", null)).toBe(true);
-    expect(canAccessAgent("metra", { addonAgents: ["metra"] })).toBe(false);
+  it("los agentes no dependen de la fase de pruebas", () => {
+    expect(canAccessAgent("metra", null)).toBe(true);
   });
 });

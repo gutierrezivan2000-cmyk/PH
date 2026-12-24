@@ -4,9 +4,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { registrarEvento } from "@/lib/agentes/eventos";
+import { TIPOS_DE_PQRS as TYPES, plazoDePqrs, textoDelPlazo } from "@/lib/pqrs";
+import { tomarTurno } from "@/lib/una-sola-vez";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
-const TYPES = ["peticion", "queja", "reclamo", "sugerencia"] as const;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,48}$/;
 
 // Radicado: PQR- + 6 unambiguous chars (no 0/O/1/I).
@@ -22,8 +23,35 @@ async function unitFromToken(token: string) {
   const { db } = await import("@/lib/db");
   return db.unit.findUnique({
     where: { portalToken: token },
-    select: { id: true, label: true, propertyId: true, property: { select: { userId: true } } },
+    select: { id: true, label: true, propertyId: true, property: { select: { userId: true, name: true } } },
   });
+}
+
+/** Correo al administrador con la solicitud nueva. Mejor esfuerzo: la PQRS ya quedó radicada y un correo que no sale no la deshace. */
+async function avisarAlAdministrador(
+  unit: { label: string; property: { userId: string; name: string } },
+  q: { code: string; type: string; subject: string; createdAt: Date }
+): Promise<void> {
+  try {
+    const { db } = await import("@/lib/db");
+    const admin = await db.user.findUnique({ where: { id: unit.property.userId }, select: { email: true } });
+    if (!admin?.email) return;
+    const { sendPqrsAlertEmail } = await import("@/lib/email");
+    const { urlBase } = await import("@/lib/app-url");
+    const plazo = plazoDePqrs({ status: "radicado", createdAt: q.createdAt });
+    await sendPqrsAlertEmail({
+      to: admin.email,
+      code: q.code,
+      type: q.type,
+      subject: q.subject,
+      unitLabel: unit.label,
+      propertyName: unit.property.name,
+      plazo: plazo ? textoDelPlazo(plazo) : "",
+      url: `${urlBase()}/dashboard/pqrs`,
+    });
+  } catch (e) {
+    console.error("[portal pqrs] no se pudo avisar al administrador:", e instanceof Error ? e.message : e);
+  }
 }
 
 /** List the unit's PQRS (portal view). Query: ?token=... */
@@ -124,30 +152,49 @@ export async function POST(req: NextRequest) {
     }
 
     const { db } = await import("@/lib/db");
-    // Unique code with a couple retries.
-    let created = null;
-    for (let attempt = 0; attempt < 4 && !created; attempt++) {
-      const code = newCode();
-      try {
-        created = await db.pqrs.create({
-          data: {
-            userId: unit.property.userId,
-            propertyId: unit.propertyId,
-            unitId: unit.id,
-            unitLabel: unit.label,
-            code,
-            type: kind,
-            subject: subject.trim().slice(0, 160),
-            status: "radicado",
-            residentName: residentName?.trim().slice(0, 100) || null,
-            residentContact: residentContact?.trim().slice(0, 120) || null,
-            messages: { create: { fromAdmin: false, content: message.trim().slice(0, 4000) } },
-          },
-          select: { id: true, code: true },
-        });
-      } catch {
-        if (attempt === 3) throw new Error("code collision");
+    const asunto = subject.trim().replace(/\s+/g, " ").slice(0, 160);
+    const texto = message.trim().slice(0, 4000);
+
+    // Doble toque o reintento con mala señal: se devuelve el radicado que ya existe en vez de crear otro.
+    const turno = await tomarTurno("pqrs-radicar", [unit.id, kind, asunto, texto], 5 * 60 * 1000);
+    if (!turno.ok) {
+      const previa = await db.pqrs.findFirst({
+        where: { unitId: unit.id, type: kind, subject: asunto },
+        orderBy: { createdAt: "desc" },
+        select: { code: true },
+      });
+      if (previa) return NextResponse.json({ ok: true, code: previa.code, repetida: true });
+      return NextResponse.json({ error: "Tu solicitud se está radicando. Espera unos segundos y recarga la página." }, { status: 409 });
+    }
+
+    // Unique code with a couple retries (solo ante un choque de radicado; cualquier otro error sube).
+    let created: { id: string; code: string; createdAt: Date } | null = null;
+    try {
+      for (let attempt = 0; !created; attempt++) {
+        try {
+          created = await db.pqrs.create({
+            data: {
+              userId: unit.property.userId,
+              propertyId: unit.propertyId,
+              unitId: unit.id,
+              unitLabel: unit.label,
+              code: newCode(),
+              type: kind,
+              subject: asunto,
+              status: "radicado",
+              residentName: residentName?.trim().slice(0, 100) || null,
+              residentContact: residentContact?.trim().slice(0, 120) || null,
+              messages: { create: { fromAdmin: false, content: texto } },
+            },
+            select: { id: true, code: true, createdAt: true },
+          });
+        } catch (e) {
+          if ((e as { code?: string })?.code !== "P2002" || attempt >= 3) throw e;
+        }
       }
+    } catch (e) {
+      await turno.soltar();
+      throw e;
     }
 
     await registrarEvento({
@@ -155,13 +202,16 @@ export async function POST(req: NextRequest) {
       propertyId: unit.propertyId,
       modulo: "pqrs",
       accion: "pqrs_radicada",
-      resumen: `PQRS ${created!.code} radicada desde el portal por ${unit.label} (${kind}): ${subject.trim().slice(0, 100)}`,
+      resumen: `PQRS ${created.code} radicada desde el portal por ${unit.label} (${kind}): ${asunto.slice(0, 100)}`,
       refType: "Pqrs",
-      refId: created!.id,
+      refId: created.id,
       actor: "residente",
     });
 
-    return NextResponse.json({ ok: true, code: created!.code }, { status: 201 });
+    // Sin este aviso, el administrador solo se enteraba si entraba a mirar la bandeja, con el plazo corriendo.
+    await avisarAlAdministrador(unit, { ...created, type: kind, subject: asunto });
+
+    return NextResponse.json({ ok: true, code: created.code }, { status: 201 });
   } catch (e) {
     console.error("[portal pqrs POST]", e);
     return NextResponse.json({ error: "No se pudo radicar la solicitud. Intenta de nuevo." }, { status: 500 });

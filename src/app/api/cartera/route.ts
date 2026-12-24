@@ -8,9 +8,10 @@ const IS_DEMO = process.env.DEMO_MODE === "true";
 
 // Colombia is UTC-5 year-round.
 const BOGOTA_OFFSET_MS = 5 * 60 * 60 * 1000;
-function bogotaMonthStart(now: Date): Date {
+/** Primer instante del mes en Bogotá; `desfase` 1 da el del mes siguiente. */
+function bogotaMonthStart(now: Date, desfase = 0): Date {
   const local = new Date(now.getTime() - BOGOTA_OFFSET_MS);
-  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) + BOGOTA_OFFSET_MS);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + desfase, 1) + BOGOTA_OFFSET_MS);
 }
 
 export async function GET(req: NextRequest) {
@@ -64,7 +65,8 @@ export async function GET(req: NextRequest) {
     const tasaMora = parseFeatures(property.features).tasaMora ?? null;
 
     const now = new Date();
-    const monthStart = bogotaMonthStart(now);
+    // Con tope: sin él, causar enero en diciembre sumaba enero a lo «causado este mes».
+    const delMes = { gte: bogotaMonthStart(now), lt: bogotaMonthStart(now, 1) };
 
     const [units, charges, paymentSums, lastPayments] = await Promise.all([
       db.unit.findMany({
@@ -120,11 +122,11 @@ export async function GET(req: NextRequest) {
 
     const [collectedThisMonth, chargedThisMonth] = await Promise.all([
       db.unitPayment.aggregate({
-        where: { propertyId, receivedAt: { gte: monthStart } },
+        where: { propertyId, receivedAt: delMes },
         _sum: { amount: true },
       }),
       db.charge.aggregate({
-        where: { propertyId, dueDate: { gte: monthStart } },
+        where: { propertyId, dueDate: delMes },
         _sum: { amount: true },
       }),
     ]);

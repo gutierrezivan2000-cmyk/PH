@@ -3,7 +3,7 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { parseNumericToken } from "@/lib/cartera";
+import { parseNumericToken, parseTelefono, partirLineaDeUnidad } from "@/lib/cartera";
 import { registrarEvento } from "@/lib/agentes/eventos";
 
 // Sin anclas: sirve para BUSCAR un correo dentro de una línea suelta
@@ -31,6 +31,14 @@ function extractEmail(raw: unknown): string | null {
   return m ? m[0].slice(0, 120) : null;
 }
 const MAX_UNITS_PER_PROPERTY = 1000;
+/** El tope que ya usan la importación y la edición. */
+const CUOTA_MAXIMA = 100_000_000;
+
+/**
+ * Lo que identifica a una unidad dentro de la propiedad es su nombre, no el correo: importar dos veces el mismo listado duplicaba
+ * todas las unidades sin correo (y sus cuotas al causar), y el segundo apartamento de un mismo dueño se omitía por tener su correo.
+ */
+const claveDeUnidad = (label: string) => label.trim().toLowerCase().replace(/\s+/g, " ");
 
 async function ownedProperty(propertyId: string, userId: string) {
   return db.property.findFirst({
@@ -76,7 +84,7 @@ export async function GET(
  * Bulk add from pasted lines. Each line: "Apto 101, María Pérez, maria@x.com"
  * (separators: comma / semicolon / tab). The email is detected anywhere in the
  * line; the first non-email token is the label, the second the resident name.
- * Lines with an email that already exists in this property are skipped.
+ * Lines whose unit already exists in this property are skipped.
  */
 export async function POST(
   req: NextRequest,
@@ -109,14 +117,8 @@ export async function POST(
     // ── Structured create (from the AI file import, after admin review) ──
     if (Array.isArray(body.units)) {
       const incoming = body.units.slice(0, MAX_UNITS_PER_PROPERTY) as Array<Record<string, unknown>>;
-      const [existingCount, existingUnitsE] = await Promise.all([
-        db.unit.count({ where: { propertyId } }),
-        db.unit.findMany({ where: { propertyId, email: { not: null } }, select: { email: true } }),
-      ]);
-      if (existingCount + incoming.length > MAX_UNITS_PER_PROPERTY) {
-        return NextResponse.json({ error: `Máximo ${MAX_UNITS_PER_PROPERTY} unidades por propiedad.` }, { status: 400 });
-      }
-      const known = new Set(existingUnitsE.map((u) => u.email!.toLowerCase()));
+      const existentes = await db.unit.findMany({ where: { propertyId }, select: { label: true } });
+      const conocidas = new Set(existentes.map((u) => claveDeUnidad(u.label)));
       const rows: {
         propertyId: string; userId: string; label: string;
         residentName: string | null; email: string | null; phone: string | null;
@@ -126,9 +128,9 @@ export async function POST(
       for (const u of incoming) {
         const label = typeof u.label === "string" ? u.label.trim().slice(0, 60) : "";
         if (!label) { skippedS++; continue; }
+        if (conocidas.has(claveDeUnidad(label))) { skippedS++; continue; }
+        conocidas.add(claveDeUnidad(label));
         const email = extractEmail(u.email);
-        if (email && known.has(email)) { skippedS++; continue; }
-        if (email) known.add(email);
         const phoneDigits = u.phone != null ? String(u.phone).replace(/[^\d]/g, "").slice(0, 15) : "";
         const coef = Number(u.coeficiente);
         const fee = Number(u.monthlyFee);
@@ -142,6 +144,9 @@ export async function POST(
           coeficiente: Number.isFinite(coef) && coef > 0 && coef <= 100 ? coef : null,
           monthlyFee: Number.isFinite(fee) && fee >= 0 && fee <= 100_000_000 ? Math.round(fee) : null,
         });
+      }
+      if (existentes.length + rows.length > MAX_UNITS_PER_PROPERTY) {
+        return NextResponse.json({ error: `Máximo ${MAX_UNITS_PER_PROPERTY} unidades por propiedad.` }, { status: 400 });
       }
       if (rows.length > 0) {
         await db.unit.createMany({ data: rows });
@@ -166,22 +171,9 @@ export async function POST(
       return NextResponse.json({ error: "No hay líneas para importar." }, { status: 400 });
     }
 
-    const [existingCount, existingUnits] = await Promise.all([
-      db.unit.count({ where: { propertyId } }),
-      db.unit.findMany({
-        where: { propertyId, email: { not: null } },
-        select: { email: true },
-      }),
-    ]);
-    if (existingCount + lines.length > MAX_UNITS_PER_PROPERTY) {
-      return NextResponse.json(
-        { error: `Máximo ${MAX_UNITS_PER_PROPERTY} unidades por propiedad.` },
-        { status: 400 }
-      );
-    }
-    const knownEmails = new Set(
-      existingUnits.map((u) => u.email!.toLowerCase())
-    );
+    const existentes = await db.unit.findMany({ where: { propertyId }, select: { label: true, email: true } });
+    const conocidas = new Set(existentes.map((u) => claveDeUnidad(u.label)));
+    const correosConocidos = new Set(existentes.flatMap((u) => (u.email ? [u.email.toLowerCase()] : [])));
 
     const toCreate: {
       propertyId: string;
@@ -189,6 +181,7 @@ export async function POST(
       label: string;
       residentName: string | null;
       email: string | null;
+      phone: string | null;
       monthlyFee: number | null;
       coeficiente: number | null;
     }[] = [];
@@ -197,21 +190,23 @@ export async function POST(
     for (const line of lines) {
       const emailMatch = line.match(EMAIL_RE);
       const email = emailMatch ? emailMatch[0].toLowerCase() : null;
-      if (email && knownEmails.has(email)) {
-        skipped++;
-        continue;
-      }
       // Numeric tokens become cuota (>=1000) / coeficiente (<100); the rest
       // are label + resident name. E.g. "Apto 101, María, maria@x.com, 1,25, 350.000".
       let monthlyFee: number | null = null;
       let coeficiente: number | null = null;
+      let phone: string | null = null;
       const textTokens: string[] = [];
-      for (const rawToken of line.split(/[,;\t]/)) {
-        const t = rawToken.trim();
-        if (!t || EMAIL_RE.test(t)) continue;
+      for (const t of partirLineaDeUnidad(line)) {
+        if (EMAIL_RE.test(t)) continue;
+        // El teléfono antes que la cuota: «3001112233» se tomaba como una cuota de $3.001 millones y la importación entera fallaba.
+        const tel = parseTelefono(t);
+        if (tel) {
+          phone ??= tel;
+          continue;
+        }
         const num = parseNumericToken(t);
         if (num?.kind === "fee" && monthlyFee === null) {
-          monthlyFee = num.value;
+          monthlyFee = num.value <= CUOTA_MAXIMA ? num.value : null;
         } else if (num?.kind === "coef" && coeficiente === null) {
           coeficiente = num.value;
         } else if (!num) {
@@ -225,18 +220,31 @@ export async function POST(
         skipped++;
         continue;
       }
-      if (email) knownEmails.add(email);
+      // Una línea que solo trae el correo no nombra la unidad: ahí sí manda el correo.
+      if (conocidas.has(claveDeUnidad(label)) || (!textTokens[0] && email && correosConocidos.has(email))) {
+        skipped++;
+        continue;
+      }
+      conocidas.add(claveDeUnidad(label));
+      if (email) correosConocidos.add(email);
       toCreate.push({
         propertyId,
         userId: session.user.id,
         label: label || "Unidad",
         residentName: textTokens[1]?.slice(0, 100) || null,
         email,
+        phone,
         monthlyFee,
         coeficiente,
       });
     }
 
+    if (existentes.length + toCreate.length > MAX_UNITS_PER_PROPERTY) {
+      return NextResponse.json(
+        { error: `Máximo ${MAX_UNITS_PER_PROPERTY} unidades por propiedad.` },
+        { status: 400 }
+      );
+    }
     if (toCreate.length > 0) {
       await db.unit.createMany({ data: toCreate });
       await registrarEvento({

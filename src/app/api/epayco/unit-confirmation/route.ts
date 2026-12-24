@@ -4,19 +4,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { validateSignatureWith, verifyTransaction } from "@/lib/epayco";
 import { leerPKeyYMigrar } from "@/lib/epayco-llaves";
-import { applyPaymentFifoTx, fmtCOP, type Allocation } from "@/lib/cartera";
-import { registrarEvento } from "@/lib/agentes/eventos";
+import { conciliarConEpayco } from "@/lib/pagos-residentes";
 
 // ePayco server-to-server callback for a resident's administration payment.
 // Same integrity model as the subscription confirmation, but:
 //  - the signature is validated with the ADMIN's keys (funds settle to them);
-//  - on approval we reconcile a UnitPayment into the unit's cartera (FIFO).
-
-function amountMatches(xAmount: string | undefined, expected: number): boolean {
-  const n = parseFloat(String(xAmount ?? ""));
-  if (Number.isNaN(n)) return false;
-  return Math.abs(Math.round(n) - expected) <= 1;
-}
+//  - on approval we reconcile a UnitPayment into the unit's cartera (FIFO), in
+//    conciliarConEpayco (lib/pagos-residentes): the same code the reconciliation
+//    cron and the response page use.
 
 export async function POST(req: NextRequest) {
   try {
@@ -73,7 +68,7 @@ export async function POST(req: NextRequest) {
       await db.unitPaymentOrder
         .updateMany({
           where: { id: order.id, status: "pending" },
-          data: { status: "needs_review", failReason: "key_unreadable" },
+          data: { status: "needs_review", failReason: "key_unreadable", callbackRef: x_ref_payco },
         })
         .catch(() => {});
       return NextResponse.json({ error: "Merchant key unreadable" }, { status: 503 });
@@ -92,10 +87,11 @@ export async function POST(req: NextRequest) {
       console.error("[unit-confirmation] invalid signature", { ref: x_ref_payco });
       // Solo si sigue pendiente: una orden ya acreditada nunca pasa a revisión por un callback falso.
       // No se escribe epaycoRef: es único y lo tomaría un callback sin firma, bloqueando después el pago real con esa referencia.
+      // callbackRef no es único ni acredita nada: es la pista para que el administrador busque el pago en su panel de ePayco.
       await db.unitPaymentOrder
         .updateMany({
           where: { id: order.id, status: "pending" },
-          data: { status: "needs_review", failReason: "invalid_signature" },
+          data: { status: "needs_review", failReason: "invalid_signature", callbackRef: x_ref_payco },
         })
         .catch(() => {});
       return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
@@ -104,129 +100,37 @@ export async function POST(req: NextRequest) {
     // 3) Re-confirm status directly with ePayco (status isn't signed).
     const verification = await verifyTransaction(x_ref_payco);
     if (!verification.success) {
-      // Transient: keep the order pending so ePayco retries and the
-      // reconciliation cron can still settle it later.
+      // La orden no se cierra: ePayco reintenta y la conciliación vuelve a preguntar con esta referencia (la firma sí la cubre). Si
+      // ePayco dijo «aprobado» y nunca se logra comprobar, el administrador lo ve entre los pagos por revisar en vez de perderlo.
+      await db.unitPaymentOrder
+        .updateMany({
+          where: { id: order.id, status: { in: ["pending", "needs_review"] } },
+          data: { callbackRef: x_ref_payco, failReason: String(x_cod_response) === "1" ? "unverified_approved" : null },
+        })
+        .catch(() => {});
       return NextResponse.json({ error: "Verification unavailable, retry" }, { status: 503 });
     }
-    const codResponse = String(verification.data?.x_cod_response ?? x_cod_response);
 
-    // 3b) ANTI-REPLAY: x_id_invoice is NOT covered by ePayco's signature, so a
-    // signed tuple could otherwise be pointed at a different order of the same
-    // amount. Bind the verified transaction to THIS order.
-    const verifiedInvoice = verification.data?.x_id_invoice;
-    if (verifiedInvoice && String(verifiedInvoice) !== order.ref) {
+    // 4) El estado, la factura y si es de prueba salen de la consulta a ePayco; la referencia, el monto y la moneda, del aviso firmado.
+    // ANTI-REPLAY: x_id_invoice no lo cubre la firma, así que una tupla firmada podría apuntarse a OTRA orden del mismo monto:
+    // conciliarConEpayco exige que la factura verificada sea la de esta orden.
+    const resultado = await conciliarConEpayco(
+      order,
+      { ...verification.data, x_cod_response: verification.data?.x_cod_response ?? x_cod_response, x_ref_payco, x_amount, x_currency_code },
+      { verificado: true, custId: admin.epaycoPCustId },
+      "Pago en línea (ePayco)"
+    );
+    if (resultado === "ajena") {
       console.error("[unit-confirmation] invoice mismatch", {
         ref: x_ref_payco,
         callbackInvoice: x_id_invoice,
-        verifiedInvoice,
-        orderRef: order.ref,
+        verifiedInvoice: verification.data?.x_id_invoice,
       });
-      // Solo una orden todavía pendiente: una ya acreditada (completed) no vuelve a revisión por una tupla ajena, porque entonces el
-      // siguiente callback la acreditaba otra vez.
-      await db.unitPaymentOrder
-        .updateMany({ where: { id: order.id, status: "pending" }, data: { status: "needs_review", failReason: "invoice_mismatch" } })
-        .catch(() => {});
       return NextResponse.json({ error: "Invoice mismatch" }, { status: 400 });
     }
-
-    // 3c) SANDBOX: a test transaction moves no real money — never credit it to
-    // the cartera. Record it so the admin can see the test went through.
-    const isTestTx = String(verification.data?.x_test_request ?? "").toUpperCase() === "TRUE";
-    if (isTestTx || order.test) {
-      await db.unitPaymentOrder
-        .update({
-          where: { id: order.id },
-          data: {
-            status: "test",
-            epaycoRef: x_ref_payco,
-            failReason: isTestTx ? null : "order_created_in_test_mode",
-            completedAt: new Date(),
-          },
-        })
-        .catch(() => {});
-      return NextResponse.json({ received: true, test: true });
-    }
-
-    // 4) Amount + currency must match the order we created.
-    if (!amountMatches(x_amount, order.amount)) {
-      console.error("[unit-confirmation] amount mismatch", { ref: x_ref_payco, x_amount, expected: order.amount });
-      return NextResponse.json({ error: "Amount mismatch" }, { status: 400 });
-    }
-    if (x_currency_code && x_currency_code.toLowerCase() !== "cop") {
-      return NextResponse.json({ error: "Currency mismatch" }, { status: 400 });
-    }
-
-    // 5) Idempotency — never reconcile the same order twice.
-    if (order.status === "completed") {
-      return NextResponse.json({ received: true, alreadyProcessed: true });
-    }
-
-    if (codResponse === "1") {
-      // ── APPROVED — atomically claim the order and reconcile into cartera ──
-      // The claim (pending → completed) and the FIFO application live in ONE
-      // transaction. Concurrent duplicate callbacks serialize on the order row:
-      // only the first claim matches (count === 1); the rest see 0 and no-op.
-      let credited = false;
-      await db.$transaction(async (tx) => {
-        // The claim also writes epaycoRef, which carries a UNIQUE index: if this
-        // same ePayco transaction already settled another order, the insert
-        // fails and the whole transaction rolls back (anti cross-replay).
-        // Acepta también «needs_review» (la conciliación la marcó por demora, o hubo una firma rechazada) y «rejected» (un
-        // intento anterior se rechazó y este es el que ePayco aprobó): un pago aprobado siempre se acredita una sola vez.
-        const claim = await tx.unitPaymentOrder.updateMany({
-          where: { id: order.id, status: { in: ["pending", "needs_review", "rejected"] } },
-          data: { status: "completed", epaycoRef: x_ref_payco, completedAt: new Date() },
-        });
-        if (claim.count !== 1) return; // already reconciled by another callback
-
-        // Read + allocate + write under a row lock on the unit (same helper as
-        // the manual payment path) so the two can never double-impute.
-        const { allocations } = await applyPaymentFifoTx(
-          tx as unknown as Parameters<typeof applyPaymentFifoTx>[0],
-          order.unitId,
-          order.amount
-        );
-        void (allocations as Allocation[]);
-        await tx.unitPayment.create({
-          data: {
-            userId: order.userId,
-            propertyId: order.propertyId,
-            unitId: order.unitId,
-            amount: order.amount,
-            method: "online",
-            reference: x_ref_payco,
-            note: "Pago en línea (ePayco)",
-            allocations: allocations as unknown as object,
-            receivedAt: new Date(),
-          },
-        });
-        credited = true;
-      });
-      if (credited) {
-        const unit = await db.unit
-          .findUnique({ where: { id: order.unitId }, select: { label: true } })
-          .catch(() => null);
-        await registrarEvento({
-          userId: order.userId,
-          propertyId: order.propertyId,
-          modulo: "cartera",
-          accion: "pago_en_linea_acreditado",
-          resumen: `Pago en línea de ${fmtCOP(order.amount)} acreditado en ${unit?.label ?? "una unidad"} (ePayco)`,
-          refType: "Unit",
-          refId: order.unitId,
-          actor: "residente",
-        });
-      }
-    } else if (codResponse === "2" || codResponse === "4") {
-      // ── REJECTED / FAILED ──
-      await db.unitPaymentOrder
-        .updateMany({
-          where: { id: order.id, status: { not: "completed" } },
-          data: { status: "rejected", epaycoRef: x_ref_payco },
-        })
-        .catch(() => {});
-    }
-    // "3" (pending) — wait for a final confirmation.
+    if (resultado === "ya_acreditada") return NextResponse.json({ received: true, alreadyProcessed: true });
+    if (resultado === "prueba") return NextResponse.json({ received: true, test: true });
+    if (resultado === "revision") return NextResponse.json({ received: true, needsReview: true });
 
     return NextResponse.json({ received: true });
   } catch (error) {

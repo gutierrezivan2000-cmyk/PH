@@ -4,7 +4,13 @@
 
 import { blobEsDeLaCopropiedad } from "@/lib/documento-propiedad";
 
-const MAX_TOTAL_CHARS = 45000; // keep the prompt within budget
+// Lo que se devuelve de todos los documentos juntos. Un reglamento de propiedad horizontal colombiano suele tener entre 100.000 y
+// 300.000 caracteres: con el tope anterior (45.000) solo se leía el primer tercio, y el asistente les decía a los residentes «el
+// reglamento no menciona ese punto» sobre artículos que sí estaban. Lo que cabe en una pregunta se elige con `apartesParaPregunta`.
+const MAX_TOTAL_CHARS = 600_000;
+
+/** Lo que se le entrega a la IA en cada pregunta (~11.000 tokens). */
+export const MAX_POR_PREGUNTA = 45_000;
 
 // Leer un documento por primera vez gasta IA (fotos, PDF escaneado) y lo paga la administración desde una pregunta de un residente
 // (endpoint público). Se acota: hasta 8 documentos, hasta 3 sin leer por llamada (los demás se leen en las siguientes preguntas,
@@ -20,6 +26,69 @@ const MAX_BYTES_DE_DOCUMENTO = 15 * 1024 * 1024;
  */
 const MARCADOR_DE_FALLO = /^\[[^\]]*—\s*(error al analizar|no se pudo|error al procesar|analisis visual no disponible|formato no soportado)/i;
 export const esLecturaFallida = (texto: string): boolean => MARCADOR_DE_FALLO.test(texto.trim());
+
+const sinTildes = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const VACIAS = new Set(
+  "para como cual cuales donde cuando quien quienes puedo puede pueden debo debe deben tengo tiene tienen sobre este esta estos estas dice hay los las del una unos unas por con sin que mis sus copropiedad reglamento manual edificio conjunto".split(" ")
+);
+/** Raíces de las palabras que importan: «mascotas» y «mascota», «parqueaderos» y «parqueadero» cuentan como la misma. */
+function raices(texto: string): string[] {
+  return [...new Set(sinTildes(texto).split(/[^a-z0-9ñ]+/).filter((p) => p.length > 2 && !VACIAS.has(p)).map((p) => (p.length > 6 ? p.slice(0, 6) : p.replace(/e?s$/, ""))))];
+}
+
+/** Trozos de ~1.500 caracteres cortados en saltos de línea (los PDF rara vez traen párrafos separados por líneas en blanco). */
+function trozos(texto: string, largo = 1_500): string[] {
+  const salida: string[] = [];
+  let actual = "";
+  for (const linea of texto.split("\n")) {
+    if (actual && actual.length + linea.length + 1 > largo) {
+      salida.push(actual);
+      actual = "";
+    }
+    // Una sola línea enorme (texto sin saltos) también se parte.
+    let resto = linea;
+    while (resto.length > largo) {
+      salida.push(resto.slice(0, largo));
+      resto = resto.slice(largo);
+    }
+    actual = actual ? `${actual}\n${resto}` : resto;
+  }
+  if (actual.trim()) salida.push(actual);
+  return salida;
+}
+
+/**
+ * Lo que cabe del reglamento para responder UNA pregunta. Si entra completo, va completo (`parcial: false`). Si no, los apartes que
+ * más tienen que ver —con el que sigue a cada uno, porque los artículos quedan partidos—, en su orden original y con `parcial: true`,
+ * para que quien arme la instrucción no deje afirmar «el reglamento no lo menciona» cuando solo se vio una parte.
+ */
+export function apartesParaPregunta(texto: string, pregunta: string, max = MAX_POR_PREGUNTA): { texto: string; parcial: boolean } {
+  if (texto.length <= max) return { texto, parcial: false };
+  const partes = trozos(texto);
+  const normal = partes.map(sinTildes);
+  const claves = raices(pregunta)
+    .map((r) => ({ r, en: normal.filter((n) => n.includes(r)).length }))
+    .filter((c) => c.en > 0)
+    // Una palabra que está en todas partes («propietario») pesa menos que una rara («piscina»).
+    .map((c) => ({ r: c.r, peso: Math.log(1 + partes.length / c.en) }));
+  const puntaje = normal.map((n) => claves.reduce((s, c) => s + (n.includes(c.r) ? c.peso : 0), 0));
+  const orden = partes.map((_, i) => i).filter((i) => puntaje[i] > 0).sort((a, b) => puntaje[b] - puntaje[a] || a - b);
+  const elegidos = new Set<number>();
+  let usado = 0;
+  const agregar = (i: number) => {
+    if (i >= partes.length || elegidos.has(i) || usado + partes[i].length + 10 > max) return;
+    elegidos.add(i);
+    usado += partes[i].length + 10;
+  };
+  for (const i of orden) {
+    agregar(i);
+    agregar(i + 1);
+  }
+  // Sobra espacio (o ninguna palabra coincide): se completa desde el comienzo, donde están las definiciones y el índice.
+  for (let i = 0; i < partes.length; i++) agregar(i);
+  const lista = [...elegidos].sort((a, b) => a - b);
+  return { texto: lista.map((i, k) => (k > 0 && lista[k - 1] !== i - 1 ? `[…]\n${partes[i]}` : partes[i])).join("\n"), parcial: true };
+}
 
 /** La copropiedad a la que pertenece el documento y quien la administra: de ahí sale la prueba de que el archivo es suyo. */
 interface DuenoDelDocumento {
@@ -117,7 +186,7 @@ export async function getReglamentoText(propertyId: string): Promise<string> {
       // Cache whatever we got (even empty avoids re-fetching a bad file, but we
       // only cache non-trivial text so a transient failure can retry later).
       if (text.length > 20) {
-        await db.propertyDocument.update({ where: { id: doc.id }, data: { extractedText: text.slice(0, 200000) } }).catch(() => {});
+        await db.propertyDocument.update({ where: { id: doc.id }, data: { extractedText: text.slice(0, MAX_TOTAL_CHARS) } }).catch(() => {});
       }
     }
 
