@@ -79,7 +79,7 @@ export default function RecuperarPortalPage() {
               type="submit"
               disabled={busy}
               style={{
-                background: "#7c3aed",
+                background: "#2F45E0",
                 color: "#fff",
                 border: "none",
                 borderRadius: 12,

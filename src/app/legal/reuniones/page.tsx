@@ -3,7 +3,7 @@ import { Mic, Megaphone, ScrollText, Database, TriangleAlert, Users, Ban } from 
 import { LegalPage, Section, Item, Correo, Ir, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Reuniones: grabación, transcripción y consentimiento — SOPH.IA",
+  title: "Reuniones: grabación, transcripción y consentimiento",
   description: "Qué debes informar a los asistentes antes de grabar una reunión y qué hace SOPH.IA con el audio y la transcripción.",
 };
 

@@ -1,7 +1,7 @@
 import { AdminProvider } from "@/components/admin/AdminProvider";
 
 export const metadata = {
-  title: "SOPH.IA · Admin",
+  title: { absolute: "SOPH.IA · Admin" },
   description: "Panel de administración SOPH.IA",
 };
 

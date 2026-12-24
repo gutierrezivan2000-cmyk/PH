@@ -217,7 +217,7 @@ export default async function ResidentPortalPage({
   }
 
   const accent =
-    admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor) ? admin.brandColor : "#7c3aed";
+    admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor) ? admin.brandColor : "#2F45E0";
   const issuer = admin?.company || admin?.name || "Administración";
   const owes = summary.balance > 0;
   // Con las llaves a medias la API rechaza el cobro: el botón solo llevaría al residente a un error.

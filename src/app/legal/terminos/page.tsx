@@ -23,7 +23,7 @@ import {
 import { LegalPage, Section, Item, Correo, Ir, DatosDelResponsable, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Términos y Condiciones — SOPH.IA",
+  title: "Términos y Condiciones",
   description:
     "Términos y Condiciones de Uso de SOPH.IA, la plataforma de inteligencia artificial para administradores de propiedad horizontal en Colombia.",
 };

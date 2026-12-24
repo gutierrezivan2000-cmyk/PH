@@ -101,9 +101,9 @@ export async function sendPasswordResetEmail(email: string, resetUrl: string): P
 <head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;">
   <div style="max-width:480px;margin:40px auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
-    <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9);padding:32px 24px;text-align:center;">
+    <div style="background:#0C1428;padding:32px 24px;text-align:center;">
       <h1 style="color:#fff;font-size:28px;margin:0;font-weight:800;letter-spacing:-0.5px;">SOPH.IA</h1>
-      <p style="color:rgba(255,255,255,0.7);margin:8px 0 0;font-size:13px;">Gestion Inteligente de Propiedad Horizontal</p>
+      <p style="color:rgba(255,255,255,0.7);margin:8px 0 0;font-size:13px;">Administración de propiedad horizontal</p>
     </div>
     <div style="padding:32px 24px;">
       <h2 style="color:#1f2937;font-size:20px;margin:0 0 8px;">Restablece tu contraseña</h2>
@@ -111,7 +111,7 @@ export async function sendPasswordResetEmail(email: string, resetUrl: string): P
         Recibimos una solicitud para restablecer la contraseña de tu cuenta. Haz clic en el botón para crear una nueva:
       </p>
       <div style="text-align:center;margin:0 0 24px;">
-        <a href="${resetUrl}" style="display:inline-block;background:#7c3aed;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Crear nueva contraseña</a>
+        <a href="${resetUrl}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Crear nueva contraseña</a>
       </div>
       <p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">
         Este enlace expira en 30 minutos. Si no solicitaste el cambio, ignora este correo — tu contraseña actual sigue siendo válida.
@@ -191,7 +191,7 @@ export async function sendPortalLinkEmails(params: {
   brandColor?: string | null;
 }): Promise<{ sent: number; failed: number; failedUnits: string[] }> {
   const accent =
-    params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor) ? params.brandColor : "#7c3aed";
+    params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor) ? params.brandColor : "#2F45E0";
   const brandHeader = params.logoUrl
     ? `<img src="${escapeHtml(params.logoUrl)}" alt="${escapeHtml(params.senderName)}" style="max-height:44px;max-width:180px;margin:0 auto;display:block;"/>`
     : `<h1 style="color:#fff;font-size:20px;margin:0;font-weight:800;">${escapeHtml(params.senderName)}</h1>`;
@@ -260,7 +260,7 @@ export async function sendMeetingReadyEmail(params: {
       html: `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;">
   <div style="max-width:480px;margin:40px auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
-    <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9);padding:28px 24px;text-align:center;">
+    <div style="background:#0C1428;padding:28px 24px;text-align:center;">
       <h1 style="color:#fff;font-size:26px;margin:0;font-weight:800;letter-spacing:-0.5px;">SOPH.IA</h1>
     </div>
     <div style="padding:28px 24px;">
@@ -271,7 +271,7 @@ export async function sendMeetingReadyEmail(params: {
         Ya puedes leer la transcripción completa, con quién habla y en qué minuto, y revisar los nombres de cada voz.
       </p>
       <div style="text-align:center;margin:0 0 20px;">
-        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#7c3aed;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Abrir la reunión</a>
+        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Abrir la reunión</a>
       </div>
       <p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">Por privacidad, este correo no incluye nada del contenido de la reunión.</p>
     </div>
@@ -317,7 +317,7 @@ export async function sendPqrsAlertEmail(params: {
         html: `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;">
   <div style="max-width:480px;margin:40px auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
-    <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9);padding:28px 24px;text-align:center;">
+    <div style="background:#0C1428;padding:28px 24px;text-align:center;">
       <h1 style="color:#fff;font-size:26px;margin:0;font-weight:800;letter-spacing:-0.5px;">SOPH.IA</h1>
     </div>
     <div style="padding:28px 24px;">
@@ -326,7 +326,7 @@ export async function sendPqrsAlertEmail(params: {
       <p style="color:#6b7280;font-size:13px;line-height:1.5;margin:0 0 16px;">${escapeHtml(params.unitLabel)} · ${escapeHtml(params.propertyName)} · ${escapeHtml(params.code)}</p>
       ${params.plazo ? `<p style="color:#6b7280;font-size:14px;line-height:1.6;margin:0 0 24px;">Plazo de referencia para responder: <strong>${escapeHtml(params.plazo)}</strong>.</p>` : ""}
       <div style="text-align:center;margin:0 0 8px;">
-        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#7c3aed;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Leer y responder</a>
+        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Leer y responder</a>
       </div>
     </div>
     <div style="border-top:1px solid #f3f4f6;padding:16px 24px;text-align:center;">
@@ -371,7 +371,7 @@ export async function sendAnnouncementEmails(
 ): Promise<{ sent: number; failed: number; fallidos: string[] }> {
   const accent = params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor)
     ? params.brandColor
-    : "#7c3aed";
+    : "#2F45E0";
 
   const brandHeader = params.logoUrl
     ? `<img src="${escapeHtml(params.logoUrl)}" alt="${escapeHtml(params.senderName)}" style="max-height:48px;max-width:200px;margin:0 auto;display:block;"/>`
@@ -434,20 +434,20 @@ export async function sendVerificationEmail(email: string, code: string): Promis
 <head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;">
   <div style="max-width:480px;margin:40px auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
-    <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9);padding:32px 24px;text-align:center;">
+    <div style="background:#0C1428;padding:32px 24px;text-align:center;">
       <h1 style="color:#fff;font-size:28px;margin:0;font-weight:800;letter-spacing:-0.5px;">SOPH.IA</h1>
-      <p style="color:rgba(255,255,255,0.7);margin:8px 0 0;font-size:13px;">Gestion Inteligente de Propiedad Horizontal</p>
+      <p style="color:rgba(255,255,255,0.7);margin:8px 0 0;font-size:13px;">Administración de propiedad horizontal</p>
     </div>
     <div style="padding:32px 24px;">
-      <h2 style="color:#1f2937;font-size:20px;margin:0 0 8px;">Verifica tu correo electronico</h2>
+      <h2 style="color:#1f2937;font-size:20px;margin:0 0 8px;">Verifica tu correo</h2>
       <p style="color:#6b7280;font-size:14px;line-height:1.6;margin:0 0 24px;">
-        Ingresa el siguiente codigo en la pagina de verificacion para activar tu cuenta:
+        Escribe este código en la página de verificación para activar tu cuenta:
       </p>
-      <div style="background:#f5f3ff;border:2px solid #e9d5ff;border-radius:12px;padding:20px;text-align:center;margin:0 0 24px;">
-        <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#7c3aed;">${code}</span>
+      <div style="background:#F3F5F9;border:2px solid #CDD5E4;border-radius:12px;padding:20px;text-align:center;margin:0 0 24px;">
+        <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#2F45E0;">${code}</span>
       </div>
       <p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">
-        Este codigo expira en 15 minutos. Si no solicitaste esta verificacion, ignora este correo.
+        El código vence en 15 minutos. Si no lo pediste, ignora este correo.
       </p>
     </div>
     <div style="border-top:1px solid #f3f4f6;padding:16px 24px;text-align:center;">

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { MarcaS } from "@/components/kit/MarcaS";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { signOut } from "next-auth/react";
@@ -38,15 +39,7 @@ const NAV = [
 function BrandMark() {
   return (
     <div className="flex items-center gap-2.5">
-      <div
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold text-white flex-shrink-0"
-        style={{
-          background: "linear-gradient(135deg, var(--accent), var(--accent-lo))",
-          boxShadow: "0 0 18px rgb(var(--accent-rgb) / 0.3)",
-        }}
-      >
-        S
-      </div>
+      <MarcaS tam={36} />
       <div className="flex flex-col leading-tight">
         <span className="text-[15px] font-bold tracking-tight text-foreground">
           SOPH<span className="text-muted-foreground/60 font-normal">.</span>

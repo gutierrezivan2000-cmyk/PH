@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MarcaS } from "@/components/kit/MarcaS";
 import { DOCUMENTOS_LEGALES, EMPRESA, LEGAL_FECHA_TEXTO } from "@/lib/legal/empresa";
 import { ArrowLeft, TriangleAlert, type LucideIcon } from "lucide-react";
 
@@ -26,15 +27,7 @@ export function TopBar() {
     >
       <div className="mx-auto max-w-3xl px-5 h-16 flex items-center justify-between">
         <Link href="/" className="flex items-center gap-3">
-          <div
-            className="h-9 w-9 rounded-lg flex items-center justify-center text-sm font-bold text-white"
-            style={{
-              background: "linear-gradient(135deg, var(--accent), var(--accent-lo))",
-              boxShadow: "0 0 24px rgb(var(--accent-rgb) / 0.35)",
-            }}
-          >
-            S
-          </div>
+          <MarcaS tam={36} />
           <span
             className="text-[15px] font-medium tracking-[-0.025em]"
             style={{ color: "var(--ink)" }}

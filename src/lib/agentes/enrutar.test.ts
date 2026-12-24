@@ -16,6 +16,8 @@ describe("elegirAgente: un solo cuadro para pedir cualquier cosa", () => {
     ["redacta una carta de cobro para el apto 502", "hermes"],
     ["Escribe un comunicado por corte de agua", "hermes"],
     ["responde la queja por ruido del apartamento 301", "hermes"],
+    ["Avísales a los residentes que el sábado no hay agua por lavado de tanques", "hermes"],
+    ["informa que mañana vienen a revisar el ascensor", "hermes"],
     ["plan de mantenimiento de ascensores y bombas", "logistes"],
     ["hay una fuga en el tanque, ¿qué hago?", "logistes"],
   ];

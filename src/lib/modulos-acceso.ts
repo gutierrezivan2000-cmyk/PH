@@ -32,11 +32,11 @@ export async function exigirModulo(
 ): Promise<{ userId: string } | { error: NextResponse }> {
   const session = await auth();
   if (!session?.user?.id) return { error: NextResponse.json({ error: "No autorizado" }, { status: 401 }) };
-  // El demo muestra «Próximamente» en estos módulos: no hay nada que servir.
-  if (DEMO() || !moduloVisible(clave, usuarioDeModulo({ email: session.user.email, role: session.user.role }))) {
+  // En el demo, un módulo lanzado se puede recorrer con datos de ejemplo; uno en piloto no tiene nada que servir.
+  if (DEMO() ? MODO_DE_MODULO[clave] !== "todos" : !moduloVisible(clave, usuarioDeModulo({ email: session.user.email, role: session.user.role }))) {
     return { error: NextResponse.json({ error: "No encontrado" }, { status: 404 }) };
   }
-  if (opciones.escribe && MODO_DE_MODULO[clave] === "todos") {
+  if (opciones.escribe && !DEMO() && MODO_DE_MODULO[clave] === "todos") {
     const { checkSubscriptionAccess } = await import("@/lib/usage");
     const acceso = await checkSubscriptionAccess(session.user.id);
     if (!acceso.allowed) {
@@ -48,7 +48,7 @@ export async function exigirModulo(
 
 export async function modulosVisiblesDe(u: { email?: string | null; role?: string | null }): Promise<Record<ComingSoonKey, boolean>> {
   const usuario = usuarioDeModulo(u);
-  return Object.fromEntries(MODULOS_PAUSADOS.map((k) => [k, !DEMO() && moduloVisible(k, usuario)])) as Record<ComingSoonKey, boolean>;
+  return Object.fromEntries(MODULOS_PAUSADOS.map((k) => [k, DEMO() ? MODO_DE_MODULO[k] === "todos" : moduloVisible(k, usuario)])) as Record<ComingSoonKey, boolean>;
 }
 
 /** Para las rutas públicas del portal: ¿está abierto el módulo para el administrador dueño de la copropiedad? */

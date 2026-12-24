@@ -12,7 +12,7 @@ import {
 import { LegalPage, Section, Item, Correo, Ir, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Condiciones de los módulos de gestión — SOPH.IA",
+  title: "Condiciones de los módulos de gestión",
   description:
     "Condiciones de uso de Cartera, Presupuesto, Certificados, Asambleas, Comunicados y PQRS de SOPH.IA: responsabilidades del administrador y de la plataforma.",
 };

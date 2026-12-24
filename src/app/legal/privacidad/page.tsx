@@ -16,7 +16,7 @@ import {
 import { LegalPage, Section, Item, Correo, Ir, DatosDelResponsable, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Política de Privacidad — SOPH.IA",
+  title: "Política de Privacidad",
   description:
     "Conoce qué datos recoge SOPH.IA, para qué los usa, con quién los comparte, cuánto tiempo los conserva y cómo ejercer tus derechos como titular.",
 };

@@ -2196,7 +2196,7 @@ select.ui-input:focus-visible {
 /* Barras, celdas, marcas y burbujas: el acento, plano. */
 :root[data-paleta="calma"] .k-barra > i { background: var(--accent); }
 :root[data-paleta="calma"] .k-barra.excede > i { background: var(--danger); }
-:root[data-paleta="calma"] .k-celdas > i { background: var(--accent); }
+:root[data-paleta="calma"] .k-celdas > i:not(.v) { background: var(--accent); }
 :root[data-paleta="calma"] .k-semana > .hoy, :root[data-paleta="calma"] .k-mes:has(> :checked), :root[data-paleta="calma"] .k-cornisa > button[aria-pressed="true"] { background: var(--accent); box-shadow: none; }
 /* La burbuja redefine --accent como blanco para lo que lleva dentro: el fondo no puede leerlo (saldría blanco sobre blanco). */
 :root[data-paleta="calma"] .k-msg-u { background: var(--brand); box-shadow: none; }
@@ -2834,3 +2834,11 @@ body { font-family: var(--f-texto); font-size-adjust: .52; }
 .k-fach-fila i[data-luz="alerta"] { background: #F0696D; }
 .k-fach-fila i[data-luz="futura"] { background: transparent; box-shadow: inset 0 0 0 1px var(--noche-3); }
 .k-fach-pie small { font: 500 11.5px/1 var(--f-texto); color: var(--noche-ink-2); text-align: center; }
+
+/* — agentes: cada uno es una ventana encendida — */
+:root[data-paleta="calma"] .k-sg.k-tile { background: var(--noche); color: var(--luz); box-shadow: none; border-radius: 28%; }
+:root[data-paleta="calma"] .k-sg.solo { color: var(--accent-text); }
+:root:not([data-theme="light"])[data-paleta="calma"] .k-sg.k-tile { background: #1B2A4C; }
+.asis-sug { border-radius: 0 !important; }
+/* — carga: bloques tenues (los de antes parecían contenido) — */
+:root[data-paleta="calma"] .k-esq i { background: rgb(var(--veil-rgb) / .09); }

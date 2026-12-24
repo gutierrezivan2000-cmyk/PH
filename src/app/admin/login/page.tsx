@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { MarcaS } from "@/components/kit/MarcaS";
 import { signIn } from "next-auth/react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -73,15 +74,7 @@ export default function AdminLoginPage() {
       <div className="relative w-full max-w-md">
         {/* Brand */}
         <div className="flex flex-col items-center mb-8">
-          <div
-            className="h-14 w-14 rounded-2xl flex items-center justify-center text-xl font-bold text-white mb-4"
-            style={{
-              background: "linear-gradient(135deg, var(--accent), var(--accent-lo))",
-              boxShadow: "0 0 40px rgb(var(--accent-rgb) / 0.4)",
-            }}
-          >
-            S
-          </div>
+          <MarcaS tam={54} />
           <p
             className="text-[11px] uppercase text-muted-foreground/70 mb-1"
             style={{ fontFamily: "var(--font-mono)", letterSpacing: "0.2em" }}

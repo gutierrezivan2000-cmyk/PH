@@ -424,9 +424,9 @@ export default function ConfiguracionPage() {
   // Vista previa de las DOS superficies reales donde sale la marca. Sus colores
   // por defecto son los de esas superficies, no tokens del tema: el encabezado
   // del PDF (src/lib/documents/pdf-generator.ts: #4338ca en informes, verde en
-  // actas) y la cabecera del portal del residente (src/app/u/[token]/page.tsx: #7c3aed).
+  // actas) y la cabecera del portal del residente (src/app/u/[token]/page.tsx: #2F45E0).
   const colorPdf = colorValido ? brandColor.trim() : "#4338ca";
-  const colorPortal = colorValido ? brandColor.trim() : "#7c3aed";
+  const colorPortal = colorValido ? brandColor.trim() : "#2F45E0";
   const logo = logoUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={logoUrl} alt={empresa ? `Logo de ${empresa}` : "Tu logo"} />

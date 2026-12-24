@@ -3,7 +3,7 @@ import { Brain, TriangleAlert, UserCheck, Scale, Database, Megaphone } from "luc
 import { LegalPage, Section, Item, Correo, Ir, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Uso de Inteligencia Artificial — SOPH.IA",
+  title: "Uso de Inteligencia Artificial",
   description: "Alcance, límites y proveedores de los documentos, resúmenes y respuestas asistidos por inteligencia artificial en SOPH.IA.",
 };
 

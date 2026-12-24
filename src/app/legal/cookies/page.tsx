@@ -3,7 +3,7 @@ import { Cookie, ListChecks, Settings } from "lucide-react";
 import { LegalPage, Section, Item, Correo, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Política de Cookies — SOPH.IA",
+  title: "Política de Cookies",
   description: "Qué cookies y almacenamiento local usa SOPH.IA en tu navegador y para qué.",
 };
 

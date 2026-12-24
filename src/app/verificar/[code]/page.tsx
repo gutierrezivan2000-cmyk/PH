@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 import type { Metadata } from "next";
+import { MarcaS } from "@/components/kit/MarcaS";
 import { db } from "@/lib/db";
 import { CheckCircle2, XCircle, ShieldQuestion } from "lucide-react";
 
@@ -127,15 +128,7 @@ export default async function VerificarPage({
       <div className="w-full max-w-md">
         {/* Brand */}
         <div className="flex flex-col items-center mb-6">
-          <div
-            className="h-12 w-12 rounded-2xl flex items-center justify-center text-lg font-bold text-white mb-3"
-            style={{
-              background: "linear-gradient(135deg, var(--accent), var(--accent-lo))",
-              boxShadow: "0 0 32px rgb(var(--accent-rgb) / 0.35)",
-            }}
-          >
-            S
-          </div>
+          <MarcaS tam={48} />
           <p style={{ ...mono, color: "var(--ink-3)" }}>
             SOPH.IA · Verificación de documentos
           </p>

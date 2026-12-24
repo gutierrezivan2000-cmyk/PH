@@ -41,6 +41,8 @@ const PISTAS: Record<AgentId, Pista[]> = {
   hermes: [
     [/\bredact(a|ar|ame)\b|\bescrib(e|ir|eme)\b/, 3],
     [/\bcomunicado(s)?\b|\bcircular(es)?\b|\baviso(s)?\b|\bboletin\b/, 4],
+    // «Avísales a los residentes que…»: lo que se pide es el mensaje, no el tema del que trata.
+    [/\bavis(a|ar|ale|ales|arle|arles)\b|\bcuentales\b|\binform(a|ar|ale|ales)\b (a |que)|\bd(ile|iles)\b/, 5],
     [/\bcarta(s)?\b|\bcorreo(s)?\b|\bmensaje(s)?\b|\bwhatsapp\b|\bconvocatoria\b/, 3],
     [/\brespond(e|er|ele|erle)\b|\brespuesta\b|\bcontest(a|ar)\b/, 3],
     [/\bpqrs?\b|\bqueja(s)?\b|\breclamo(s)?\b|\bpeticion(es)?\b/, 2],

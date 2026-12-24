@@ -71,7 +71,7 @@ export default async function EstadoCuentaPage({
   const accent =
     admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor)
       ? admin.brandColor
-      : "#7c3aed";
+      : "#2F45E0";
   const issuerName = admin?.company || admin?.name || "La Administración";
 
   // QR to the resident's own portal: the link travels with every statement the

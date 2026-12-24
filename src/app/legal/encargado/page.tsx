@@ -3,7 +3,7 @@ import { Handshake, Users, ListChecks, ShieldCheck, ClipboardCheck, Network, Glo
 import { LegalPage, Section, Item, Correo, Ir, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Acuerdo de Encargado del Tratamiento — SOPH.IA",
+  title: "Acuerdo de Encargado del Tratamiento",
   description: "Cómo SOPH.IA trata, por cuenta del administrador, los datos de residentes y terceros que se cargan en la plataforma.",
 };
 

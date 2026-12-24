@@ -86,7 +86,7 @@ export default async function ImprimirCertificadoPage({
   const accent =
     admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor)
       ? admin.brandColor
-      : "#7c3aed";
+      : "#2F45E0";
   const issuerName = admin?.company || admin?.name || "La Administración";
   const title = TYPE_TITLES[cert.type] || "CERTIFICADO";
   const propLocation = [cert.property.address, cert.property.city]
