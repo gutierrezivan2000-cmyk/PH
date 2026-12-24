@@ -182,30 +182,42 @@ function ResponseContent() {
     // Sin referencia no hay nada que verificar (el error se pinta abajo, sin estado).
     if (!refPayco) return;
 
-    fetch(`https://secure.epayco.co/validation/v1/reference/${refPayco}`)
-      .then((res) => res.json())
-      .then((result) => {
-        if (!result.success) {
+    // Lo comprueba el servidor: si ePayco lo aprobó, además activa el plan en ese momento (el aviso de ePayco puede tardar).
+    fetch("/api/epayco/verificar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref: refPayco }) })
+      .then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => ({})) }))
+      .then(({ ok, data }) => {
+        if (!ok) {
           setStatus("error");
-          setMessage("No se pudo verificar la transacción.");
+          setMessage(data.error || "No pudimos comprobar el pago. Intenta de nuevo.");
           return;
         }
-        if (result.data && typeof result.data === "object") setDetalle(detalleDe(result.data));
-        const cod = String(result.data.x_cod_response);
-        if (cod === "1") {
-          setStatus("approved");
-          setMessage("Tu suscripción ha sido activada exitosamente.");
-        } else if (cod === "3") {
-          setStatus("pending");
-          setMessage("Tu pago está siendo procesado. Te notificaremos cuando se confirme.");
-        } else {
-          setStatus("rejected");
-          setMessage(result.data.x_response_reason_text || "El pago fue rechazado.");
+        if (data.pago && typeof data.pago === "object") setDetalle(detalleDe(data.pago));
+        switch (data.resultado) {
+          case "activada":
+          case "ya_aplicada":
+            setStatus("approved");
+            setMessage("Tu plan ya está activo.");
+            break;
+          case "pendiente":
+            setStatus("pending");
+            setMessage("Tu pago está en proceso. Con PSE o efectivo puede tardar; tu plan se activa solo cuando el banco lo apruebe.");
+            break;
+          case "prueba":
+            setStatus("pending");
+            setMessage("Fue un pago de prueba. No se cobró nada y no cambia tu plan.");
+            break;
+          case "rechazada":
+            setStatus("rejected");
+            setMessage(data.pago?.x_response_reason_text || "El pago fue rechazado. No se te cobró. Puedes intentarlo de nuevo.");
+            break;
+          default:
+            setStatus("error");
+            setMessage("Recibimos el pago pero hay que revisarlo. Escríbenos a soporte@sophiagrouph.com con la referencia.");
         }
       })
       .catch(() => {
         setStatus("error");
-        setMessage("Error al verificar el pago. Contacta a soporte.");
+        setMessage("No hay conexión. Recarga esta página para volver a comprobarlo.");
       });
   }, [refPayco]);
 

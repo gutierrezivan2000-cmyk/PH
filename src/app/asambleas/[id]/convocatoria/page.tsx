@@ -1,35 +1,14 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
+import { ETIQUETA_DE_MODALIDAD, fechaLarga, horaDeBogota, textoDeSegundaConvocatoria } from "@/lib/convocatoria";
 import { db } from "@/lib/db";
 import { notFound, redirect } from "next/navigation";
 import { PrintButton } from "./PrintButton";
 
-function fechaLarga(d: Date): string {
-  return d.toLocaleDateString("es-CO", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "America/Bogota",
-  });
-}
-
-function hora(d: Date): string {
-  return d.toLocaleTimeString("es-CO", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-    timeZone: "America/Bogota",
-  });
-}
-
-const MODALITY_LABELS: Record<string, string> = {
-  presencial: "Presencial",
-  virtual: "Virtual",
-  mixta: "Mixta (presencial y virtual)",
-};
+export const metadata: Metadata = { title: "Convocatoria a asamblea", robots: { index: false, follow: false } };
 
 export default async function ConvocatoriaPage({
   params,
@@ -65,7 +44,7 @@ export default async function ConvocatoriaPage({
   const accent =
     admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor)
       ? admin.brandColor
-      : "#7c3aed";
+      : "#2F45E0";
   const issuerName = admin?.company || admin?.name || "La Administración";
   const agenda = (Array.isArray(assembly.agenda) ? assembly.agenda : []) as string[];
   const isOrdinaria = assembly.type === "ordinaria";
@@ -86,6 +65,27 @@ export default async function ConvocatoriaPage({
       `}</style>
 
       <PrintButton />
+
+      {/* Solo en pantalla: lo que la ley pide y la plataforma no puede completar por quien convoca. */}
+      <p
+        className="no-print"
+        style={{
+          maxWidth: 700,
+          margin: "0 auto 16px",
+          padding: "12px 16px",
+          borderRadius: 10,
+          background: "#fffbeb",
+          border: "1px solid #fcd34d",
+          color: "#92400e",
+          fontSize: 13,
+          lineHeight: 1.6,
+          fontFamily: "var(--f-texto)",
+        }}
+      >
+        <strong>Antes de enviarla:</strong> la ley pide que la convocatoria incluya la relación de los propietarios que adeudan
+        expensas comunes (Art. 39, parágrafo 2, Ley 675 de 2001). Anéxala tú: SOPH.IA no la agrega. Envía la convocatoria a la
+        última dirección que cada propietario haya registrado y guarda la constancia.
+      </p>
 
       <div
         className="cert-sheet"
@@ -126,7 +126,7 @@ export default async function ConvocatoriaPage({
               padding: "10px 16px",
               borderRadius: 8,
               margin: "0 0 24px",
-              fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              fontFamily: "var(--f-texto)",
             }}
           >
             ASAMBLEA CANCELADA — ESTA CONVOCATORIA NO ESTÁ VIGENTE
@@ -199,8 +199,8 @@ export default async function ConvocatoriaPage({
         >
           {[
             { label: "Fecha", value: fechaLarga(assembly.date) },
-            { label: "Hora", value: hora(assembly.date) },
-            { label: "Modalidad", value: MODALITY_LABELS[assembly.modality] || assembly.modality },
+            { label: "Hora", value: horaDeBogota(assembly.date) },
+            { label: "Modalidad", value: ETIQUETA_DE_MODALIDAD[assembly.modality] || assembly.modality },
             ...(assembly.location
               ? [
                   {
@@ -272,20 +272,18 @@ export default async function ConvocatoriaPage({
         >
           <p style={{ margin: "0 0 8px" }}>
             <strong>Quórum:</strong> la asamblea sesionará con un número plural de propietarios
-            que represente más del 50% de los coeficientes de copropiedad (Art. 45, Ley 675 de
-            2001). Si no se logra el quórum, se convocará a una nueva reunión que sesionará el{" "}
-            <strong>tercer día hábil siguiente a las 8:00 p.m.</strong> con cualquier número
-            plural de asistentes (Art. 41).
+            que represente más de la mitad de los coeficientes de copropiedad (Art. 45, Ley 675
+            de 2001). {textoDeSegundaConvocatoria(assembly.date)}
           </p>
           <p style={{ margin: "0 0 8px" }}>
             <strong>Representación:</strong> los propietarios que no puedan asistir podrán
-            hacerse representar mediante poder escrito, indicando el nombre del apoderado y la
-            unidad representada.
+            hacerse representar mediante poder escrito, en los términos del reglamento, indicando el
+            nombre del apoderado y la unidad representada.
           </p>
           {!isOrdinaria && (
             <p style={{ margin: 0 }}>
-              <strong>Nota:</strong> por tratarse de asamblea extraordinaria, solo podrán
-              tratarse los temas incluidos en el orden del día de esta convocatoria (Art. 39).
+              <strong>Nota:</strong> por tratarse de asamblea extraordinaria, solo se podrá decidir
+              sobre los temas incluidos en el orden del día de esta convocatoria (Art. 39).
             </p>
           )}
         </div>
@@ -305,7 +303,7 @@ export default async function ConvocatoriaPage({
             fontSize: 10,
             color: "#9ca3af",
             margin: "28px 0 0",
-            fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            fontFamily: "var(--f-texto)",
           }}
         >
           Convocatoria generada con SOPH.IA · {new Date().getFullYear()}

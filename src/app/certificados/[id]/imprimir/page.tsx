@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notFound, redirect } from "next/navigation";
@@ -8,6 +9,8 @@ import { headers } from "next/headers";
 import { hoyEnBogota } from "@/lib/certificados";
 import QRCode from "qrcode";
 import { PrintButton } from "./PrintButton";
+
+export const metadata: Metadata = { title: "Certificado", robots: { index: false, follow: false } };
 
 const TYPE_TITLES: Record<string, string> = {
   paz_y_salvo: "PAZ Y SALVO",
@@ -83,7 +86,7 @@ export default async function ImprimirCertificadoPage({
   const accent =
     admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor)
       ? admin.brandColor
-      : "#7c3aed";
+      : "#2F45E0";
   const issuerName = admin?.company || admin?.name || "La Administración";
   const title = TYPE_TITLES[cert.type] || "CERTIFICADO";
   const propLocation = [cert.property.address, cert.property.city]
@@ -105,15 +108,16 @@ export default async function ImprimirCertificadoPage({
         ) : (
           ","
         )}{" "}
-        se encuentra <strong>A PAZ Y SALVO</strong> por todo concepto de cuotas de
-        administración y demás obligaciones económicas con la copropiedad
+        se encuentra <strong>A PAZ Y SALVO</strong> por concepto de cuotas de
+        administración y demás expensas comunes vencidas a la fecha de expedición de
+        este documento.
         {meta.validUntil ? (
           <>
             {" "}
-            hasta el <strong>{fechaDesdeIso(meta.validUntil)}</strong>
+            Este paz y salvo es válido hasta el <strong>{fechaDesdeIso(meta.validUntil)}</strong>{" "}
+            y no cubre las obligaciones que se causen después de expedido.
           </>
         ) : null}
-        .
       </>
     ) : (
       <>
@@ -195,7 +199,7 @@ export default async function ImprimirCertificadoPage({
               padding: "10px 16px",
               borderRadius: 8,
               margin: "0 0 24px",
-              fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              fontFamily: "var(--f-texto)",
             }}
           >
             DOCUMENTO REVOCADO
@@ -217,7 +221,7 @@ export default async function ImprimirCertificadoPage({
               padding: "10px 16px",
               borderRadius: 8,
               margin: "0 0 24px",
-              fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              fontFamily: "var(--f-texto)",
             }}
           >
             VENCIDO desde el {fechaDesdeIso(meta.validUntil)} — ya no está vigente
@@ -337,7 +341,7 @@ export default async function ImprimirCertificadoPage({
             style={{ width: 84, height: 84, flexShrink: 0 }}
             dangerouslySetInnerHTML={{ __html: qrSvg }}
           />
-          <div style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}>
+          <div style={{ fontFamily: "var(--f-texto)" }}>
             <p style={{ fontSize: 11.5, color: "#374151", margin: "0 0 4px", fontWeight: 600 }}>
               Verificación de autenticidad
             </p>

@@ -1,15 +1,9 @@
 /**
- * Fuente del rediseño «Guía», autoalojada con Fontsource.
- * Google Fonts no carga en este entorno y en producción bloquea el render.
+ * Tipografía de «Fachada», autoalojada con Fontsource (nada se pide a Google: carga más rápido y no comparte la IP del visitante).
+ * La importa el layout raíz, así que vale para toda la web: portada, acceso, panel, portal de residentes y documentos.
  *
- * Lo importa UNA vez el armazón del dashboard y el de /empresa:
- *   import "@/components/kit/fuentes";
- * No toques el <link> de Google del layout raíz: lo usa la portada.
- *
- * - "Inter Variable": la tipografía de «Calma» (el aspecto actual): sobria y muy legible, eje wght 100–900,
- *   con cifras tabulares (`tnum`) para alinear importes en columnas.
- * - "Figtree Variable": la de «Guía» (redonda y amable). Solo se descarga si se quita
- *   `data-paleta="calma"` del <html> (ver design/guia/README.md); con «Calma» el navegador no la pide.
+ * - "Sofia Sans Variable": texto e interfaz (eje wght 1–1000, cifras tabulares con `tnum`).
+ * - "Sofia Sans Semi Condensed Variable": títulos y cifras grandes.
  */
-import "@fontsource-variable/figtree";
-import "@fontsource-variable/inter";
+import "@fontsource-variable/sofia-sans";
+import "@fontsource-variable/sofia-sans-semi-condensed";

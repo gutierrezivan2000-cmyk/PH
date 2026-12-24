@@ -36,8 +36,12 @@ export interface GroupExecution {
 export interface FundStatus {
   /** 1% of total budgeted expenses (Art. 35, Ley 675). */
   required: number;
+  /** Lo que venía en el fondo de años anteriores (aportes - retiros). */
+  anterior: number;
+  /** Aportes y retiros del año. */
   aportes: number;
   retiros: number;
+  /** anterior + aportes - retiros: el fondo no se reinicia cada enero. */
   balance: number;
   /** balance >= required. */
   compliant: boolean;
@@ -53,10 +57,15 @@ export interface BudgetExecution {
 
 const FONDO_TYPES = new Set(["fondo_aporte", "fondo_retiro"]);
 
-/** Compute budget vs execution per rubro, plus imprevistos-fund status. */
+/**
+ * Compute budget vs execution per rubro, plus imprevistos-fund status.
+ * `fondoAnterior` es el saldo del fondo al empezar el año (ver saldoDelFondo): sin él, un fondo con años de aportes aparecía en cero
+ * cada enero y «por debajo del 1 % de ley».
+ */
 export function computeBudgetExecution(
   items: BudgetItem[],
-  entries: LedgerLike[]
+  entries: LedgerLike[],
+  fondoAnterior = 0
 ): BudgetExecution {
   const itemById = new Map(items.map((i) => [i.id, i]));
 
@@ -144,13 +153,17 @@ export function computeBudgetExecution(
   };
 
   const required = Math.round(gastos.budgeted * 0.01);
-  const balance = aportes - retiros;
+  const anterior = Math.round(fondoAnterior);
+  const balance = anterior + aportes - retiros;
   const fondo: FundStatus = {
     required,
+    anterior,
     aportes,
     retiros,
     balance,
-    compliant: balance >= required,
+    // Señal, no dictamen: el fondo cubre el 1 % o ya se aportó en el año (un retiro autorizado no es un incumplimiento). El art. 35
+    // pide APORTAR el 1 % cada año hasta que el fondo llegue al 50 % del presupuesto; en enero nadie ha aportado y no es una alarma.
+    compliant: balance >= required || aportes >= required,
   };
 
   return {
@@ -159,6 +172,12 @@ export function computeBudgetExecution(
     fondo,
     resultado: ingresos.executed - gastos.executed,
   };
+}
+
+/** Saldo del fondo a partir de lo que suman sus movimientos por tipo (p. ej. un groupBy de la base de datos). */
+export function saldoDelFondo(sumas: { type: string; _sum: { amount: number | null } }[]): number {
+  const de = (tipo: string) => sumas.filter((s) => s.type === tipo).reduce((t, s) => t + (s._sum.amount ?? 0), 0);
+  return de("fondo_aporte") - de("fondo_retiro");
 }
 
 /** True when a ledger type is a fund movement (kept out of P&L execution). */
@@ -180,6 +199,8 @@ export function defaultBudgetItems(makeId: (n: number) => string): BudgetItem[] 
     "Seguros (póliza zonas comunes)",
     "Jardinería y zonas verdes",
     "Papelería y gastos de oficina",
+    "Seguridad y salud en el trabajo (SG-SST)",
+    "Lavado de tanques y certificaciones",
   ];
   let n = 0;
   return [
@@ -188,12 +209,14 @@ export function defaultBudgetItems(makeId: (n: number) => string): BudgetItem[] 
   ];
 }
 
+export const MAX_RUBROS = 200;
+
 /** Validate & normalize budget items coming from the client. */
 export function sanitizeBudgetItems(raw: unknown): BudgetItem[] {
   if (!Array.isArray(raw)) return [];
   const out: BudgetItem[] = [];
   const seen = new Set<string>();
-  for (const r of raw.slice(0, 200)) {
+  for (const r of raw.slice(0, MAX_RUBROS)) {
     if (!r || typeof r !== "object") continue;
     const o = r as Record<string, unknown>;
     const id = typeof o.id === "string" && o.id ? o.id.slice(0, 40) : null;

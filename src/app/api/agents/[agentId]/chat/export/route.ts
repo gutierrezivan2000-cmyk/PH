@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { AGENTS, isValidAgentId } from "@/lib/agents";
+import { ensureAgentTables } from "@/lib/ensure-agent-tables";
 import React from "react";
 import {
   Document,
@@ -20,10 +21,10 @@ Font.registerHyphenationCallback((word) => [word]);
 const styles = StyleSheet.create({
   page: { padding: 40, fontSize: 10, fontFamily: "Helvetica" },
   header: { marginBottom: 20, borderBottomWidth: 1, borderBottomColor: "#e5e7eb", paddingBottom: 12 },
-  headerTitle: { fontSize: 16, fontFamily: "Helvetica-Bold", color: "#4c1d95" },
+  headerTitle: { fontSize: 16, fontFamily: "Helvetica-Bold", color: "#0C1428" },
   headerSub: { fontSize: 9, color: "#6b7280", marginTop: 4 },
   msgBlock: { marginBottom: 10 },
-  roleUser: { fontSize: 8, fontFamily: "Helvetica-Bold", color: "#7c3aed", marginBottom: 2 },
+  roleUser: { fontSize: 8, fontFamily: "Helvetica-Bold", color: "#2F45E0", marginBottom: 2 },
   roleAssistant: { fontSize: 8, fontFamily: "Helvetica-Bold", color: "#059669", marginBottom: 2 },
   timestamp: { fontSize: 7, color: "#9ca3af" },
   content: { fontSize: 10, color: "#1f2937", lineHeight: 1.5 },
@@ -162,6 +163,8 @@ export async function GET(
       );
     }
 
+    // AgentChat y AgentMessage solo existen si ensureAgentTables las creó (el build ya no empuja el esquema).
+    await ensureAgentTables();
     const chat = await db.agentChat.findFirst({
       where: { id: chatId, userId: session.user.id, agentId },
     });

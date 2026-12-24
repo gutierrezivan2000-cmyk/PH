@@ -3,6 +3,7 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { requireCartera } from "@/lib/cartera-server";
 import { fmtCOP } from "@/lib/cartera";
+import { OPCIONES_TX_CARTERA, anularCobrosTx, aplicarCreditosTx, bloquearUnidadTx } from "@/lib/cartera-movimientos";
 import { registrarEvento } from "@/lib/agentes/eventos";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
@@ -56,17 +57,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unidad no encontrada" }, { status: 404 });
     }
 
-    const charge = await db.charge.create({
-      data: {
-        userId,
-        propertyId,
-        unitId,
-        concept: concept.trim().slice(0, 200),
-        type: (type || "otro") as string,
-        amount: amt,
-        dueDate: due,
-      },
-    });
+    const charge = await db.$transaction(async (tx) => {
+      await bloquearUnidadTx(tx, unitId);
+      const creado = await tx.charge.create({
+        data: {
+          userId,
+          propertyId,
+          unitId,
+          concept: concept.trim().slice(0, 200),
+          type: (type || "otro") as string,
+          amount: amt,
+          dueDate: due,
+        },
+      });
+      // Si la unidad tiene saldo a favor, cubre el cobro nuevo de una vez.
+      await aplicarCreditosTx(tx, { unitId });
+      return creado;
+    }, OPCIONES_TX_CARTERA);
 
     await registrarEvento({
       userId,
@@ -85,7 +92,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/** Delete a charge — only while nothing has been applied to it. */
+/** Anula un cobro. Si ya tenía abonos, los pagos se conservan: lo abonado vuelve a ser saldo a favor de la unidad. */
 export async function DELETE(req: NextRequest) {
   if (IS_DEMO) return NextResponse.json({ ok: true });
 
@@ -100,28 +107,28 @@ export async function DELETE(req: NextRequest) {
     const { db } = await import("@/lib/db");
     const charge = await db.charge.findFirst({
       where: { id, userId },
-      select: { id: true, paidAmount: true, propertyId: true, concept: true, amount: true, unit: { select: { label: true } } },
+      select: { id: true, unitId: true, propertyId: true, concept: true, amount: true, unit: { select: { label: true } } },
     });
     if (!charge) {
       return NextResponse.json({ error: "Cobro no encontrado" }, { status: 404 });
     }
-    if (charge.paidAmount > 0) {
-      return NextResponse.json(
-        { error: "Este cobro ya tiene pagos aplicados — elimina primero esos pagos." },
-        { status: 400 }
-      );
+    const anulado = await db.$transaction(async (tx) => {
+      await bloquearUnidadTx(tx, charge.unitId);
+      return anularCobrosTx(tx, { id }, { unitId: charge.unitId });
+    }, OPCIONES_TX_CARTERA);
+    if (anulado.cantidad === 0) {
+      return NextResponse.json({ error: "Cobro no encontrado" }, { status: 404 });
     }
-    await db.charge.delete({ where: { id } });
     await registrarEvento({
       userId,
       propertyId: charge.propertyId,
       modulo: "cartera",
       accion: "cobro_eliminado",
-      resumen: `Cobro de ${fmtCOP(charge.amount)} eliminado en ${charge.unit?.label ?? "una unidad"}: ${charge.concept}`,
+      resumen: `Cobro de ${fmtCOP(charge.amount)} eliminado en ${charge.unit?.label ?? "una unidad"}: ${charge.concept}${anulado.liberado > 0 ? ` (${fmtCOP(anulado.liberado)} ya abonados volvieron a la cuenta de la unidad)` : ""}`,
       refType: "Charge",
       refId: charge.id,
     });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, released: anulado.liberado });
   } catch (error) {
     console.error("[cartera charges DELETE]", error);
     return NextResponse.json({ error: "Error al eliminar el cobro" }, { status: 500 });

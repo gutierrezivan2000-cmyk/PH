@@ -58,7 +58,7 @@ function GeneratedRow() {
         style={{ ...MONO, color: "var(--ink-3)" }}
       >
         <BadgeCheck className="h-3 w-3" style={{ color: "var(--accent-text)" }} />
-        Citas verificadas contra Ley 675 de 2001
+        Citas cotejadas con la Ley 675 de 2001
       </span>
     </div>
   );
@@ -95,11 +95,11 @@ function ActaDocument() {
           <p>
             Siendo las 7:08 p.m., el secretario verificó la asistencia de
             cuatro (4) de los cinco (5) miembros principales del Consejo de
-            Administración. En consecuencia, y en armonía con el artículo 45
-            de la Ley 675 de 2001 —que exige para deliberar válidamente
-            «más de la mitad de los coeficientes»—, se declaró la existencia
-            de quórum deliberatorio y decisorio conforme al reglamento de
-            propiedad horizontal del conjunto.
+            Administración. En consecuencia, conforme al artículo 54 de la
+            Ley 675 de 2001 —según el cual el consejo delibera y decide con
+            la mayoría de sus miembros, sin tener en cuenta los
+            coeficientes—, se declaró la existencia de quórum deliberatorio
+            y decisorio.
           </p>
           <p className="mt-2">
             Asistieron igualmente, con voz pero sin voto, la administradora

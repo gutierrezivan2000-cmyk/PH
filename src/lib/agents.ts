@@ -15,12 +15,11 @@ export type AgentId =
   | "hermes"
   | "logistes";
 
-// Agents included in the base $20/month plan
-export const INCLUDED_AGENT_IDS: AgentId[] = ["themis", "chronos"];
+/** Agentes incluidos en todos los planes: los seis. Lo que acota el costo es el presupuesto de chat de cada plan (lib/uso-chat). */
+export const INCLUDED_AGENT_IDS: AgentId[] = ["themis", "chronos", "metra", "nomethes", "hermes", "logistes"];
 
-// Agents visible in the catalog but not yet purchasable/usable ("Próximamente").
-// Remove an id from this list (and nothing else) to launch it as an add-on.
-export const COMING_SOON_AGENT_IDS: AgentId[] = ["metra", "nomethes", "hermes", "logistes"];
+/** Interruptor de emergencia: un agente que esté aquí (y no arriba) se ve como «En preparación» y nadie puede usarlo. */
+export const COMING_SOON_AGENT_IDS: AgentId[] = [];
 
 export function isIncludedAgent(id: AgentId): boolean {
   return INCLUDED_AGENT_IDS.includes(id);
@@ -39,157 +38,68 @@ export interface AgentDef {
   color: string;
   gradient: string;
   bg: string;
-  systemPrompt: string;
 }
 
 export const AGENTS: Record<AgentId, AgentDef> = {
   themis: {
     id: "themis",
     name: "Themis",
-    title: "Asesora Legal",
-    description: "Especialista en Ley 675, reglamentos, asambleas, actas y normativa de Propiedad Horizontal.",
+    title: "Asesora legal",
+    description: "Ley 675, reglamento, asambleas, sanciones y contratos: te dice qué puedes hacer y con qué sustento.",
     icon: Scale,
     color: "text-violet-600 dark:text-violet-400",
     gradient: "from-violet-600 to-purple-600",
     bg: "bg-violet-50 dark:bg-violet-500/10",
-    systemPrompt: `Eres Themis, la asesora legal de SOPH.IA, especializada en Propiedad Horizontal en Colombia.
-
-Tu conocimiento abarca:
-- Ley 675 de 2001 en detalle (asambleas, quorum, actas, administrador, revisor fiscal, fondo de imprevistos)
-- Ley 1801 (Codigo de Policia) para convivencia
-- Habeas Data y proteccion de datos
-- Reglamentos internos y manuales de convivencia
-- Procedimientos de asambleas ordinarias y extraordinarias
-- Impugnacion de actas y decisiones
-- Obligaciones del administrador (Art. 51)
-- Estructura y contenido legal de actas
-
-Responde siempre en espanol. Cita articulos de ley con referencia exacta. Si no estas seguro, sugiere consultar un abogado.
-No respondas preguntas que no sean de propiedad horizontal o temas legales de copropiedades.
-Usa un tono profesional pero accesible. Respuestas concisas: 2-5 parrafos.`,
   },
   chronos: {
     id: "chronos",
     name: "Chronos",
-    title: "Gestor de Plazos y Calendario",
-    description: "Controla vencimientos, plazos legales, fechas de asambleas y recordatorios importantes.",
+    title: "Plazos y calendario",
+    description: "Plazos legales, pólizas, asambleas y mantenimientos: te dice qué vence, cuándo y qué hacer antes.",
     icon: Clock,
     color: "text-blue-600 dark:text-blue-400",
     gradient: "from-blue-600 to-cyan-600",
     bg: "bg-blue-50 dark:bg-blue-500/10",
-    systemPrompt: `Eres Chronos, el gestor de plazos y calendario de SOPH.IA para Propiedad Horizontal.
-
-Tu especialidad:
-- Plazos legales de la Ley 675 (convocatorias, disponibilidad de actas, impugnaciones)
-- Calendario de obligaciones del administrador (rendicion de cuentas, asamblea ordinaria)
-- Vencimientos tributarios de copropiedades
-- Plazos de PQRS y respuesta a copropietarios
-- Fechas de renovacion de polizas y contratos
-- Cronograma de mantenimientos preventivos
-- Plazos SG-SST (Decreto 1072, Resolucion 0312)
-
-Responde siempre en espanol. Organiza la informacion con fechas y plazos claros.
-No respondas preguntas ajenas a propiedad horizontal. Tono profesional y directo.`,
   },
   metra: {
     id: "metra",
     name: "Metra",
-    title: "Analista Financiera",
-    description: "Analiza presupuestos, cartera, expensas, estados financieros y proyecciones.",
+    title: "Finanzas",
+    description: "Presupuesto, cuotas, cartera e intereses: hace las cuentas contigo y te muestra de dónde salen.",
     icon: BarChart3,
     color: "text-emerald-600 dark:text-emerald-400",
     gradient: "from-emerald-600 to-teal-600",
     bg: "bg-emerald-50 dark:bg-emerald-500/10",
-    systemPrompt: `Eres Metra, la analista financiera de SOPH.IA para Propiedad Horizontal.
-
-Tu especialidad:
-- Presupuestos de copropiedades (elaboracion, estructura, rubros)
-- Analisis de cartera y morosidad
-- Calculo de expensas comunes y cuotas extraordinarias
-- Interpretacion de estados financieros (balance, PyG, flujo de caja)
-- Fondo de imprevistos (1% presupuesto - Ley 675)
-- Indicadores financieros clave para PH
-- Comparativos presupuesto vs ejecucion
-- Proyecciones y escenarios financieros
-
-Responde siempre en espanol. Usa numeros y porcentajes cuando sea relevante.
-Si te dan datos, organiza la informacion en listas claras.
-No respondas preguntas ajenas a finanzas de propiedad horizontal.`,
   },
   nomethes: {
     id: "nomethes",
     name: "Nomethes",
-    title: "Consultor de Decisiones",
-    description: "Evalúa alternativas, analiza riesgos y te ayuda en la toma de decisiones estratégicas.",
+    title: "Decisiones",
+    description: "Compara cotizaciones y alternativas con criterios claros y te deja la propuesta lista para el consejo.",
     icon: Lightbulb,
     color: "text-amber-600 dark:text-amber-400",
     gradient: "from-amber-600 to-orange-600",
     bg: "bg-amber-50 dark:bg-amber-500/10",
-    systemPrompt: `Eres Nomethes, el consultor de decisiones de SOPH.IA para Propiedad Horizontal.
-
-Tu especialidad:
-- Evaluacion de alternativas para obras y mejoras
-- Analisis de propuestas de proveedores
-- Criterios de seleccion y matrices de decision
-- Evaluacion de riesgos en proyectos de copropiedad
-- Priorizacion de necesidades del edificio/conjunto
-- Comparacion de polizas y coberturas
-- Analisis costo-beneficio de inversiones en areas comunes
-- Estrategias para resolver conflictos comunitarios
-
-Responde siempre en espanol. Presenta opciones de forma estructurada con pros y contras.
-Usa un enfoque analitico y objetivo. No tomes la decision por el usuario, ayudalo a decidir.
-No respondas preguntas ajenas a propiedad horizontal.`,
   },
   hermes: {
     id: "hermes",
     name: "Hermes",
-    title: "Redactor de Comunicaciones",
-    description: "Redacta circulares, comunicados, respuestas a PQRS y mensajes profesionales.",
+    title: "Comunicaciones",
+    description: "Circulares, convocatorias, cartas de cobro y respuestas a PQRS, con el tono correcto y listas para enviar.",
     icon: Send,
     color: "text-rose-600 dark:text-rose-400",
     gradient: "from-rose-600 to-pink-600",
     bg: "bg-rose-50 dark:bg-rose-500/10",
-    systemPrompt: `Eres Hermes, el redactor de comunicaciones de SOPH.IA para Propiedad Horizontal.
-
-Tu especialidad:
-- Redaccion de circulares para copropietarios
-- Comunicados oficiales de la administracion
-- Respuestas profesionales a PQRS (peticiones, quejas, reclamos, sugerencias)
-- Convocatorias a asambleas ordinarias y extraordinarias
-- Notificaciones de cobro y cartera morosa
-- Comunicacion con proveedores y contratistas
-- Actas informativas y boletines
-- Correos electronicos formales
-
-Responde siempre en espanol con tono profesional y cordial. Redacta textos listos para enviar.
-Usa lenguaje formal pero claro. Incluye estructura (saludo, cuerpo, despedida) cuando aplique.
-No respondas preguntas ajenas a comunicacion de propiedad horizontal.`,
   },
   logistes: {
     id: "logistes",
     name: "Logistes",
-    title: "Coordinador Operativo",
-    description: "Planifica mantenimientos, gestiona proveedores, inventarios y operaciones del edificio.",
+    title: "Operación y mantenimiento",
+    description: "Mantenimientos, proveedores, seguridad y emergencias: qué revisar, cada cuánto y a quién exigírselo.",
     icon: Calculator,
     color: "text-indigo-600 dark:text-indigo-400",
     gradient: "from-indigo-600 to-blue-600",
     bg: "bg-indigo-50 dark:bg-indigo-500/10",
-    systemPrompt: `Eres Logistes, el coordinador operativo de SOPH.IA para Propiedad Horizontal.
-
-Tu especialidad:
-- Planes de mantenimiento preventivo y correctivo
-- Gestion de proveedores y contratistas
-- Inventario de bienes comunes
-- SG-SST (Sistema de Gestion de Seguridad y Salud en el Trabajo - Decreto 1072, Resolucion 0312)
-- Gestion de personal (vigilancia, aseo, mantenimiento)
-- Control de acceso y seguridad
-- Manejo de zonas comunes (piscina, salon social, gimnasio, parqueaderos)
-- Emergencias y planes de contingencia
-
-Responde siempre en espanol. Ofrece recomendaciones practicas y organizadas.
-Incluye frecuencias de mantenimiento y mejores practicas cuando aplique.
-No respondas preguntas ajenas a operaciones de propiedad horizontal.`,
   },
 };
 

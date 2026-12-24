@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { diasQueFaltan } from "@/components/dashboard/UsageCard";
 import { Aviso } from "@/components/kit";
 
-type Usage = { planStatus?: string; periodEndsAt?: string | null; /** Momento de la lectura (Date.now fuera del render). */ leidoEn: number };
+type Usage = { planStatus?: string; periodEndsAt?: string | null; trialEndsAt?: string | null; /** Momento de la lectura (Date.now fuera del render). */ leidoEn: number };
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -26,7 +27,8 @@ export function RenewalBanner() {
   }, []);
 
   if (!usage) return null;
-  const { planStatus, periodEndsAt, leidoEn } = usage;
+  const { planStatus, periodEndsAt, trialEndsAt, leidoEn } = usage;
+  const diasDePrueba = diasQueFaltan(trialEndsAt, leidoEn);
 
   const endsSoon =
     planStatus === "active" &&
@@ -34,7 +36,11 @@ export function RenewalBanner() {
     new Date(periodEndsAt).getTime() - leidoEn < 5 * DAY;
 
   const variant =
-    planStatus === "expired"
+    planStatus === "trial_expired"
+      ? "finPrueba"
+      : planStatus === "trialing" && diasDePrueba <= 3
+      ? "prueba"
+      : planStatus === "expired"
       ? "expired"
       : planStatus === "grace"
       ? "grace"
@@ -47,6 +53,16 @@ export function RenewalBanner() {
     iso ? new Date(iso).toLocaleDateString("es-CO", { day: "numeric", month: "long" }) : "";
 
   const config = {
+    finPrueba: {
+      tipo: "error" as const,
+      titulo: "Tu prueba gratis terminó.",
+      texto: "Tus datos siguen aquí. Elige un plan para seguir generando documentos y usando los agentes.",
+    },
+    prueba: {
+      tipo: "info" as const,
+      titulo: diasDePrueba <= 1 ? "Tu prueba gratis termina hoy." : `Te quedan ${diasDePrueba} días de prueba gratis.`,
+      texto: "Elige un plan cuando quieras: lo que ya hiciste se conserva.",
+    },
     expired: {
       tipo: "error" as const,
       titulo: "Tu plan venció.",
@@ -59,7 +75,7 @@ export function RenewalBanner() {
     },
     soon: {
       tipo: "info" as const,
-      titulo: `Tu plan se renueva el ${fmt(periodEndsAt)}.`,
+      titulo: `Tu plan va hasta el ${fmt(periodEndsAt)}.`,
       texto: "Renuévalo en Suscripción para no interrumpir el servicio.",
     },
   }[variant];
@@ -72,7 +88,7 @@ export function RenewalBanner() {
         tipo={config.tipo}
         titulo={config.titulo}
         texto={config.texto}
-        accion={{ etiqueta: "Renovar", href: "/dashboard/suscripcion" }}
+        accion={{ etiqueta: variant === "prueba" || variant === "finPrueba" ? "Ver planes" : "Renovar", href: "/dashboard/suscripcion" }}
       />
     </div>
   );

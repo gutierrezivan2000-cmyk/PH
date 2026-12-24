@@ -42,7 +42,7 @@ export default function RecuperarPortalPage() {
         alignItems: "center",
         justifyContent: "center",
         padding: 24,
-        fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",
+        fontFamily: "var(--f-texto)",
       }}
     >
       <div style={{ maxWidth: 440, width: "100%" }}>
@@ -79,7 +79,7 @@ export default function RecuperarPortalPage() {
               type="submit"
               disabled={busy}
               style={{
-                background: "#7c3aed",
+                background: "#2F45E0",
                 color: "#fff",
                 border: "none",
                 borderRadius: 12,

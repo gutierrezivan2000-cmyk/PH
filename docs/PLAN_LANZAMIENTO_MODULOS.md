@@ -1,5 +1,14 @@
 # Plan de lanzamiento de los módulos pausados
 
+> **Estado al 24 de diciembre de 2026: los seis módulos están abiertos** (`MODO_DE_MODULO` en `src/lib/feature-flags.ts`). Certificados,
+> asambleas, comunicados y residentes, en todos los planes; cartera, presupuesto, PQRS y pagos en línea, en Business y Élite (y en la
+> prueba gratis). Lo que sigue es el diagnóstico de octubre: los bloqueantes ya se cerraron y hay recorridos completos contra un
+> Postgres real en `recorrido*.test.ts`. Para volver a cerrar uno, ponlo en `"piloto"`.
+>
+> Limitaciones conocidas que se le cuentan al cliente: Asambleas no tiene votación electrónica (es convocatoria, términos y
+> seguimiento); los comunicados salen desde el dominio de SOPH.IA; los vencimientos se ven en la app, no llegan por correo; no hay cierre
+> contable ni migración desde otros programas.
+
 > Estado al 9 de octubre de 2026. Sale de auditar el código de los seis módulos en «Próximamente»
 > (Cartera, Presupuesto, Certificados, Asambleas, Comunicados, PQRS) y de los cuatro agentes add-on
 > pausados (Metra, Nomethes, Hermes, Logistes). Complementa `ROADMAP_PRODUCTO.md` (el «qué» a largo plazo):
@@ -33,8 +42,12 @@ validez de votaciones) y **pruebas**.
    cron ni aislamiento entre clientes.
 3. **La unidad tiene un solo contacto.** No distingue propietario de arrendatario ni guarda consentimiento;
    Asambleas, Comunicados y Cartera lo necesitan.
-4. **El esquema se aplica con `prisma db push --accept-data-loss`** en cada build, más una copia a mano en
-   `ensure-admin-schema.ts`. Con tablas de dinero y votos, eso es un riesgo: hay que pasar a migraciones.
+4. **El esquema NO se aplica en el build.** El `prisma db push --accept-data-loss` fallaba en cada despliegue (Prisma 7
+   quitó `--skip-generate`) y el `|| echo` lo tapaba, así que ya se quitó: el build es `prisma generate && next build`.
+   Hoy una tabla o columna existe en producción solo si la crea SQL escrito a mano que corre al vuelo
+   (`ensureAdminSchema`, `ensureAgentTables`, `ensureMeetingsSchema`, `ensureOperacionSchema`) o si alguien ejecuta
+   `POST /api/admin/migrate` (que corre las cuatro). `src/lib/schema-drift.test.ts` falla si el esquema declara algo
+   sin su SQL. Con tablas de dinero y votos, eso es un riesgo: hay que pasar a migraciones.
 5. **El correo no está listo para envíos masivos por cliente** (dominio compartido, sin webhooks de rebote).
 6. **Los enlaces del portal** no caducan, se pueden indexar y en dos rutas se arman con el encabezado `Host`.
 7. **No hay compra de add-ons:** Metra, Hermes, Logistes y Nomethes solo se activan a mano.
@@ -63,8 +76,9 @@ Cada módulo pasa por tres puertas, con una bandera por módulo en vez de un sí
 ### Fase 0 — Cimientos (1 a 2 semanas, antes de todo)
 
 1. **Bandera en el servidor** para los seis módulos (urgente: hoy las APIs están abiertas).
-2. **Migraciones reales** (`prisma migrate`) en lugar de `db push --accept-data-loss`, empezando por un
-   *baseline* del esquema actual.
+2. **Migraciones reales** (`prisma migrate`) en lugar del SQL a mano de los `ensure*` (el `db push` del build ya se
+   quitó porque nunca funcionó), empezando por un *baseline* del esquema actual. Mientras tanto, todo cambio al
+   esquema lleva su SQL en el `ensure*` que corresponde y `schema-drift.test.ts` lo exige.
 3. **Contactos por unidad:** propietario / arrendatario / representante, varios correos y teléfonos,
    consentimiento con fecha y versión.
 4. **Días hábiles con festivos de Colombia** (los usan PQRS, Asambleas y Cartera).

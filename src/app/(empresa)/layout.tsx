@@ -2,7 +2,7 @@ import "@/components/kit/fuentes";
 import { EmpresaProvider } from "./EmpresaProvider";
 
 export const metadata = {
-  title: "SOPH.IA · Portafolio",
+  title: { absolute: "SOPH.IA · Portafolio" },
   description: "Gestión de portafolio de propiedades para empresas administradoras",
 };
 

@@ -18,8 +18,8 @@ export const EMPRESA = {
  * Versión vigente de Términos, Privacidad, Habeas Data, Cookies, Reuniones y Encargado.
  * Cambiarla pide a cada persona volver a aceptar (aviso en el panel). Formato AAAA-MM-DD.
  */
-export const LEGAL_VERSION = "2026-10-09";
-export const LEGAL_FECHA_TEXTO = "9 de octubre de 2026";
+export const LEGAL_VERSION = "2026-12-24";
+export const LEGAL_FECHA_TEXTO = "24 de diciembre de 2026";
 
 /** Documentos públicos, en el orden en que se muestran en el índice y en los pies de página. */
 export const DOCUMENTOS_LEGALES = [

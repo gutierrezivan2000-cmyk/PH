@@ -5,7 +5,9 @@ import { requireCartera } from "@/lib/cartera-server";
 import { registrarEvento } from "@/lib/agentes/eventos";
 import {
   computeBudgetExecution,
+  saldoDelFondo,
   sanitizeBudgetItems,
+  MAX_RUBROS,
   type BudgetItem,
   type LedgerLike,
 } from "@/lib/presupuesto";
@@ -48,16 +50,21 @@ export async function GET(req: NextRequest) {
     const yearStart = new Date(year, 0, 1);
     const yearEnd = new Date(year + 1, 0, 1);
 
-    const [budget, entries] = await Promise.all([
+    const [budget, entries, fondoPrevio] = await Promise.all([
       db.budget.findUnique({ where: { propertyId_year: { propertyId, year } } }),
       db.ledgerEntry.findMany({
         where: { propertyId, date: { gte: yearStart, lt: yearEnd } },
         orderBy: { date: "desc" },
       }),
+      db.ledgerEntry.groupBy({
+        by: ["type"],
+        where: { propertyId, type: { in: ["fondo_aporte", "fondo_retiro"] }, date: { lt: yearStart } },
+        _sum: { amount: true },
+      }),
     ]);
 
     const items = (budget?.items as BudgetItem[] | undefined) ?? [];
-    const execution = computeBudgetExecution(items, entries as unknown as LedgerLike[]);
+    const execution = computeBudgetExecution(items, entries as unknown as LedgerLike[], saldoDelFondo(fondoPrevio));
 
     return NextResponse.json({ items, entries, execution });
   } catch (error) {
@@ -82,6 +89,13 @@ export async function PUT(req: NextRequest) {
   const y = Number(year);
   if (!propertyId || !Number.isInteger(y) || y < 2020 || y > 2100) {
     return NextResponse.json({ error: "propertyId y year requeridos" }, { status: 400 });
+  }
+  // Guardar reemplaza la lista completa: una petición sin rubros (cortada o mal armada) no puede borrar el presupuesto del año.
+  if (!Array.isArray(items)) {
+    return NextResponse.json({ error: "Faltan los rubros del presupuesto." }, { status: 400 });
+  }
+  if (items.length > MAX_RUBROS) {
+    return NextResponse.json({ error: `Un presupuesto puede tener máximo ${MAX_RUBROS} rubros.` }, { status: 400 });
   }
 
   try {

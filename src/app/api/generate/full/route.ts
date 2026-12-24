@@ -20,8 +20,16 @@ import { parseMarkdownToSlides } from "@/lib/documents/slide-parser";
 import { STRATEGOS_SYSTEM_PROMPT, buildStrategosPrompt } from "@/lib/ai/strategos";
 import { GRAMMATEUS_SYSTEM_PROMPT, buildGrammatusPrompt } from "@/lib/ai/grammateus";
 import { blobRefToFile, runGeneration, type BlobFileRef } from "@/lib/generation/run";
+import { MENSAJE_BLOB_AJENO, primerBlobAjeno } from "@/lib/blob-owner";
+import { borrarBlobsPropios } from "@/lib/blob-owner-server";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
+
+/** Máximo de audio (estimado por tamaño, 1 MB ≈ 1 minuto) que entra en UNA generación de documentos: 5 horas. */
+const MAX_MINUTOS_DE_AUDIO_POR_GENERACION = 300;
+
+/** Generaciones de documentos que una cuenta puede tener en curso a la vez. */
+const MAX_GENERACIONES_EN_CURSO = 2;
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,7 +39,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (IS_DEMO) {
-      return handleDemo(req);
+      return handleDemo(req, session.user.id);
     }
 
     const user = session.user!;
@@ -49,7 +57,7 @@ export async function POST(req: NextRequest) {
 }
 
 // ── DEMO MODE ────────────────────────────────────────────────────────────────
-async function handleDemo(req: NextRequest) {
+async function handleDemo(req: NextRequest, sessionUserId: string) {
   const body = await req.json();
   const propertyId = body.propertyId as string;
   const month = parseInt(String(body.month));
@@ -63,10 +71,14 @@ async function handleDemo(req: NextRequest) {
   } = toDocFlags(normalizeDocSelection(body));
   const additionalText = (body.additionalText as string | undefined) ?? null;
   const blobFiles: BlobFileRef[] = Array.isArray(body.blobFiles) ? body.blobFiles : [];
+  // Los archivos solo pueden ser de quien hace la petición: ni se leen ni se cuentan los ajenos.
+  if (primerBlobAjeno(blobFiles, sessionUserId)) {
+    return NextResponse.json({ error: MENSAJE_BLOB_AJENO }, { status: 403 });
+  }
   const files: File[] = [];
   for (const ref of blobFiles) {
     try {
-      files.push(await blobRefToFile(ref));
+      files.push(await blobRefToFile(ref, { userId: sessionUserId }));
     } catch (e) {
       console.error("[generate/full] Demo blob fetch failed:", e);
     }
@@ -318,6 +330,9 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
     return NextResponse.json({ error: "Faltan campos requeridos" }, { status: 400 });
   }
 
+  // Ids con los que se pudo subir un archivo: el token de subida usa el de la sesión; el resto de la ruta, el de la base de datos.
+  const idsPropios = [...new Set([session.user.id, dbUserId])];
+
   // Enforce per-plan file caps (trial: 5 files/10 MB; paid: 20 files/25 MB).
   // The count is authoritative; the declared size is a best-effort early reject
   // on top of the hard 25 MB cap enforced by the upload token.
@@ -326,13 +341,17 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
   // solo corre al terminar bien una generación.
   const discardBlobs = async () => {
     if (blobFiles.length === 0) return;
-    try {
-      const { del } = await import("@vercel/blob");
-      await del(blobFiles.map((f) => f.url));
-    } catch (e) {
-      console.error("[generate/full] no se pudieron borrar los archivos rechazados:", e);
-    }
+    // Las URLs las manda el cliente: solo se borran las que son de esta persona (ruta `subidas/<su id>/…`) y que no están
+    // registradas como documento de una copropiedad (si no, bastaría pegar la URL de un archivo ajeno para borrarlo).
+    await borrarBlobsPropios(blobFiles.map((f) => f?.url), idsPropios, { etiqueta: "generate/full" });
   };
+
+  // Todo archivo debe ser de quien hace la petición. Se comprueba antes que cualquier límite y antes de leer nada: sin esto, quien
+  // conociera la URL de un archivo ajeno podía dárselo a la IA como insumo. Los propios que venían en la misma petición se descartan.
+  if (primerBlobAjeno(blobFiles, idsPropios)) {
+    await discardBlobs();
+    return NextResponse.json({ error: MENSAJE_BLOB_AJENO }, { status: 403 });
+  }
 
   try {
     const { getGenerationFileLimits } = await import("@/lib/usage");
@@ -365,40 +384,121 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
     console.error("[generate/full] file-limit check failed:", e);
   }
 
-  // Step 4: Check usage limits
+  // Freno a las ráfagas: la generación llama a IA de pago. Va antes de cualquier trabajo pesado.
   try {
-    const { checkUsageLimits } = await import("@/lib/usage");
-    const usageCheck = await checkUsageLimits(dbUserId);
-    if (!usageCheck.allowed) {
-      return NextResponse.json({
-        error: usageCheck.reason,
-        dailyUsed: usageCheck.dailyUsed,
-        monthlyUsed: usageCheck.monthlyUsed,
-      }, { status: 429 });
+    const { rateLimit } = await import("@/lib/rate-limit");
+    const rl = await rateLimit(`generate:${dbUserId}`, { max: 3, windowMs: 60_000 });
+    if (!rl.allowed) {
+      await discardBlobs();
+      return NextResponse.json({ error: "Estás generando muy seguido. Espera un minuto e intenta de nuevo." }, { status: 429 });
     }
   } catch (e) {
-    console.error("[generate/full] Usage check failed:", e);
+    console.error("[generate/full] rate limit failed:", e);
   }
 
-  // Step 5: Find property
+  // Audio: el cupo mensual de minutos se comparte con el chat. Se estima por tamaño (1 MB ≈ 1 minuto), como en el chat.
+  try {
+    const { esAudio: esAudioArchivo } = await import("@/lib/upload-limits");
+    const audios = blobFiles.filter((f) => esAudioArchivo(f.name));
+    if (audios.length > 0) {
+      const { cupoDeAudioMensual } = await import("@/lib/uso-chat-servidor");
+      const minutos = Math.max(1, Math.ceil(audios.reduce((s, f) => s + f.size, 0) / (1024 * 1024)));
+      // Techo por generación, para todas las cuentas: unas 5 horas de audio (≈ US$1,8). Las asambleas más largas se graban en Reuniones.
+      if (minutos > MAX_MINUTOS_DE_AUDIO_POR_GENERACION) {
+        await discardBlobs();
+        return NextResponse.json(
+          { error: `Los audios de una generación suman unas ${Math.round(minutos / 60)} horas y el máximo es ${MAX_MINUTOS_DE_AUDIO_POR_GENERACION / 60} h. Para reuniones largas usa Reuniones, o sube el audio por partes.` },
+          { status: 400 }
+        );
+      }
+      const cupo = await cupoDeAudioMensual(dbUserId, minutos);
+      if (cupo.bloqueado) {
+        await discardBlobs();
+        return NextResponse.json({ error: cupo.mensaje }, { status: 429 });
+      }
+    }
+  } catch (e) {
+    console.error("[generate/full] audio quota check failed:", e);
+  }
+
+  // Step 4: Find property (antes de reservar cupo: una propiedad ajena no debe consumir nada)
   const property = await db.property.findFirst({ where: { id: propertyId, userId: dbUserId } });
   if (!property) {
+    await discardBlobs();
     return NextResponse.json({ error: "Propiedad no encontrada" }, { status: 404 });
   }
 
-  // Step 6: Create generation record with "processing" status
-  const generation = await db.generation.create({
-    data: {
-      userId: dbUserId,
-      propertyId,
-      type,
-      status: "processing",
-      month,
-      year,
-      inputFiles: blobFiles.map((f) => ({ name: f.name, type: f.type, size: f.size, url: f.url })),
-      inputText: additionalText,
-    },
-  });
+  // Step 5: Comprobar el cupo y crear la generación como UNA sola operación por usuario. Antes se contaba y luego se creaba sin
+  // ningún candado, así que una ráfaga de peticiones en paralelo leía todas el mismo conteo y superaba el tope diario/mensual/de
+  // prueba. Aquí se toma un candado de asesoría de Postgres por usuario (se libera al terminar la transacción): la siguiente
+  // petición solo cuenta cuando la fila de la anterior ya está confirmada.
+  type Reserva =
+    | { ok: true; generationId: string }
+    | { ok: false; status: number; body: Record<string, unknown> };
+  let reserva: Reserva;
+  try {
+    const { checkUsageLimits, STUCK_MS } = await import("@/lib/usage");
+    reserva = await db.$transaction(
+      async (tx): Promise<Reserva> => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`generate:${dbUserId}`}))`;
+
+        const usageCheck = await checkUsageLimits(dbUserId, tx);
+        if (!usageCheck.allowed) {
+          return {
+            ok: false,
+            status: 429,
+            body: { error: usageCheck.reason, dailyUsed: usageCheck.dailyUsed, monthlyUsed: usageCheck.monthlyUsed },
+          };
+        }
+
+        // Tope de generaciones en curso a la vez (los lotes y las reuniones tienen su propio flujo). Solo cuentan las de menos de
+        // STUCK_MS: checkUsageLimits reapa las colgadas, pero devuelve antes de hacerlo para las cuentas beta/grandfathered, y una
+        // fila muerta (la función murió) las bloquearía para siempre. Es exactamente la regla con que failStuckGenerations da por
+        // muerta una suelta (createdAt < ahora-15 min), así que contar y reapar no se desvían, y es solo lectura (sin otra escritura).
+        const enCurso = await tx.generation.count({
+          where: {
+            userId: dbUserId,
+            status: "processing",
+            batchId: null,
+            meetingId: null,
+            createdAt: { gte: new Date(Date.now() - STUCK_MS) },
+          },
+        });
+        if (enCurso >= MAX_GENERACIONES_EN_CURSO) {
+          return {
+            ok: false,
+            status: 429,
+            body: { error: "Ya tienes generaciones en curso. Espera a que terminen para pedir otra." },
+          };
+        }
+
+        const creada = await tx.generation.create({
+          data: {
+            userId: dbUserId,
+            propertyId,
+            type,
+            status: "processing",
+            month,
+            year,
+            inputFiles: blobFiles.map((f) => ({ name: f.name, type: f.type, size: f.size, url: f.url })),
+            inputText: additionalText,
+          },
+        });
+        return { ok: true, generationId: creada.id };
+      },
+      { timeout: 20_000, maxWait: 15_000 }
+    );
+  } catch (e) {
+    // Sin poder reservar el cupo no se genera nada (antes un fallo aquí dejaba pasar sin límite).
+    console.error("[generate/full] Usage reservation failed:", e);
+    await discardBlobs();
+    return NextResponse.json({ error: "No pudimos verificar tu cupo. Intenta de nuevo en un momento." }, { status: 503 });
+  }
+  if (!reserva.ok) {
+    await discardBlobs();
+    return NextResponse.json(reserva.body, { status: reserva.status });
+  }
+  const generation = { id: reserva.generationId };
 
   // ═══ RESPOND IMMEDIATELY — the heavy AI work runs in the background via
   // the shared runGeneration worker (also used by the enterprise batch cron).
@@ -415,6 +515,7 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
       includeActa,
       includePptx,
       cleanupInputs: true,
+      idsDeSubida: idsPropios,
     })
   );
 

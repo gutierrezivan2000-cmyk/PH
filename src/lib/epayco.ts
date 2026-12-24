@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { secretoCoincide } from "@/lib/secreto";
+import { isEncrypted } from "@/lib/secret-box";
 import crypto from "crypto";
 
 // Lazy-init: only create client when actually called
@@ -55,13 +57,14 @@ export const PLANS = {
       maxFileSizeMb: 50, // documentos; el audio va aparte en @/lib/upload-limits
       maxFilesPerGeneration: 20,
       maxAudioMinutes: 30,
-      agentMessagesPerDay: 30,
-      agentMessagesPerWeek: 150,
+      // Chat de los agentes: presupuesto de costo al mes (US$); el porcentaje de uso sale de aquí (src/lib/uso-chat.ts).
+      chatBudgetUsd: 0.75,
       transcriptionMinutesPerDay: 20,
       transcriptionMinutesPerMonth: 120,
       transcriptionMaxFileMb: 25,
       // Reuniones (audio completo, de cualquier duración): horas de audio por mes.
-      meetingHoursPerMonth: 10,
+      // Al menos 8 h: una reunión de 8 h tiene que caber en el cupo del mes.
+      meetingHoursPerMonth: 8,
     },
   },
   business: {
@@ -81,12 +84,11 @@ export const PLANS = {
       maxFileSizeMb: 50, // documentos; el audio va aparte en @/lib/upload-limits
       maxFilesPerGeneration: 20,
       maxAudioMinutes: 45,
-      agentMessagesPerDay: 60,
-      agentMessagesPerWeek: 400,
+      chatBudgetUsd: 2.25,
       transcriptionMinutesPerDay: 40,
       transcriptionMinutesPerMonth: 300,
       transcriptionMaxFileMb: 25,
-      meetingHoursPerMonth: 40,
+      meetingHoursPerMonth: 24,
     },
   },
   elite: {
@@ -106,12 +108,11 @@ export const PLANS = {
       maxFileSizeMb: 50, // documentos; el audio va aparte en @/lib/upload-limits
       maxFilesPerGeneration: 20,
       maxAudioMinutes: 60,
-      agentMessagesPerDay: 150,
-      agentMessagesPerWeek: 1000,
+      chatBudgetUsd: 6,
       transcriptionMinutesPerDay: 60,
       transcriptionMinutesPerMonth: 800,
       transcriptionMaxFileMb: 25,
-      meetingHoursPerMonth: 120,
+      meetingHoursPerMonth: 60,
     },
   },
 } as const;
@@ -124,7 +125,8 @@ export const PLANS = {
 export const TRIAL_LIMITS = {
   totalGenerations: 5,
   generationsPerDay: 2,
-  agentMessagesPerDay: 15,
+  // Prueba gratis: US$0,25 de chat en total (≈ 100 mensajes), en el mismo porcentaje que los planes.
+  chatBudgetUsd: 0.25,
   transcriptionMinutesTotal: 20,
   // Reuniones: 2 horas de audio en total durante la prueba.
   meetingHoursTotal: 2,
@@ -179,13 +181,17 @@ export function validateConfirmationSignature(params: {
     .update(`${custId}^${pKey}^${x_ref_payco}^${x_transaction_id}^${x_amount}^${x_currency_code}`)
     .digest("hex");
 
-  return expected === x_signature;
+  return secretoCoincide(x_signature, expected);
 }
 
 /**
  * Signature validation with explicit merchant credentials — used for resident
  * administration payments, which settle into the ADMIN's own ePayco account,
  * so we must validate with THEIR P_CUST_ID / P_KEY (not SOPH.IA's env keys).
+ *
+ * `pKey` va EN CLARO: la columna User.epaycoPKey se guarda cifrada, así que quien llama la descifra antes
+ * (leerPKey en @/lib/epayco-llaves). Si llegara el valor cifrado se rechaza: calcular el SHA-256 sobre el texto cifrado
+ * nunca coincidiría y dejaría un pago real sin acreditar con un «firma inválida» engañoso.
  */
 export function validateSignatureWith(
   custId: string,
@@ -199,13 +205,17 @@ export function validateSignatureWith(
   }
 ): boolean {
   if (!custId || !pKey) return false;
+  if (isEncrypted(pKey)) {
+    console.error("[epayco] validateSignatureWith recibió una P_KEY cifrada: hay que descifrarla antes de validar");
+    return false;
+  }
   const expected = crypto
     .createHash("sha256")
     .update(
       `${custId}^${pKey}^${params.x_ref_payco}^${params.x_transaction_id}^${params.x_amount}^${params.x_currency_code}`
     )
     .digest("hex");
-  return expected === params.x_signature;
+  return secretoCoincide(params.x_signature, expected);
 }
 
 // ── Transaction verification via API ──────────────────────────────────────────

@@ -1,18 +1,19 @@
 "use client";
 
-import { CalendarClock, CalendarDays, FileSignature, FileText, FolderCheck, MousePointerClick, Sparkles } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useVerReuniones } from "@/components/reuniones/useVerReuniones";
 import { Header } from "@/components/dashboard/Header";
+import { Pedir } from "@/components/dashboard/Pedir";
+import { useModulos } from "@/components/dashboard/useModulos";
 import { pedirJSON, URL_CALENDARIO, URL_GENERACIONES } from "@/components/dashboard/datosIndice";
 import { abrirSoporte, useSoporteDisponible } from "@/components/dashboard/soporte";
-import { AGENT_IDS, INCLUDED_AGENT_IDS, COMING_SOON_AGENT_IDS } from "@/lib/agents";
+import { AGENT_IDS } from "@/lib/agents";
 import {
-  Acceso,
-  Accesos,
+  AGENTES,
   Boton,
   Colofon,
   Cornisa,
@@ -20,24 +21,16 @@ import {
   ErrorCarga,
   Esqueleto,
   Estado,
-  FichaAgente,
-  FilaObligacion,
-  FranjaPreparacion,
-  ListaObligaciones,
-  Loseta,
+  Fachada,
   MODULOS,
-  MasEnLista,
   Pagina,
-  RotuloIA,
-  Seccion,
-  TiraSemanal,
-  Urgencia,
-  Urgencias,
+  Sigilo,
   Vacio,
   nombreCorto,
   type AgenteId,
-  type DiaTira,
+  type ClaveModulo,
   type TipoEstado,
+  type Ventana,
 } from "@/components/kit";
 
 const IS_DEMO = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
@@ -78,11 +71,12 @@ interface Generacion {
   property?: { name: string } | null;
 }
 
-/** GET /api/properties: solo se leen las unidades declaradas y la ciudad. */
+/** GET /api/properties: unidades declaradas, ciudad y desde cuándo está en SOPH.IA. */
 interface FichaPropiedad {
   id: string;
   units?: number | null;
   city?: string | null;
+  createdAt?: string;
 }
 
 /* ════════════════════════════════════════════════════════════════════
@@ -90,12 +84,11 @@ interface FichaPropiedad {
    ════════════════════════════════════════════════════════════════════ */
 
 const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
-const DIAS_CORTOS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
-const LETRA_DIA = ["L", "M", "M", "J", "V", "S", "D"];
 const MESES = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ];
+const INICIAL_MES = ["E", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 const MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 const LETRAS = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez"];
 const NB = " "; // espacio duro entre número y mes («24 sep»)
@@ -110,12 +103,6 @@ function aFecha(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d);
 }
-function isoDe(f: Date): string {
-  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}-${String(f.getDate()).padStart(2, "0")}`;
-}
-function sumarDias(f: Date, n: number): Date {
-  return new Date(f.getFullYear(), f.getMonth(), f.getDate() + n);
-}
 /** Días desde hoy (00:00) hasta la fecha ISO. Negativo = vencido. */
 function diasHasta(iso: string, hoy: Date): number {
   return Math.round((aFecha(iso).getTime() - hoy.getTime()) / 86_400_000);
@@ -125,42 +112,12 @@ function fechaCorta(f: Date, hoy: Date): string {
   const base = `${f.getDate()}${NB}${MESES_CORTOS[f.getMonth()]}`;
   return f.getFullYear() === hoy.getFullYear() ? base : `${base} de ${f.getFullYear()}`;
 }
-/** «vie 25 sep». */
-function fechaConDia(f: Date, hoy: Date): string {
-  return `${DIAS_CORTOS[f.getDay()]}${NB}${fechaCorta(f, hoy)}`;
-}
-/** Semana ISO 8601 (la que usa la bitácora: «semana 39»). */
-function semanaIso(f: Date): number {
-  const d = new Date(Date.UTC(f.getFullYear(), f.getMonth(), f.getDate()));
-  const dia = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - dia);
-  const inicio = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-  return Math.ceil(((d.getTime() - inicio.getTime()) / 86_400_000 + 1) / 7);
-}
-/** Cuándo, en Archivo 15/600: «Hace 177 días · venció el 31 mar», «Mañana · vie 25 sep». */
-function cuandoTexto(d: number, f: Date, hoy: Date): string {
-  if (d < 0) return `Hace ${plural(-d, "día", "días")} · venció el ${fechaCorta(f, hoy)}`;
-  if (d === 0) return `Hoy · ${fechaConDia(f, hoy)}`;
-  if (d === 1) return `Mañana · ${fechaConDia(f, hoy)}`;
-  return `En ${plural(d, "día", "días")} · ${fechaConDia(f, hoy)}`;
-}
-/** «hoy», «ayer», «hace 3 días»: antigüedad de una generación. */
-function haceTexto(fecha: Date, ahora: Date): string {
-  const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
-  const dia = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate());
-  const n = Math.round((hoy.getTime() - dia.getTime()) / 86_400_000);
-  if (n <= 0) return "hoy";
-  if (n === 1) return "ayer";
-  return `hace ${plural(n, "día", "días")}`;
-}
-/** «Los Pinos y Torres del Río», «A, B y C». */
-function enumerar(partes: ReactNode[]): ReactNode {
-  return partes.map((p, i) => (
-    <span key={i}>
-      {i > 0 && (i === partes.length - 1 ? " y " : ", ")}
-      {p}
-    </span>
-  ));
+/** «Hace 23 días», «Hoy», «Mañana», «En 12 días». */
+function cuandoTexto(d: number): string {
+  if (d < 0) return `Hace ${plural(-d, "día", "días")}`;
+  if (d === 0) return "Hoy";
+  if (d === 1) return "Mañana";
+  return `En ${plural(d, "día", "días")}`;
 }
 
 /* ════════════════════════════════════════════════════════════════════
@@ -232,16 +189,6 @@ function tituloDe(it: ItemCalendario): string {
   return /^mantenimiento/i.test(nombre) ? nombre : `Mantenimiento de ${minIni(nombre)}`;
 }
 
-/** Rótulo corto bajo el día de la tira semanal («Planta eléctrica», «Informe»). */
-function rotuloTira(its: ItemCalendario[]): string {
-  if (its.length > 1) return `${its.length} obligaciones`;
-  const it = its[0];
-  const m = it.source === "asset" ? it.title.match(/^(?:Vencimiento|Mantenimiento):\s*(.+)$/) : null;
-  let r = m ? m[1].trim() : it.category === "informe" ? "Informe" : it.title.replace(/\s*\(.*\)\s*$/, "").replace(/\s+\d{4}$/, "");
-  if (r.length > 24) r = `${r.slice(0, 22).replace(/\s+\S*$/, "")}…`;
-  return r;
-}
-
 /** El grupo de vencidas del mismo tipo más numeroso (a igualdad, el primero en aparecer). */
 function grupoMayor(vencidas: ItemCalendario[]): { tipo: TipoObligacion; items: ItemCalendario[] } | null {
   const grupos = new Map<string, { tipo: TipoObligacion; items: ItemCalendario[] }>();
@@ -262,7 +209,7 @@ function titularDelDia(vencidas: ItemCalendario[], proxima: { it: ItemCalendario
   if (vencidas.length === 0) {
     if (!proxima || proxima.d > 30) return "Todo al día por los próximos 30 días.";
     const cuando = proxima.d === 0 ? "hoy" : proxima.d === 1 ? "mañana" : `en ${plural(proxima.d, "día", "días")}`;
-    return `Todo al día. Lo próximo: ${minIni(tituloDe(proxima.it))}, ${cuando}.`;
+    return `Todo al día. Lo próximo: ${minIni(tituloDe(proxima.it).replace(/\s*\(.*\)\s*$/, ""))}, ${cuando}.`;
   }
   if (vencidas.length === 1) {
     const it = vencidas[0];
@@ -277,7 +224,7 @@ function titularDelDia(vencidas: ItemCalendario[], proxima: { it: ItemCalendario
 }
 
 /* ════════════════════════════════════════════════════════════════════
-   Reloj y «Ahora no» sin setState en efectos (y sin desajuste de hidratación)
+   Reloj sin setState en efectos (y sin desajuste de hidratación)
    ════════════════════════════════════════════════════════════════════ */
 
 const suscribirReloj = (avisar: () => void) => {
@@ -288,120 +235,88 @@ const suscribirReloj = (avisar: () => void) => {
 const leerReloj = () => Math.floor(Date.now() / 60_000) * 60_000;
 const relojServidor = () => 0;
 
-const CLAVE_SUGERENCIA = "sophia-inicio-sugerencia-oculta";
-const oyentesSugerencia = new Set<() => void>();
-let sugerenciaOcultaEnMemoria = false;
-const suscribirSugerencia = (avisar: () => void) => {
-  oyentesSugerencia.add(avisar);
-  return () => {
-    oyentesSugerencia.delete(avisar);
-  };
-};
-const leerSugerenciaOculta = () => {
-  if (sugerenciaOcultaEnMemoria) return true;
-  try {
-    return sessionStorage.getItem(CLAVE_SUGERENCIA) === "1";
-  } catch {
-    return false;
-  }
-};
-const ocultarSugerencia = () => {
-  sugerenciaOcultaEnMemoria = true;
-  try {
-    sessionStorage.setItem(CLAVE_SUGERENCIA, "1");
-  } catch {
-    /* sin almacenamiento: basta con la memoria de esta pestaña */
-  }
-  oyentesSugerencia.forEach((f) => f());
-};
-
 /* ════════════════════════════════════════════════════════════════════
-   Estilos locales de Inicio (el kit no trae saludo, sugerencia ni fichas por copropiedad)
+   Estilos locales de Inicio
    ════════════════════════════════════════════════════════════════════ */
 
 const CSS_INICIO = `
-.ini-hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 430px); gap: 20px 32px; align-items: center; margin-bottom: 30px; padding: 30px 34px; overflow: hidden;
-  border-radius: 32px; border: 1px solid var(--line); box-shadow: var(--sh-1);
-  background: radial-gradient(90% 160% at 0% 0%, rgb(var(--accent-rgb) / .17), transparent 60%), radial-gradient(60% 120% at 100% 100%, rgb(var(--accent-rgb) / .08), transparent 70%), var(--surface-1); }
-.ini-hero:not(:has(.ini-sug)) { grid-template-columns: minmax(0, 1fr); }
-.ini-saludo-t { min-width: 0; }
-.ini-fecha { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.4; color: var(--ink-2); }
-.ini-fecha b { color: var(--ink); font-weight: 800; }
-.ini-hero .k-h1 { margin-top: 10px; font-size: 38px; line-height: 1.1; letter-spacing: -.03em; text-wrap: balance; }
-.ini-hero .ini-h1-esq { margin-top: 14px; gap: 10px; max-width: 560px; }
-.ini-hero .ini-h1-esq i { height: 34px; width: 88%; }
-.ini-hero .ini-h1-esq i + i { width: 56%; }
-.ini-sug { min-width: 0; display: grid; gap: 10px; padding: 20px 22px 20px; border-radius: 24px; background: var(--surface-1); border: 1.5px solid var(--c-ai-line); box-shadow: var(--sh-1); }
-.ini-sug > .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ini-sug p { margin: 0; font-size: 16px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
-.ini-sug p strong { color: var(--ink); font-weight: 800; }
-.ini-sug > .acc { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 4px; }
-.ini-sug > .n { font-size: 13px; color: var(--ink-3); }
-.ini-inicio sup { font-size: 12px; line-height: 0; font-weight: 700; }
+.ini-cab { max-width: 860px; padding: 34px 0 40px; }
+.ini-fecha { margin: 0; font-size: 16.5px; line-height: 1.4; color: var(--ink-3); }
+.ini-cab .k-h1 { margin: 6px 0 22px; font-size: 42px; line-height: 1.06; text-wrap: balance; }
+.ini-h1-esq { display: grid; gap: 10px; max-width: 560px; margin: 10px 0 24px; }
+.ini-h1-esq i { height: 36px; width: 88%; }
 
-.ini-tira { margin-top: 16px; padding: 18px 20px 20px; border-radius: 26px; background: var(--surface-1); border: 1px solid var(--line); box-shadow: var(--sh-1); }
-.ini-tira > h3 { margin: 0 0 14px; display: flex; align-items: center; gap: 12px; font: 800 18px/1.2 var(--f-sans); letter-spacing: -.01em; }
-.ini-tira > h3 small { font: 500 14.5px/1.3 var(--f-sans); letter-spacing: 0; color: var(--ink-3); }
-.ini-listas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--g); margin-top: 16px; align-items: start; }
-.ini-listas .k-ob { grid-template-columns: 44px minmax(0, 1fr); padding: 13px 14px; }
-.ini-listas .k-ob > .ico { --t: 44px; }
-.ini-listas .k-ob > .acc { grid-column: 2; grid-row: auto; justify-self: start; margin: 8px 0 0; }
+.ini-cols { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px 36px; align-items: start; }
+.ini-sec { min-width: 0; }
+.ini-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.ini-sec-h h2 { margin: 0; font: 700 21px/1.2 var(--f-titulo); }
+.ini-sec-h a { flex: none; font-size: 15px; font-weight: 600; color: var(--accent-text); text-decoration: none; padding: 6px 0; }
+.ini-sec-h a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-.ini-mes { display: grid; gap: 8px; margin-bottom: 20px; }
-.ini-mes-t { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -.025em; line-height: 1.15; text-wrap: balance; }
-.ini-mes-t span { color: var(--accent-text); }
-.ini-mes-n { margin: 0; max-width: 70ch; font-size: 15.5px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
-.ini-props { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr)); gap: var(--g); }
-.ini-prop { display: flex; flex-direction: column; min-width: 0; padding: 20px 22px 18px; border-radius: 28px; background: var(--surface-1); border: 1px solid var(--line); box-shadow: var(--sh-1); }
-.ini-prop > .cab { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.ini-prop > .cab b { display: block; font-size: 18px; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.ini-prop > .cab small { display: block; margin-top: 2px; font-size: 14px; color: var(--ink-3); }
-.ini-doc { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
-.ini-doc:first-of-type { margin-top: 16px; }
-.ini-doc > .n { min-width: 0; }
-.ini-doc > .n b { display: block; font-size: 15.5px; font-weight: 800; line-height: 1.25; }
-.ini-doc > .n small { display: block; margin-top: 3px; font-size: 13.5px; line-height: 1.3; color: var(--ink-3); }
-.ini-prop > .pie { margin-top: auto; padding-top: 16px; display: flex; justify-content: flex-end; border-top: 1px solid var(--line); }
-.ini-mpie { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px 20px; margin-top: 22px; padding: 16px 20px; border-radius: 24px; background: var(--surface-1); border: 1px solid var(--line); box-shadow: var(--sh-1); }
-.ini-mpie .tot { margin: 0; display: flex; align-items: center; gap: 16px; min-width: 0; }
-.ini-mpie .tot > b { font-size: 40px; font-weight: 800; line-height: 1; letter-spacing: -.03em; font-feature-settings: "tnum" 1; }
-.ini-mpie .tot > span { font-size: 15px; line-height: 1.35; color: var(--ink-2); }
-.ini-mpie .tot strong { color: var(--ink); font-weight: 800; }
-.ini-mpie .tot a { color: var(--accent-text); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
-.ini-mpie .fallo { margin: 0; font-size: 15px; color: var(--ink-2); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ini-mpie .k-esq { width: 320px; max-width: 100%; }
-.ini-mpie .k-esq i { height: 18px; }
+.ini-ven { background: var(--surface-1); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.ini-ven h3 { margin: 0; padding: 14px 18px 6px; font-size: 14.5px; font-weight: 650; color: var(--ink-3); }
+.ini-ven section[data-n="a"] h3 { color: var(--danger-text); }
+.ini-ven section[data-n="b"] h3 { color: var(--warn-text); }
+.ini-ven section + section { border-top: 1px solid var(--line); }
+.ini-ven ul { margin: 0; padding: 0 8px 8px; list-style: none; }
+.ini-ven li { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; min-height: 60px; padding: 7px 10px; border-radius: 10px; }
+.ini-ven li:hover { background: var(--hl); }
+.ini-dia { display: grid; justify-items: center; font: 500 13px/1.1 var(--f-sans); color: var(--ink-3); }
+.ini-dia b { font: 700 23px/1 var(--f-titulo); color: var(--ink); }
+.ini-ven section[data-n="a"] .ini-dia b { color: var(--danger-text); }
+.ini-que b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ini-que small { display: block; margin-top: 1px; font-size: 14.5px; line-height: 1.35; color: var(--ink-3); }
+.ini-ven .hacer { position: relative; display: inline-flex; align-items: center; min-height: 36px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line-strong); font-size: 14.5px; font-weight: 600; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.ini-ven .hacer:hover { border-color: var(--accent); color: var(--accent-text); }
+.ini-ven .mas { display: block; padding: 10px 18px 14px; font-size: 14.5px; font-weight: 600; color: var(--accent-text); text-decoration: none; }
+.ini-ven .nada { margin: 0; padding: 26px 20px 28px; font-size: 16px; line-height: 1.5; color: var(--ink-2); }
 
-.ini-agentes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--g); }
-.ini-inicio .k-prep { margin-top: 16px; }
-.ini-vacio { margin-bottom: 56px; }
+.ini-edifs { display: grid; gap: 16px; }
+.ini-edif { min-width: 0; padding: 16px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--line); }
+.ini-edif header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ini-edif h3 { margin: 0; min-width: 0; font: 650 17px/1.25 var(--f-sans); overflow-wrap: anywhere; }
+.ini-edif header small { flex: none; font-size: 14px; color: var(--ink-3); }
+.ini-edif footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; margin-top: 12px; }
+.ini-edif footer p { margin: 0; font-size: 14.5px; color: var(--ink-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ini-ley { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--ink-3); }
+.ini-ley li { display: inline-flex; align-items: center; gap: 7px; }
+.ini-ley i { width: 13px; height: 13px; border-radius: 2.5px; background: var(--noche-3); }
+.ini-ley i[data-l="e"] { background: var(--luz); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
+.ini-ley i[data-l="a"] { background: #F0696D; }
+
+.ini-todo { margin-top: 48px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px 36px; align-items: start; }
+.ini-atajos { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.ini-atajos a { display: grid; grid-template-columns: 24px minmax(0, 1fr) 18px; align-items: center; gap: 14px; min-height: 56px; padding: 8px 4px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.ini-atajos a:hover { color: var(--accent-text); }
+.ini-atajos svg { width: 21px; height: 21px; color: var(--ink-3); }
+.ini-atajos a > svg:last-child { width: 18px; height: 18px; color: var(--ink-4); }
+.ini-atajos b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
+.ini-atajos small { display: block; font-size: 14.5px; line-height: 1.35; color: var(--ink-3); }
+.ini-equipo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.ini-equipo a { display: grid; gap: 10px; height: 100%; padding: 14px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.ini-equipo a:hover { border-color: var(--accent); }
+.ini-equipo .k-sg { --t: 34px; }
+.ini-equipo b { display: block; font: 700 18px/1.2 var(--f-titulo); }
+.ini-equipo small { display: block; margin-top: 1px; font-size: 14.5px; line-height: 1.3; color: var(--ink-3); }
+
+.ini-vacio { margin-bottom: 40px; }
+.ini-inicio .k-colofon { margin-top: 56px; }
 .ini-inicio .k-colofon button { position: relative; padding: 0; font: inherit; color: var(--ink-2); background: none; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .ini-inicio .k-colofon button::after { content: ""; position: absolute; inset: -10px -4px; }
 
 @media (max-width: 1180px) {
-  .ini-hero { grid-template-columns: minmax(0, 1fr); }
-  .ini-listas { grid-template-columns: minmax(0, 1fr); row-gap: 22px; }
-  .ini-agentes { grid-template-columns: minmax(0, 1fr); }
-}
-@media (min-width: 861px) and (max-height: 820px) {
-  .ini-hero { padding: 22px 28px; margin-bottom: 22px; }
-  .ini-hero .k-h1 { font-size: 32px; }
+  .ini-cols, .ini-todo { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
-  .ini-hero { padding: 20px 18px 22px; border-radius: 26px; margin-bottom: 22px; }
-  .ini-hero .k-h1 { font-size: 27px; }
-  .ini-fecha { font-size: 14.5px; }
-  .ini-sug { padding: 16px 16px 18px; border-radius: 20px; }
-  .ini-sug > .acc .k-btn { flex: 1 1 100%; min-height: 48px; }
-  .ini-listas { margin-top: 12px; }
-  .ini-mes-t { font-size: 23px; }
-  .ini-props { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .ini-prop { padding: 16px 16px 14px; border-radius: 24px; }
-  .ini-doc { grid-template-columns: 40px minmax(0, 1fr); row-gap: 8px; }
-  .ini-doc > .k-estado { grid-column: 2; justify-self: start; }
-  .ini-prop > .pie .k-btn { width: 100%; min-height: 48px; }
-  .ini-mpie { flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px; }
-  .ini-tira { padding: 14px 12px 16px; }
+  .ini-cab { padding: 18px 0 28px; }
+  .ini-fecha { font-size: 15.5px; }
+  .ini-cab .k-h1 { font-size: 31px; margin-bottom: 18px; }
+  .ini-cols, .ini-todo { gap: 32px; }
+  .ini-todo { margin-top: 32px; }
+  .ini-ven li { grid-template-columns: 42px minmax(0, 1fr); padding-block: 10px; }
+  .ini-ven .hacer { grid-column: 2; justify-self: start; min-height: 40px; margin-top: 8px; }
+  .ini-equipo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ini-edif footer .k-btn { width: 100%; }
   .ini-inicio .k-colofon button { padding: 12px 0; }
 }
 `;
@@ -432,7 +347,8 @@ export default function DashboardPage() {
   const [alcance, setAlcance] = useState("todas");
 
   const relojMs = useSyncExternalStore(suscribirReloj, leerReloj, relojServidor);
-  const sugerenciaOculta = useSyncExternalStore(suscribirSugerencia, leerSugerenciaOculta, () => false);
+  const { visible, exigePlan } = useModulos();
+  const moduloAbierto = (m: "cartera" | "comunicados") => visible(m) && !exigePlan(m);
   const soporteDisponible = useSoporteDisponible();
 
   // Los mismos GET de siempre, a través de la caché de 2 s que comparte el índice
@@ -477,7 +393,7 @@ export default function DashboardPage() {
       .then((data) => {
         if (!Array.isArray(data)) return;
         const mapa: Record<string, FichaPropiedad> = {};
-        for (const p of data as FichaPropiedad[]) mapa[p.id] = { id: p.id, units: p.units, city: p.city };
+        for (const p of data as FichaPropiedad[]) mapa[p.id] = { id: p.id, units: p.units, city: p.city, createdAt: p.createdAt };
         setFichas(mapa);
       })
       .catch(() => {});
@@ -526,10 +442,8 @@ export default function DashboardPage() {
         {estilos}
         <Header title="Inicio" />
         <Pagina>
-          <div className="ini-saludo">
-            <div className="ini-saludo-t">
-              <Esqueleto variante="bloque" etiquetaAccesible="Cargando tu inicio…" />
-            </div>
+          <div className="ini-cab">
+            <Esqueleto variante="bloque" etiquetaAccesible="Cargando tu inicio…" />
           </div>
         </Pagina>
       </div>
@@ -545,7 +459,7 @@ export default function DashboardPage() {
   const hora = ahora?.getHours() ?? 0;
   const saludo = hora < 12 ? "Buenos días" : hora < 19 ? "Buenas tardes" : "Buenas noches";
   const lineaFecha = ahora
-    ? `${may(DIAS[ahora.getDay()])} ${ahora.getDate()} de ${MESES[ahora.getMonth()]} de ${ahora.getFullYear()} · semana ${semanaIso(ahora)}`
+    ? `${may(DIAS[ahora.getDay()])} ${ahora.getDate()} de ${MESES[ahora.getMonth()]}`
     : "";
   const mes = ahora ? MESES[ahora.getMonth()] : "";
 
@@ -573,70 +487,33 @@ export default function DashboardPage() {
     vencidas: conDias.filter(({ it, d }) => it.propertyId === p.id && d < 0).length,
   }));
 
-  // Tira L–D de la semana ISO actual con las obligaciones pendientes de cada día.
-  const dias: DiaTira[] = [];
-  if (hoy && ahora) {
-    const lunes = sumarDias(hoy, -((ahora.getDay() || 7) - 1));
-    for (let i = 0; i < 7; i++) {
-      const f = sumarDias(lunes, i);
-      const d = Math.round((f.getTime() - hoy.getTime()) / 86_400_000);
-      const delDia = d >= 0 ? pendientes.filter((x) => x.it.dueDate === isoDe(f)).map((x) => x.it) : [];
-      dias.push({
-        etiqueta: d === 0 ? "Hoy" : LETRA_DIA[i],
-        dia: f.getDate(),
-        estado: d < 0 ? "pasado" : d === 0 ? "hoy" : "normal",
-        evento: delDia.length ? rotuloTira(delDia) : undefined,
-      });
-    }
-  }
-  const diasConObligaciones = [...new Set(semana.map((x) => x.it.dueDate))].map(aFecha);
-  const detalleSemana = (() => {
-    if (!hoy || diasConObligaciones.length === 0) return "Semana libre";
-    if (diasConObligaciones.length > 3) return `${diasConObligaciones.length} días con obligaciones`;
-    const mismoMes = diasConObligaciones.every((f) => f.getMonth() === diasConObligaciones[0].getMonth());
-    const partes = diasConObligaciones.map((f, i) =>
-      mismoMes && i < diasConObligaciones.length - 1
-        ? `${DIAS_CORTOS[f.getDay()]} ${f.getDate()}`
-        : fechaConDia(f, hoy),
-    );
-    const texto = partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes[partes.length - 1]}` : partes[0];
-    return may(texto);
-  })();
-
   const titular = sinPropiedades
     ? "Empieza por tu primera copropiedad."
     : errorCalendario
       ? "No pudimos revisar tus vencimientos."
       : titularDelDia(vencidas.map((x) => x.it), proxima);
 
-  // «Pídeselo a Themis»: solo si el grupo mayor de vencidas son ≥ 2 asambleas
-  // (o convocatorias) gemelas. No es una acción en lote: abre el chat real de Themis.
-  // Es el mismo grupo que nombra el titular («Hoy toca convocar dos asambleas.»).
-  const gemelas = (() => {
-    const mayor = grupoMayor(vencidas.map((x) => x.it));
-    const deAsamblea = mayor && (mayor.tipo.clave === "asamblea" || mayor.tipo.clave === "convocatoria");
-    return deAsamblea && mayor.items.length >= 2 ? mayor.items : null;
-  })();
-  const mostrarSugerencia = Boolean(gemelas) && !sugerenciaOculta;
+  /* ── ideas para el cuadro de pedir: salen de lo que hay hoy ───────── */
+  const enFoco = propiedades.find((p) => p.id === alcance) ?? propiedades[0];
+  const foco = enFoco ? nombreCorto(enFoco.name) : "";
+  const ideas = [
+    vencidas.length > 0 && {
+      titulo: vencidas.length === 1 ? "Resolver lo que está vencido" : `Resolver las ${vencidas.length} vencidas`,
+      pedido: `Tengo ${vencidas.length === 1 ? "esta obligación vencida" : "estas obligaciones vencidas"}: ${vencidas
+        .slice(0, 4)
+        .map((x) => `${tituloDe(x.it)} (${nombreCorto(x.it.propertyName)}, venció el ${fechaCorta(aFecha(x.it.dueDate), hoy as Date)})`)
+        .join("; ")}. ¿Qué plazo tengo y qué hago primero?`,
+    },
+    { titulo: "Avisar un corte de agua", pedido: `Redacta un comunicado para los residentes${foco ? ` de ${foco}` : ""}: habrá corte de agua el sábado de 8 a. m. a 2 p. m. por lavado de tanques.` },
+    { titulo: "Quórum de la próxima asamblea", pedido: "¿Qué quórum y qué mayorías necesito para la próxima asamblea ordinaria?" },
+    { titulo: "Comparar cotizaciones", pedido: "Tengo tres cotizaciones de impermeabilización. Ayúdame a compararlas y dime cuál conviene." },
+  ].filter((x): x is { titulo: string; pedido: string } => Boolean(x));
 
-  const fila = ({ it, d }: { it: ItemCalendario; d: number }, tipoCuadro: "vencido" | "semana") => {
-    const tipo = tipoDe(it);
-    const titulo = tituloDe(it);
-    return (
-      <FilaObligacion
-        key={`${it.propertyId}:${it.key}`}
-        tipo={tipoCuadro}
-        que={titulo}
-        cuando={cuandoTexto(d, aFecha(it.dueDate), hoy as Date)}
-        donde={it.propertyName}
-        accion={{
-          texto: tipo.accion,
-          href: tipo.href,
-          etiquetaAccesible: `${tipo.accion}: ${titulo} · ${it.propertyName}`,
-        }}
-      />
-    );
-  };
+  const grupos = [
+    { n: "a", titulo: "Vencidas", items: vencidas },
+    { n: "b", titulo: "Esta semana", items: semana },
+    { n: "c", titulo: "Próximos 30 días", items: treinta },
+  ].filter((g) => g.items.length > 0);
 
   /* ── informes y actas del mes (calendario + GET /api/generations) ─── */
   const anio = ahora?.getFullYear() ?? 0;
@@ -688,44 +565,54 @@ export default function DashboardPage() {
       const vence = itemInforme && hoy ? `Vence el ${fechaCorta(aFecha(itemInforme.dueDate), hoy)}` : "Sin generar";
       informe = { tipo: "pendiente", palabra: "Pendiente", detalle: vence };
       accion = (
-        <Boton href="/dashboard/generar" ancho="movil" aria-label={`Generar el informe de ${mes} de ${p.name}`}>
-          Generar informe
+        <Boton variante="secundario" tam={40} href="/dashboard/generar" ancho="movil" aria-label={`Generar el informe de ${mes} de ${p.name}`}>
+          Generar
         </Boton>
       );
     }
-    const acta: Celda = actaGen
-      ? { tipo: "ok", palabra: "Lista", detalle: `Generada el ${fecha(actaGen)}` }
-      : { tipo: "pendiente", palabra: "Pendiente", detalle: "Sin generar este mes" };
     const ficha = fichas[p.id];
     const apoyo = ficha?.units ? plural(ficha.units, "unidad", "unidades") : ficha?.city || "";
-    return { p, informe, acta, accion, apoyo, conInforme: informe.tipo === "ok" };
+
+    /* La fachada: pisos = informe, acta y obligaciones; ventanas = los meses del año. */
+    const delAnio = (generaciones ?? []).filter((g) => g.status === "completed" && g.property?.name === p.name && g.year === anio);
+    const conInforme = new Set(delAnio.filter((g) => g.outputFiles?.informeHtml).map((g) => g.month));
+    const conActa = new Set(delAnio.filter((g) => g.outputFiles?.actaHtml).map((g) => g.month));
+    // Antes de estar en SOPH.IA no había nada que hacer aquí: esos meses no cuentan como pendientes.
+    const alta = ficha?.createdAt ? new Date(ficha.createdAt) : null;
+    const desde = alta && alta.getFullYear() === anio ? alta.getMonth() + 1 : alta && alta.getFullYear() > anio ? 13 : 1;
+    const documento = (hechos: Set<number>, que: string): Ventana[] =>
+      MESES.map((m, k) => ({
+        titulo: `${que} de ${m}`,
+        luz: hechos.has(k + 1) ? "encendida" : k + 1 > mesNum || k + 1 < desde ? "futura" : "apagada",
+      }));
+    const obligaciones = MESES.map((m, k): Ventana => {
+      const its = (calendario?.items ?? []).filter(
+        (it) => it.propertyId === p.id && it.category !== "informe" && it.status !== "dismissed" && it.dueDate.startsWith(`${anio}-${String(k + 1).padStart(2, "0")}`),
+      );
+      const porHacer = its.filter((it) => it.status === "pending");
+      const luz = its.length === 0 ? "futura" : porHacer.length === 0 ? "encendida" : hoy && porHacer.some((it) => diasHasta(it.dueDate, hoy) < 0) ? "alerta" : "apagada";
+      return { luz, titulo: `Obligaciones de ${m}` };
+    });
+    const pisos = [
+      { etiqueta: "Informe", ventanas: documento(conInforme, "Informe") },
+      { etiqueta: "Acta", ventanas: documento(conActa, "Acta") },
+      { etiqueta: "Bitácora", ventanas: obligaciones },
+    ];
+    const enAlerta = obligaciones.filter((v) => v.luz === "alerta").length;
+    const resumen = `${p.name} en ${anio}: ${plural(conInforme.size, "informe", "informes")}, ${plural(conActa.size, "acta", "actas")} y ${
+      enAlerta ? `${plural(enAlerta, "mes", "meses")} con obligaciones vencidas` : "sin obligaciones vencidas"
+    }.`;
+    return { p, informe, accion, apoyo, pisos, resumen };
   });
-  const sinInforme = filasMatriz.filter((f) => !f.conInforme).length;
 
-  const frasesMes = (() => {
-    const n = filasMatriz.length;
-    if (n === 1) {
-      const nombre = nombreCorto(filasMatriz[0].p.name);
-      return sinInforme
-        ? { a: `${nombre} `, b: `aún no tiene informe de ${mes}.` }
-        : { a: `${nombre} `, b: `ya tiene su informe de ${mes}.` };
-    }
-    if (sinInforme === 0) return { a: `Las ${n} copropiedades `, b: `ya tienen informe de ${mes}.` };
-    return { a: `${sinInforme} de ${n} copropiedades `, b: `aún sin informe de ${mes}.` };
-  })();
-
-  // Pie de la matriz: generaciones COMPLETADAS de la cuenta (lo mismo que el
-  // historial llama «documentos»), contadas por fecha de creación.
-  const completadas = (generaciones ?? []).filter((g) => g.status === "completed");
-  const delAnio = completadas.filter((g) => new Date(g.createdAt).getFullYear() === anio);
-  const delMesCreadas = delAnio.filter((g) => new Date(g.createdAt).getMonth() + 1 === mesNum);
-  const ultima = completadas[0];
-  // La API devuelve como mucho 100: si llegan 100 y todas son de este año, puede haber más.
-  const tope = (generaciones?.length ?? 0) >= 100 && delAnio.length === completadas.length;
-
-  /* ── agentes (lib/agents: cuáles están activos) ──────────────────── */
-  const activos = AGENT_IDS.filter((id) => INCLUDED_AGENT_IDS.includes(id)) as AgenteId[];
-  const enPreparacion = AGENT_IDS.filter((id) => COMING_SOON_AGENT_IDS.includes(id)) as AgenteId[];
+  /* Las tareas de siempre, a un clic. Solo las que esta cuenta puede abrir. */
+  const atajos: { m: ClaveModulo; titulo: string; texto: string }[] = [
+    ...(verReuniones ? [{ m: "reuniones" as const, titulo: "Grabar o subir una reunión", texto: "Transcripción completa y acta." }] : []),
+    { m: "generar", titulo: "Generar un informe o un acta", texto: "A partir de tus archivos y notas." },
+    ...(moduloAbierto("cartera") ? [{ m: "cartera" as const, titulo: "Registrar un pago", texto: "Y ver quién debe y cuánto." }] : []),
+    ...(moduloAbierto("comunicados") ? [{ m: "comunicados" as const, titulo: "Enviar un comunicado", texto: "Al correo y al portal de residentes." }] : []),
+    { m: "historial", titulo: "Buscar un documento", texto: "Todo lo que ya generaste." },
+  ];
 
   const cargandoCalendario = !listo && !errorCalendario;
 
@@ -735,41 +622,22 @@ export default function DashboardPage() {
       {/* Sin copropiedades, el único primario es «Agregar copropiedad». */}
       <Header title="Inicio" accion={sinPropiedades ? null : undefined} />
 
-      {listo && propiedades.length > 0 && (
+      {listo && propiedades.length > 1 && (
         <Cornisa copropiedades={cornisa} valor={alcanceValido ? alcance : "todas"} alCambiar={setAlcance} />
       )}
 
       <Pagina>
-        {/* ── saludo: el titular RESPONDE la pregunta del día ─────────── */}
-        <section className="ini-hero" aria-label="Resumen del día">
-          <div className="ini-saludo-t">
-            <p className="ini-fecha">
-              <b>{firstName ? `${saludo}, ${firstName}.` : `${saludo}.`}</b> {lineaFecha}
-            </p>
-            {cargandoCalendario || !ahora ? (
-              <span className="k-esq ini-h1-esq" aria-hidden="true"><i /><i /></span>
-            ) : (
-              <h1 className="k-h1">{titular}</h1>
-            )}
-          </div>
-
-          {mostrarSugerencia && gemelas && (
-            <div className="ini-sug">
-              <div className="top">
-                <RotuloIA>Pídeselo a Themis</RotuloIA>
-                <Boton variante="fantasma" tam={40} onClick={ocultarSugerencia}>Ahora no</Boton>
-              </div>
-              <p>
-                Themis puede redactar las convocatorias de{" "}
-                {enumerar(gemelas.map((it) => <strong key={it.propertyId + it.key}>{nombreCorto(it.propertyName)}</strong>))}
-                . Deben enviarse con al menos 15 días calendario de antelación<sup>1</sup>.
-              </p>
-              <div className="acc">
-                <Boton href={THEMIS} icono={Sparkles} tono="ai">Redactar con Themis</Boton>
-              </div>
-              <p className="n"><sup>1</sup> Ley 675 de 2001, art. 39.</p>
-            </div>
+        {/* ── el titular RESPONDE la pregunta del día; debajo, un solo cuadro para pedir lo que sea ── */}
+        <section className="ini-cab" aria-label="Resumen del día">
+          <p className="ini-fecha">
+            {firstName ? `${saludo}, ${firstName}.` : `${saludo}.`} {lineaFecha}
+          </p>
+          {cargandoCalendario || !ahora ? (
+            <span className="k-esq ini-h1-esq" aria-hidden="true"><i /></span>
+          ) : (
+            <h1 className="k-h1">{titular}</h1>
           )}
+          {!sinPropiedades && <Pedir sugerencias={listo ? ideas : []} />}
         </section>
 
         {sinPropiedades ? (
@@ -780,34 +648,13 @@ export default function DashboardPage() {
             acciones={<Boton href="/dashboard/propiedades" flecha="crea">Agregar copropiedad</Boton>}
           />
         ) : (
-          <>
-            {/* ── ¿QUÉ QUIERES HACER?: las cuatro tareas de siempre, a un clic ── */}
-            <Seccion id="s0" titulo="¿Qué quieres hacer?" icono={MousePointerClick} tono="violet">
-              <Accesos>
-                {verReuniones && (
-                  <Acceso href={MODULOS.reuniones.href} icono={MODULOS.reuniones.icono} tono={MODULOS.reuniones.tono}
-                    titulo="Grabar una reunión" texto="La transcribimos completa." />
-                )}
-                <Acceso href={MODULOS.generar.href} icono={MODULOS.generar.icono} tono={MODULOS.generar.tono}
-                  titulo="Generar informe o acta" texto="En cinco pasos." />
-                <Acceso href={MODULOS.bitacora.href} icono={MODULOS.bitacora.icono} tono={MODULOS.bitacora.tono}
-                  titulo="Ver mis vencimientos" texto="Pólizas y plazos legales." />
-                <Acceso href={MODULOS.asistente.href} icono={MODULOS.asistente.icono} tono={MODULOS.asistente.tono}
-                  titulo="Preguntar a un agente" texto="Themis y Chronos." />
-                <Acceso href={MODULOS.historial.href} icono={MODULOS.historial.icono} tono={MODULOS.historial.tono}
-                  titulo="Ver mis documentos" texto="Lo que ya generaste." />
-              </Accesos>
-            </Seccion>
-
-            {/* ── VENCIMIENTOS: el color de cada tarjeta dice la urgencia ── */}
-            <Seccion
-              id="s11"
-              titulo="Vencimientos"
-              nota="lo más urgente primero"
-              icono={CalendarClock}
-              tono="orange"
-              enlace={{ href: BITACORA, texto: "Abrir bitácora" }}
-            >
+          <div className="ini-cols">
+            {/* ── VENCIMIENTOS: una sola lista, de lo más urgente a lo que viene ── */}
+            <section className="ini-sec" aria-labelledby="ini-ven-t">
+              <div className="ini-sec-h">
+                <h2 id="ini-ven-t">Lo que vence</h2>
+                <Link href={BITACORA}>Ver la bitácora</Link>
+              </div>
               {errorCalendario ? (
                 <ErrorCarga
                   nivel={3}
@@ -816,200 +663,116 @@ export default function DashboardPage() {
                   acciones={<Boton variante="secundario" onClick={reintentarCalendario}>Reintentar</Boton>}
                 />
               ) : cargandoCalendario || !hoy ? (
-                <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando vencimientos…" />
+                <Esqueleto variante="completo" filas={4} etiquetaAccesible="Cargando vencimientos…" />
               ) : (
-                <>
-                  <Urgencias>
-                    <Urgencia
-                      nivel="a"
-                      n={vencidas.length}
-                      titulo="Vencidas"
-                      detalle={vencidas.length === 0 ? "Nada vencido" : vencidas.length === 1 ? "Requiere acción hoy" : "Requieren acción hoy"}
-                    />
-                    <Urgencia nivel="b" n={semana.length} titulo="Esta semana" detalle={detalleSemana} />
-                    <Urgencia
-                      nivel="c"
-                      n={treinta.length}
-                      titulo={`Próximos 30${NB}días`}
-                      detalle={treinta.length === 0 ? `Nada en 30${NB}días` : `Hasta el ${fechaCorta(sumarDias(hoy, 30), hoy)}`}
-                    />
-                  </Urgencias>
-
-                  <div className="ini-tira">
-                    <h3><Loseta icono={CalendarDays} tono="violet" tam={36} />Tu semana</h3>
-                    <TiraSemanal dias={dias} />
-                  </div>
-
-                  <div className="ini-listas">
-                    <ListaObligaciones
-                      className="a"
-                      titulo="Vencidas"
-                      conteo={vencidas.length}
-                      etiquetaAccesible={vencidas.length === 1 ? "1 obligación vencida" : `${vencidas.length} obligaciones vencidas`}
-                    >
-                      {vencidas.slice(0, 3).map((x) => fila(x, "vencido"))}
-                      {vencidas.length > 3 && (
-                        <MasEnLista href={BITACORA}>{vencidas.length - 3} más en la bitácora</MasEnLista>
-                      )}
-                    </ListaObligaciones>
-
-                    <ListaObligaciones
-                      className="b"
-                      titulo="Esta semana"
-                      conteo={semana.length}
-                      etiquetaAccesible={semana.length === 1 ? "1 obligación esta semana" : `${semana.length} obligaciones esta semana`}
-                    >
-                      {semana.slice(0, 3).map((x) => fila(x, "semana"))}
-                      {semana.length > 3 && (
-                        <MasEnLista href={BITACORA}>{semana.length - 3} más en la bitácora</MasEnLista>
-                      )}
-                    </ListaObligaciones>
-
-                    <ListaObligaciones
-                      className="c"
-                      titulo={`Próximos 30${NB}días`}
-                      conteo={treinta.length}
-                      etiquetaAccesible={
-                        treinta.length === 1
-                          ? "1 obligación en los próximos 30 días"
-                          : `${treinta.length} obligaciones en los próximos 30 días`
-                      }
-                    >
-                      {treinta.slice(0, 3).map(({ it, d }) => (
-                        <FilaObligacion
-                          key={`${it.propertyId}:${it.key}`}
-                          tipo="sin"
-                          que={tituloDe(it)}
-                          href={BITACORA}
-                          cuando={cuandoTexto(d, aFecha(it.dueDate), hoy)}
-                          donde={it.propertyName}
-                        />
-                      ))}
-                      {treinta.length > 3 && (
-                        <MasEnLista href={BITACORA}>{treinta.length - 3} más en la bitácora</MasEnLista>
-                      )}
-                    </ListaObligaciones>
-                  </div>
-                </>
+                <div className="ini-ven">
+                  {grupos.length === 0 && <p className="nada">Nada vence en los próximos 30 días. Las pólizas, contratos y mantenimientos que agregues a la bitácora aparecerán aquí antes de vencerse.</p>}
+                  {grupos.map((g) => (
+                    <section key={g.n} data-n={g.n} aria-label={`${g.titulo}: ${g.items.length}`}>
+                      <h3>{g.titulo} ({g.items.length})</h3>
+                      <ul>
+                        {g.items.slice(0, 4).map(({ it, d }) => {
+                          const tipo = tipoDe(it);
+                          const titulo = tituloDe(it);
+                          const f = aFecha(it.dueDate);
+                          return (
+                            <li key={`${it.propertyId}:${it.key}`}>
+                              <span className="ini-dia" aria-hidden="true"><b>{f.getDate()}</b>{MESES_CORTOS[f.getMonth()]}</span>
+                              <span className="ini-que">
+                                <b>{titulo}</b>
+                                <small>{cuandoTexto(d)} · {nombreCorto(it.propertyName)}</small>
+                              </span>
+                              <Link className="hacer" href={tipo.href} aria-label={`${tipo.accion}: ${titulo} · ${it.propertyName}`}>{tipo.accion}</Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      {g.items.length > 4 && <Link className="mas" href={BITACORA}>{g.items.length - 4} más en la bitácora</Link>}
+                    </section>
+                  ))}
+                </div>
               )}
-            </Seccion>
+            </section>
 
-            {/* ── INFORMES Y ACTAS DEL MES: una tarjeta por copropiedad ── */}
-            <Seccion
-              id="s12"
-              titulo={mes ? `Informes y actas de ${mes}` : "Informes y actas del mes"}
-              nota="lo que toca cada mes"
-              icono={FileText}
-              tono="blue"
-              enlace={{ href: "/dashboard/generar", texto: "Ir a Generar" }}
-            >
-              {errorCalendario ? (
-                <ErrorCarga
-                  nivel={3}
-                  titulo="No pudimos cargar tus copropiedades."
-                  texto="Sin la bitácora no sabemos qué informes faltan este mes."
-                  acciones={<Boton variante="secundario" onClick={reintentarCalendario}>Reintentar</Boton>}
-                />
-              ) : cargandoCalendario || !hoy ? (
-                <Esqueleto variante="completo" filas={2} etiquetaAccesible="Cargando informes del mes…" />
+            {/* ── EDIFICIOS: cada copropiedad es una fachada; lo hecho se ve encendido ── */}
+            <section className="ini-sec" aria-labelledby="ini-edif-t">
+              <div className="ini-sec-h">
+                <h2 id="ini-edif-t">Tus copropiedades{anio ? ` en ${anio}` : ""}</h2>
+                <Link href={MODULOS.propiedades.href}>Ver todas</Link>
+              </div>
+              {errorCalendario ? null : cargandoCalendario || !hoy ? (
+                <Esqueleto variante="completo" filas={2} etiquetaAccesible="Cargando tus copropiedades…" />
               ) : (
                 <>
-                  <div className="ini-mes">
-                    <p className="ini-mes-t">
-                      {frasesMes.a}
-                      <span>{frasesMes.b}</span>
-                    </p>
-                    <p className="ini-mes-n">
-                      Cada informe sale del asistente de 5 pasos: propiedad, periodo, documentos, archivos y notas.
-                      {/* Solo es verdad fuera del demo: ahí /api/calendar marca «informe» como hecho
-                          al completar una generación del mes; el demo no cruza sus generaciones. */}
-                      {!IS_DEMO && " Al completarlo, la bitácora lo marca como hecho."}
-                    </p>
-                  </div>
-
-                  <ul className="ini-props" aria-label={`Informes y actas de ${mes} por copropiedad`} style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                    {filasMatriz.map((f) => (
-                      <li key={f.p.id} className="ini-prop">
-                        <div className="cab">
-                          <Loseta icono={MODULOS.propiedades.icono} tono={MODULOS.propiedades.tono} />
-                          <span style={{ minWidth: 0 }}>
-                            <b>{f.p.name}</b>
-                            {f.apoyo && <small>{f.apoyo}</small>}
-                          </span>
-                        </div>
-                        <div className="ini-doc">
-                          <Loseta icono={FileText} tono="blue" tam={40} suave />
-                          <span className="n"><b>Informe de gestión</b>{f.informe.detalle && <small>{f.informe.detalle}</small>}</span>
-                          <Estado tipo={f.informe.tipo}>{f.informe.palabra}</Estado>
-                        </div>
-                        <div className="ini-doc">
-                          <Loseta icono={FileSignature} tono="indigo" tam={40} suave />
-                          <span className="n"><b>Acta del consejo</b>{f.acta.detalle && <small>{f.acta.detalle}</small>}</span>
-                          <Estado tipo={f.acta.tipo}>{f.acta.palabra}</Estado>
-                        </div>
-                        <div className="pie">{f.accion}</div>
-                      </li>
+                  <div className="ini-edifs">
+                    {filasMatriz.slice(0, 4).map((f) => (
+                      <article key={f.p.id} className="ini-edif">
+                        <header>
+                          <h3>{f.p.name}</h3>
+                          {f.apoyo && <small>{f.apoyo}</small>}
+                        </header>
+                        <Fachada pisos={f.pisos} columnas={INICIAL_MES} resumen={f.resumen} />
+                        <footer>
+                          <p>Informe de {mes} <Estado tipo={f.informe.tipo}>{f.informe.palabra}</Estado></p>
+                          {f.accion}
+                        </footer>
+                      </article>
                     ))}
-                  </ul>
-
-                  <div className="ini-mpie">
-                    {errorGeneraciones ? (
-                      <p className="fallo">
-                        No pudimos cargar tus documentos generados.
-                        <Boton variante="fantasma" tam={40} onClick={reintentarGeneraciones}>Reintentar</Boton>
-                      </p>
-                    ) : generaciones === null ? (
-                      <span role="status">
-                        <span className="k-esq" aria-hidden="true"><i /><i /></span>
-                        <span className="k-sr">Cargando documentos…</span>
-                      </span>
-                    ) : (
-                      <div className="tot">
-                        <Loseta icono={FolderCheck} tono="green" tam={52} />
-                        <b>
-                          {delAnio.length}
-                          {tope ? "+" : ""}
-                        </b>
-                        <span>
-                          <strong>
-                            {delAnio.length === 1 ? "documento generado" : "documentos generados"} en {anio}
-                          </strong>
-                          <br />
-                          {ultima ? (
-                            <>
-                              {delMesCreadas.length === 0 ? "ninguno este mes" : `${delMesCreadas.length} este mes`} ·{" "}
-                              <Link href={`/dashboard/generar/${ultima.id}`}>el último</Link>, {haceTexto(new Date(ultima.createdAt), ahora as Date)}
-                            </>
-                          ) : (
-                            "Aún no has generado documentos."
-                          )}
-                        </span>
-                      </div>
-                    )}
-                    <EnlaceVer href="/dashboard/historial">Historial completo</EnlaceVer>
                   </div>
+                  {filasMatriz.length > 0 && (
+                    <ul className="ini-ley" aria-label="Qué significa cada ventana">
+                      <li><i data-l="e" />Hecho</li>
+                      <li><i />Pendiente</li>
+                      <li><i data-l="a" />Vencido</li>
+                    </ul>
+                  )}
+                  {errorGeneraciones && (
+                    <p style={{ margin: "12px 0 0", fontSize: 15, color: "var(--ink-2)" }}>
+                      No pudimos cargar tus documentos generados.{" "}
+                      <Boton variante="fantasma" tam={40} onClick={reintentarGeneraciones}>Reintentar</Boton>
+                    </p>
+                  )}
                 </>
               )}
-            </Seccion>
-          </>
+            </section>
+          </div>
         )}
 
-        {/* ── AGENTES: cada uno con su icono y su color, sin citas inventadas ── */}
-        <Seccion
-          id="s13"
-          titulo="Tus agentes"
-          nota={`${activos.length} ${activos.length === 1 ? "activo" : "activos"} · ${enPreparacion.length} en preparación`}
-          icono={Sparkles}
-          tono="ai"
-          enlace={{ href: "/dashboard/asistente", texto: "Asistente IA" }}
-        >
-          <div className="ini-agentes">
-            {activos.map((id) => (
-              <FichaAgente key={id} agente={id} href={`/dashboard/asistente/${id}`} />
-            ))}
-          </div>
-          {enPreparacion.length > 0 && <FranjaPreparacion agentes={enPreparacion} />}
-        </Seccion>
+        <div className="ini-todo">
+          <section className="ini-sec" aria-labelledby="ini-ata-t">
+            <div className="ini-sec-h"><h2 id="ini-ata-t">Atajos</h2></div>
+            <ul className="ini-atajos">
+              {atajos.map((a) => {
+                const { icono: Icono, href } = MODULOS[a.m];
+                return (
+                  <li key={a.m}>
+                    <Link href={href}>
+                      <Icono aria-hidden="true" focusable="false" />
+                      <span><b>{a.titulo}</b><small>{a.texto}</small></span>
+                      <ArrowRight aria-hidden="true" focusable="false" />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+          <section className="ini-sec" aria-labelledby="ini-eq-t">
+            <div className="ini-sec-h">
+              <h2 id="ini-eq-t">Tu equipo</h2>
+              <Link href={MODULOS.asistente.href}>Qué sabe cada agente</Link>
+            </div>
+            <ul className="ini-equipo">
+              {AGENT_IDS.map((id) => (
+                <li key={id}>
+                  <Link href={`/dashboard/asistente/${id}`}>
+                    <Sigilo agente={id as AgenteId} />
+                    <span><b>{AGENTES[id as AgenteId].nombre}</b><small>{AGENTES[id as AgenteId].oficio}</small></span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
 
         <Colofon
           izquierda="SOPH.IA · propiedad horizontal · Ley 675 de 2001"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BarChart3, ChevronDown, Download, Landmark, ListPlus, Lock, PenLine, PiggyBank, Plus, Receipt, Save, Scale,
   ShieldAlert, ShieldCheck, Trash2, TrendingUp, type LucideIcon,
@@ -8,7 +8,7 @@ import {
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
-import { fmtCOP } from "@/lib/cartera";
+import { fmtCOP, parseMontoCOP } from "@/lib/cartera";
 import { defaultBudgetItems, type BudgetItem, type BudgetExecution } from "@/lib/presupuesto";
 import {
   Aviso,
@@ -19,6 +19,7 @@ import {
   Campo,
   Categoria,
   Entrada,
+  ErrorCarga,
   Esqueleto,
   Kpi,
   Kpis,
@@ -64,6 +65,11 @@ const TIPO_META: Record<string, { icono: LucideIcon; tono: Tono }> = {
   fondo_aporte: { icono: Landmark, tono: "green" },
   fondo_retiro: { icono: Landmark, tono: "amber" },
 };
+
+/** El campo se reescribe con puntos en cada tecla: a medio escribir («1.2000») no es un monto válido, y ahí se leen solo las cifras. */
+function montoDeRubro(texto: string): number {
+  return parseMontoCOP(texto) ?? (parseInt(texto.replace(/[.$\s]/g, ""), 10) || 0);
+}
 
 function newId(): string {
   try {
@@ -221,6 +227,15 @@ function PresupuestoPage() {
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [execution, setExecution] = useState<BudgetExecution | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [propsError, setPropsError] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  // Propiedad y año que están en pantalla. Mientras no sean los elegidos no se pinta ni se deja guardar nada: con la red lenta, los
+  // rubros de una copropiedad quedaban a la vista bajo el nombre de otra y «Guardar» los escribía encima de su presupuesto.
+  const [loadedFor, setLoadedFor] = useState("");
+  const reqSeq = useRef(0);
+  const clave = `${propertyId}:${year}`;
+  // De a 60 movimientos: antes los más antiguos no se podían ver ni corregir.
+  const [verMovs, setVerMovs] = useState(60);
   // Movimiento que se va a eliminar (confirmación en un <Modal>, antes window.confirm).
   const [porEliminar, setPorEliminar] = useState<LedgerEntry | null>(null);
 
@@ -234,22 +249,28 @@ function PresupuestoPage() {
 
   const load = useCallback(async (pid: string, yr: number) => {
     if (!pid) return;
+    const seq = ++reqSeq.current;
+    setLoadError(false);
     try {
       const res = await fetch(`/api/presupuesto?propertyId=${pid}&year=${yr}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad o de año
       if (res.status === 403 && data.code === "plan_upgrade") {
         setUpgrade(true);
         return;
       }
-      if (res.ok) {
-        setUpgrade(false);
-        setItems(data.items || []);
-        setEntries(data.entries || []);
-        setExecution(data.execution || null);
-        setDirty(false);
+      if (!res.ok) {
+        setLoadError(true);
+        return;
       }
+      setUpgrade(false);
+      setItems(data.items || []);
+      setEntries(data.entries || []);
+      setExecution(data.execution || null);
+      setDirty(false);
+      setLoadedFor(`${pid}:${yr}`);
     } catch {
-      // keep
+      if (seq === reqSeq.current) setLoadError(true);
     }
   }, []);
 
@@ -257,12 +278,16 @@ function PresupuestoPage() {
     fetch("/api/properties")
       .then((r) => r.json())
       .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
+        if (!Array.isArray(data)) {
+          setPropsError(true);
+          return;
+        }
+        if (data.length > 0) {
           setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
           setPropertyId(data[0].id);
         }
       })
-      .catch(() => {})
+      .catch(() => setPropsError(true))
       .finally(() => setLoading(false));
   }, []);
 
@@ -270,6 +295,11 @@ function PresupuestoPage() {
     if (propertyId) {
       setMsg(null);
       setShowMov(false);
+      setItems([]);
+      setEntries([]);
+      setExecution(null);
+      setDirty(false);
+      setVerMovs(60);
       load(propertyId, year);
     }
   }, [propertyId, year, load]);
@@ -279,7 +309,7 @@ function PresupuestoPage() {
     setItems((prev) =>
       prev.map((it) =>
         it.id === id
-          ? { ...it, [field]: field === "budgeted" ? Math.max(0, parseInt(value.replace(/[.\s]/g, ""), 10) || 0) : value }
+          ? { ...it, [field]: field === "budgeted" ? montoDeRubro(value) : value }
           : it
       )
     );
@@ -299,6 +329,12 @@ function PresupuestoPage() {
   }
 
   async function saveBudget() {
+    if (loadedFor !== clave) return;
+    // Un rubro sin nombre no se guarda: si ya tiene valor, se avisa en vez de perderlo sin decir nada.
+    if (items.some((it) => !it.concept.trim() && it.budgeted > 0)) {
+      setMsg({ ok: false, text: "Hay un rubro con valor pero sin nombre. Escríbele el concepto o quítalo." });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -324,9 +360,9 @@ function PresupuestoPage() {
 
   async function addMovement(e: React.FormEvent) {
     e.preventDefault();
-    const amt = parseInt(movAmount.replace(/[.$\s]/g, ""), 10);
-    if (!movConcept.trim() || !Number.isFinite(amt) || amt <= 0) {
-      setMsg({ ok: false, text: "Concepto y monto son requeridos." });
+    const amt = parseMontoCOP(movAmount);
+    if (!movConcept.trim() || !amt) {
+      setMsg({ ok: false, text: "Escribe el concepto y el monto en pesos, por ejemplo 1.200.000." });
       return;
     }
     setBusy(true);
@@ -350,7 +386,11 @@ function PresupuestoPage() {
         setMsg({ ok: false, text: data.error || "No se pudo registrar." });
         return;
       }
-      setMsg({ ok: true, text: `Movimiento de ${fmtCOP(amt)} registrado.` });
+      const anioMov = Number(movDate.slice(0, 4)) || year;
+      setMsg({
+        ok: true,
+        text: `Movimiento de ${fmtCOP(amt)} registrado${anioMov !== year ? ` en ${anioMov}: por su fecha no aparece en el presupuesto de ${year}` : ""}.`,
+      });
       setMovConcept("");
       setMovAmount("");
       await load(propertyId, year);
@@ -366,7 +406,14 @@ function PresupuestoPage() {
     setBusy(true);
     try {
       const res = await fetch(`/api/presupuesto/movimientos?id=${id}`, { method: "DELETE" });
-      if (res.ok) await load(propertyId, year);
+      if (res.ok) {
+        await load(propertyId, year);
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      setMsg({ ok: false, text: data?.error || "No se pudo eliminar el movimiento." });
+    } catch {
+      setMsg({ ok: false, text: "Error de red: el movimiento no se eliminó." });
     } finally {
       setBusy(false);
     }
@@ -413,7 +460,15 @@ function PresupuestoPage() {
             />
           )}
 
-          {!loading && !upgrade && properties.length === 0 && (
+          {!loading && propsError && (
+            <ErrorCarga
+              titulo="No pudimos cargar tus copropiedades."
+              texto="Es un problema de conexión; tus datos siguen guardados."
+              acciones={<Boton variante="secundario" onClick={() => window.location.reload()}>Reintentar</Boton>}
+            />
+          )}
+
+          {!loading && !upgrade && !propsError && properties.length === 0 && (
             <Vacio
               titulo="Crea una propiedad primero para armar su presupuesto."
               texto="El presupuesto se arma por copropiedad y por año."
@@ -457,8 +512,17 @@ function PresupuestoPage() {
                 </div>
               )}
 
+              {loadError && (
+                <ErrorCarga
+                  titulo="No pudimos cargar el presupuesto."
+                  texto="Es un problema de conexión. Tus rubros y movimientos siguen guardados."
+                  acciones={<Boton variante="secundario" onClick={() => load(propertyId, year)}>Reintentar</Boton>}
+                />
+              )}
+              {!loadError && loadedFor !== clave && <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando el presupuesto…" />}
+
               {/* ── EJECUCIÓN ─────────────────────────────── */}
-              {tab === "ejecucion" && (
+              {loadedFor === clave && tab === "ejecucion" && (
                 <>
                   {items.length === 0 ? (
                     <Vacio
@@ -509,7 +573,7 @@ function PresupuestoPage() {
                             tamLetra={32}
                             alerta={!execution.fondo.compliant}
                             etiqueta="Fondo de imprevistos"
-                            variacion={execution.fondo.compliant ? "cumple el 1% de ley" : "por debajo del 1% de ley"}
+                            variacion={execution.fondo.compliant ? "cubre el 1 % del presupuesto" : "por debajo del 1 % del presupuesto"}
                             malo={!execution.fondo.compliant}
                           />
                         </Kpis>
@@ -525,8 +589,11 @@ function PresupuestoPage() {
                         >
                           <p>
                             Mínimo legal: 1% del presupuesto de gastos = <strong>{fmtCOP(execution.fondo.required)}</strong>. Saldo actual:{" "}
-                            <strong>{fmtCOP(execution.fondo.balance)}</strong> (aportes {fmtCOP(execution.fondo.aportes)} − retiros{" "}
-                            {fmtCOP(execution.fondo.retiros)}).
+                            <strong>{fmtCOP(execution.fondo.balance)}</strong> (venían {fmtCOP(execution.fondo.anterior ?? 0)} de años anteriores + aportes{" "}
+                            {fmtCOP(execution.fondo.aportes)} − retiros {fmtCOP(execution.fondo.retiros)} de {year}).
+                            {(execution.fondo.anterior ?? 0) === 0 && execution.fondo.balance === 0
+                              ? " Si el fondo ya tenía dinero, regístralo como un aporte con fecha del año anterior."
+                              : ""}
                           </p>
                           {execution.fondo.required > 0 && (
                             <BarraProgreso
@@ -631,7 +698,7 @@ function PresupuestoPage() {
                         Movimientos {year}
                       </h3>
                       <ul>
-                        {entries.slice(0, 60).map((e) => {
+                        {entries.slice(0, verMovs).map((e) => {
                           const positive = e.type === "ingreso" || e.type === "fondo_aporte";
                           const meta = TIPO_META[e.type] ?? TIPO_META.gasto;
                           return (
@@ -654,13 +721,18 @@ function PresupuestoPage() {
                           );
                         })}
                       </ul>
+                      {entries.length > verMovs && (
+                        <Boton variante="fantasma" tam={40} onClick={() => setVerMovs((n) => n + 60)}>
+                          Ver más movimientos ({entries.length - verMovs})
+                        </Boton>
+                      )}
                     </section>
                   )}
                 </>
               )}
 
               {/* ── EDITAR PRESUPUESTO ───────────────────── */}
-              {tab === "presupuesto" && (
+              {loadedFor === clave && tab === "presupuesto" && (
                 <>
                   {items.length === 0 && (
                     <div style={{ marginBottom: 22 }}>

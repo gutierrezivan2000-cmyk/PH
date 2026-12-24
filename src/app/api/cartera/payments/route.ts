@@ -2,7 +2,8 @@ export const runtime = "nodejs";
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireCartera } from "@/lib/cartera-server";
-import { applyPaymentFifoTx, fmtCOP, type Allocation } from "@/lib/cartera";
+import { applyPaymentFifoTx, fmtCOP } from "@/lib/cartera";
+import { OPCIONES_TX_CARTERA, anularPagoTx, bloquearUnidadTx } from "@/lib/cartera-movimientos";
 import { registrarEvento } from "@/lib/agentes/eventos";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
@@ -39,9 +40,13 @@ export async function POST(req: NextRequest) {
   }
   let when = new Date();
   if (receivedAt) {
-    const d = new Date(receivedAt);
-    if (Number.isNaN(d.getTime())) {
+    // Una fecha sin hora es medianoche UTC: en Bogotá sería el día ANTERIOR (y, el día 1, el recaudo del mes pasado).
+    const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(receivedAt) ? `${receivedAt}T12:00:00` : receivedAt);
+    if (Number.isNaN(d.getTime()) || d.getFullYear() < 2000) {
       return NextResponse.json({ error: "Fecha de pago inválida." }, { status: 400 });
+    }
+    if (d.getTime() > Date.now() + 36 * 60 * 60 * 1000) {
+      return NextResponse.json({ error: "La fecha del pago está en el futuro. Revísala." }, { status: 400 });
     }
     when = d;
   }
@@ -91,7 +96,7 @@ export async function POST(req: NextRequest) {
         },
       });
       return { payment: created, leftover: rest };
-    });
+    }, OPCIONES_TX_CARTERA);
 
     await registrarEvento({
       userId,
@@ -135,26 +140,24 @@ export async function DELETE(req: NextRequest) {
     const { db } = await import("@/lib/db");
     const payment = await db.unitPayment.findFirst({
       where: { id, userId },
-      select: { id: true, allocations: true, propertyId: true, amount: true, unit: { select: { label: true } } },
+      select: { id: true, unitId: true, propertyId: true, amount: true, unit: { select: { label: true } } },
     });
     if (!payment) {
       return NextResponse.json({ error: "Pago no encontrado" }, { status: 404 });
     }
 
-    const allocations = (Array.isArray(payment.allocations)
-      ? payment.allocations
-      : []) as unknown as Allocation[];
-
-    await db.$transaction(async (tx) => {
-      for (const a of allocations) {
-        if (!a?.chargeId || !Number.isFinite(a.amount)) continue;
-        await tx.charge.update({
-          where: { id: a.chargeId },
-          data: { paidAmount: { decrement: Math.round(a.amount) } },
-        });
-      }
-      await tx.unitPayment.delete({ where: { id: payment.id } });
-    });
+    const anulado = await db.$transaction(async (tx) => {
+      await bloquearUnidadTx(tx, payment.unitId);
+      // Se relee ya con la unidad bloqueada: entre tanto, una causación pudo aplicar el saldo a favor de este pago a otra cuota, o
+      // un doble clic pudo haberlo borrado.
+      const vigente = await tx.unitPayment.findFirst({ where: { id, userId }, select: { id: true, unitId: true, allocations: true } });
+      if (!vigente) return false;
+      await anularPagoTx(tx, vigente);
+      return true;
+    }, OPCIONES_TX_CARTERA);
+    if (!anulado) {
+      return NextResponse.json({ error: "Pago no encontrado" }, { status: 404 });
+    }
 
     await registrarEvento({
       userId,

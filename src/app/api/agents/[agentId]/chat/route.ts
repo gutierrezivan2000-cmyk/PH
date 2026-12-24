@@ -11,22 +11,42 @@ import {
 } from "@/lib/chat-limits";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { AGENTS, isValidAgentId, isComingSoonAgent } from "@/lib/agents";
-import { PLANS } from "@/lib/epayco";
-import { normalizePlanId, canAccessAgent } from "@/lib/plan";
-import { contarPreguntasAReuniones } from "@/lib/meetings/cupo-preguntas";
+import { isValidAgentId, isComingSoonAgent } from "@/lib/agents";
+import { canAccessAgent } from "@/lib/plan";
+import { cupoDeAudioMensual, limitesDelPlan, usoDelChat } from "@/lib/uso-chat-servidor";
+import { inicioDelDiaBogota, mensajeDeAgotado } from "@/lib/uso-chat";
 import { TIPOS } from "@/lib/consumo/funciones";
 import { conConsumo, registrarConsumo } from "@/lib/consumo/registrar";
 import { TOKENS_VACIOS, sumarTokens, tokensDeAnthropic, totalDeTokens } from "@/lib/consumo/uso";
 import { ensureAgentTables, isMissingRelationError } from "@/lib/ensure-agent-tables";
-import { configDeFuncion, parametroDeEsfuerzo } from "@/lib/ia/modelos";
+import { configDeFuncion, esfuerzoDelTurno, parametroDeEsfuerzo } from "@/lib/ia/modelos";
 import { agentePausadoAbierto } from "@/lib/agentes/acceso";
 import { contextoOperativo } from "@/lib/agentes/briefing-datos";
+import { HERRAMIENTA_GUIA, instruccionesDe, leerGuia } from "@/lib/agentes/entrenamiento";
 import { HERRAMIENTAS_OPERACION, ejecutarOperacion, esHerramientaDeOperacion } from "@/lib/agentes/herramientas";
 import { modulosDeLaCuenta } from "@/lib/modulos-acceso";
-import { parseAttachments, type ParsedAttachment } from "@/lib/parse-attachment";
+import { parseAttachments, seTranscribe, type ParsedAttachment } from "@/lib/parse-attachment";
+import { rateLimit } from "@/lib/rate-limit";
+import { MENSAJE_BLOB_AJENO, primerBlobAjeno } from "@/lib/blob-owner";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
+
+/**
+ * Topes de seguridad del chat: valen para todas las cuentas (también beta y fase de pruebas) y están muy por encima de lo que hace una
+ * persona de verdad; solo frenan abusos y ráfagas.
+ *  - 5 adjuntos por mensaje: lo mismo que la interfaz. El servidor no lo asumía y una petición directa podía mandar cientos.
+ *  - 12.000 caracteres de mensaje.
+ *  - 12 mensajes por minuto: una persona no escribe más de ~6; frena scripts y mensajes en paralelo.
+ *  - 4 vueltas con herramientas (consultar, consultar, archivo o acción, respuesta), 4 herramientas por vuelta y 2 archivos por mensaje.
+ *  - 25 archivos generados por día.
+ */
+const MAX_ADJUNTOS = 5;
+const MAX_CARACTERES_DE_MENSAJE = 12_000;
+const MAX_MENSAJES_POR_MINUTO = 12;
+const MAX_DE_VUELTAS = 4;
+const MAX_HERRAMIENTAS_POR_VUELTA = 4;
+const MAX_ARCHIVOS_POR_MENSAJE = 2;
+const MAX_ARCHIVOS_POR_DIA = 25;
 
 type ContentBlock =
   | { type: "text"; text: string }
@@ -93,6 +113,12 @@ export async function POST(
     if (!session?.user?.id) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
+    if (!IS_DEMO) {
+      const ritmo = await rateLimit(`chat:${session.user.id}`, { max: MAX_MENSAJES_POR_MINUTO, windowMs: 60_000 });
+      if (!ritmo.allowed) {
+        return NextResponse.json({ error: "Vas muy rápido: espera unos segundos e inténtalo de nuevo." }, { status: 429 });
+      }
+    }
 
     step = "validate-agent";
     const { agentId } = await params;
@@ -112,18 +138,19 @@ export async function POST(
           { status: 403 }
         );
       }
-      isBeta = access.status === "beta"; // grandfathered tester → no message caps
+      // Las cuentas beta y la fase de pruebas abierta no tienen topes de audio ni de uso.
+      isBeta = access.status === "beta" || access.status === "testing";
     }
 
     // Los módulos en lanzamiento gradual que la cuenta puede usar (los admins y la lista del piloto; en demo, ninguno).
     const visibles = await modulosDeLaCuenta({ id: session.user.id, email: session.user.email, role: session.user.role });
 
-    // ── Los agentes complementarios siguen «Próximamente» para el público; en el piloto los usa quien tiene su módulo abierto.
+    // ── Un agente en pausa (COMING_SOON_AGENT_IDS, hoy ninguno) solo lo usa quien tenga abierto su módulo en piloto.
     step = "check-coming-soon";
     if (isComingSoonAgent(agentId) && !agentePausadoAbierto(agentId, visibles)) {
       return NextResponse.json(
         {
-          error: `${AGENTS[agentId].name} estará disponible próximamente. Por ahora puedes trabajar con Themis y Chronos.`,
+          error: "Este agente está en pausa por ahora. Escríbele a otro de tu equipo.",
           code: "agent_coming_soon",
         },
         { status: 403 }
@@ -157,7 +184,7 @@ export async function POST(
 
     step = "parse-body";
     const body = await req.json();
-    const { chatId: existingChatId, message, attachments: reqAttachments, history: demoHistory, propertyId: propiedadPedida } = body as {
+    const { chatId: existingChatId, message, attachments: adjuntosCrudos, history: demoHistory, propertyId: propiedadPedida } = body as {
       chatId?: string;
       /** La copropiedad en foco de la conversación (si no viene, se usa la guardada en el chat, o la única que tenga). */
       propertyId?: string;
@@ -169,6 +196,22 @@ export async function POST(
 
     if (!message || typeof message !== "string") {
       return NextResponse.json({ error: "El mensaje es requerido" }, { status: 400 });
+    }
+    if (message.length > MAX_CARACTERES_DE_MENSAJE) {
+      return NextResponse.json({ error: `Tu mensaje es muy largo (máximo ${MAX_CARACTERES_DE_MENSAJE.toLocaleString("es-CO")} caracteres): adjúntalo como archivo.` }, { status: 400 });
+    }
+    // Sin repetidos (la misma URL pegaría su texto varias veces) y con el mismo tope que la interfaz. El tamaño lo declara el
+    // navegador y decide el tope de 10 MB y la estimación de minutos de audio: si no es un número finito y no negativo, el
+    // adjunto se descarta (un texto o NaN desactivaría las comprobaciones).
+    const reqAttachments = Array.isArray(adjuntosCrudos)
+      ? [...new Map(adjuntosCrudos.filter((a) => a && typeof a.url === "string" && typeof a.size === "number" && Number.isFinite(a.size) && a.size >= 0).map((a) => [a.url, a])).values()].slice(0, MAX_ADJUNTOS)
+      : undefined;
+
+    // Los adjuntos los manda el navegador; el servidor los descarga con su credencial y se los entrega a la IA. Solo valen los
+    // que subió esta misma persona (ruta `subidas/<su id>/…`): antes bastaba conocer la URL de un archivo ajeno. Se comprueba
+    // antes de cualquier límite o lectura, y se rechaza la petición entera en vez de ignorar el adjunto en silencio.
+    if (reqAttachments && primerBlobAjeno(reqAttachments, session.user.id)) {
+      return NextResponse.json({ error: MENSAJE_BLOB_AJENO }, { status: 403 });
     }
 
     step = "check-api-key";
@@ -184,9 +227,8 @@ export async function POST(
     // Covers any agent that receives audio attachments.
     // Uses UsageRecord where type="transcription", tokens=seconds.
     step = "transcription-limits";
-    const allAudioAtts = (reqAttachments || []).filter(
-      (a) => a.type?.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|webm)$/i.test(a.name)
-    );
+    // Los que se van a transcribir de verdad: mismo criterio que el parser (tipo detectado y tope de 10 MB).
+    const allAudioAtts = (reqAttachments || []).filter((a) => seTranscribe(a));
     let estimatedMinutesForThisRequest = 0;
     if (!isBeta && allAudioAtts.length > 0) {
       // Conservative estimate: 1 MB ~ 1 minute for typical compressed voice audio.
@@ -195,32 +237,19 @@ export async function POST(
 
       try {
         const subPlan = (await db.subscription.findFirst({ where: { userId: session.user.id } }))?.planId;
-        const tLimits = normalizePlanId(subPlan) === "elite" ? PLANS.elite.limits : PLANS.pro.limits;
+        // Los límites del plan que tiene la cuenta (Business antes recibía los de Pro).
+        const tLimits = limitesDelPlan(subPlan);
         const dailyCap = tLimits.transcriptionMinutesPerDay;
-        const monthlyCap = tLimits.transcriptionMinutesPerMonth;
 
-        const startOfMonth = new Date();
-        startOfMonth.setDate(1);
-        startOfMonth.setHours(0, 0, 0, 0);
+        // El día de Bogotá (no el del servidor, que corre en UTC y cambia de día a las 7 p. m.).
+        const startOfDayT = inicioDelDiaBogota(new Date());
 
-        const startOfDayT = new Date();
-        startOfDayT.setHours(0, 0, 0, 0);
-
-        const [monthlyAgg, dailyAgg] = await Promise.all([
-          db.usageRecord.aggregate({
-            where: { userId: session.user.id, type: "transcription", date: { gte: startOfMonth } },
-            _sum: { tokens: true },
-          }),
-          db.usageRecord.aggregate({
-            where: { userId: session.user.id, type: "transcription", date: { gte: startOfDayT } },
-            _sum: { tokens: true },
-          }),
-        ]);
-
-        const secondsUsedMonth = monthlyAgg._sum.tokens ?? 0;
-        const secondsUsedDay = dailyAgg._sum.tokens ?? 0;
-        const minutesUsedMonth = Math.ceil(secondsUsedMonth / 60);
-        const minutesUsedDay = Math.ceil(secondsUsedDay / 60);
+        // El cupo diario es del chat. El mensual lo comparte con los documentos con audio (ver uso-chat-servidor).
+        const dailyAgg = await db.usageRecord.aggregate({
+          where: { userId: session.user.id, type: "transcription", date: { gte: startOfDayT } },
+          _sum: { tokens: true },
+        });
+        const minutesUsedDay = Math.ceil((dailyAgg._sum.tokens ?? 0) / 60);
 
         if (minutesUsedDay + estimatedMinutesForThisRequest > dailyCap) {
           return NextResponse.json(
@@ -230,13 +259,9 @@ export async function POST(
             { status: 429 }
           );
         }
-        if (minutesUsedMonth + estimatedMinutesForThisRequest > monthlyCap) {
-          return NextResponse.json(
-            {
-              error: `Has alcanzado el límite mensual de ${monthlyCap} minutos de transcripción. (Usado este mes: ${minutesUsedMonth} min)`,
-            },
-            { status: 429 }
-          );
+        const cupoMes = await cupoDeAudioMensual(session.user.id, estimatedMinutesForThisRequest);
+        if (cupoMes.bloqueado) {
+          return NextResponse.json({ error: cupoMes.mensaje }, { status: 429 });
         }
       } catch (err) {
         console.error("[api/agents/chat] transcription limit check failed:", err);
@@ -245,70 +270,18 @@ export async function POST(
 
     const userId = session.user.id;
 
-    // ── Usage limits (fail-open if tables missing) ─────────────────────────
+    // ── Uso del chat (porcentaje, como Claude o ChatGPT) ──────────────────
+    // Se mira ANTES de gastar: con el uso agotado no entra el mensaje. Sin tope para las cuentas beta y la fase de pruebas.
     step = "usage-limits";
-    let planLimits: {
-      agentMessagesPerDay: number;
-      agentMessagesPerWeek: number;
-      transcriptionMinutesPerDay: number;
-      transcriptionMinutesPerMonth: number;
-    } = { ...PLANS.pro.limits };
-
     if (!IS_DEMO) {
-      try {
-        const subscription = await db.subscription.findFirst({ where: { userId } });
-        if (normalizePlanId(subscription?.planId) === "elite") {
-          planLimits = { ...PLANS.elite.limits };
-        }
-      } catch (err) {
-        console.error("[api/agents/chat] subscription check failed:", err);
-      }
-    }
-
-    const now = new Date();
-    const startOfDay = new Date(now);
-    startOfDay.setHours(0, 0, 0, 0);
-    const day = now.getDay();
-    const startOfWeek = new Date(now);
-    startOfWeek.setDate(now.getDate() - ((day + 6) % 7));
-    startOfWeek.setHours(0, 0, 0, 0);
-
-    try {
-      const chatIds = IS_DEMO ? [] : await db.agentChat.findMany({
-        where: { userId },
-        select: { id: true },
-      });
-      const chatIdList = chatIds.map((c) => c.id);
-      // Las preguntas a las reuniones («Preguntar») salen de esta misma bolsa de mensajes del plan.
-      const [preguntasHoy, preguntasSemana] = IS_DEMO
-        ? [0, 0]
-        : await Promise.all([contarPreguntasAReuniones(userId, startOfDay), contarPreguntasAReuniones(userId, startOfWeek)]);
-      const mensajesDesde = (desde: Date) =>
-        chatIdList.length > 0
-          ? db.agentMessage.count({ where: { chatId: { in: chatIdList }, role: "user", createdAt: { gte: desde } } })
-          : Promise.resolve(0);
-
-      const dailyCount = (await mensajesDesde(startOfDay)) + preguntasHoy;
-      if (!isBeta && dailyCount >= planLimits.agentMessagesPerDay) {
+      const uso = await usoDelChat(userId);
+      if (uso && !uso.ilimitado && uso.estado.agotado) {
+        const ahora = new Date();
         return NextResponse.json(
-          {
-            error: `Has alcanzado el límite diario de ${planLimits.agentMessagesPerDay} mensajes. Intenta mañana.`,
-          },
+          { error: mensajeDeAgotado(uso.estado, ahora), uso: { porcentajeRestante: 0, ventana: uso.estado.ventana, renovaEn: uso.estado.renovaEn.toISOString() } },
           { status: 429 }
         );
       }
-
-      const weeklyCount = (await mensajesDesde(startOfWeek)) + preguntasSemana;
-      if (!isBeta && weeklyCount >= planLimits.agentMessagesPerWeek) {
-        return NextResponse.json(
-          {
-            error: `Has alcanzado el límite semanal de ${planLimits.agentMessagesPerWeek} mensajes.`,
-          },
-          { status: 429 }
-        );
-      }
-    } catch (err) {
-      console.error("[api/agents/chat] usage check failed:", err);
     }
 
     // ── Create or reuse chat ────────────────────────────────────────────────
@@ -404,8 +377,7 @@ export async function POST(
 
     // ── Build system prompt with memory + property docs ─────────────────────
     step = "build-system-prompt";
-    const agent = AGENTS[agentId];
-    let systemPrompt = agent.systemPrompt;
+    let systemPrompt = instruccionesDe(agentId);
 
     // Los seis agentes comparten esta capacidad, así que se añade aquí una vez
     // en lugar de repetirla en cada prompt. Las descripciones de las
@@ -416,7 +388,7 @@ export async function POST(
 FORMATO DE TUS RESPUESTAS
 La interfaz muestra formato: usa encabezados, listas y TABLAS cuando aclaren
 —plazos, mayorías, comparativas, cuotas—. No abuses: en una respuesta corta
-basta el texto corrido. Cita los artículos de la Ley 675 en negrita.
+basta el texto corrido. Pon en negrita la norma que citas.
 
 ARCHIVOS DESCARGABLES
 Puedes entregar archivos de verdad: hojas de cálculo (.xlsx), documentos de Word (.docx) y PDF.
@@ -555,7 +527,8 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
         // audios se registran como «transcription», que es lo que cuentan los cupos de minutos.
         parsedCurrent = await conConsumo(
           { userId, ref: chatId ? { tipo: "chat", id: chatId } : undefined, tipos: { audio: TIPOS.audioEnAgente, imagen: TIPOS.agenteLectura } },
-          () => parseAttachments(reqAttachments),
+          // Con el dueño, la lectura vuelve a comprobar que cada adjunto es de esta persona (la validación de arriba ya lo hizo).
+          () => parseAttachments(reqAttachments, { userId }),
         );
       } catch (err) {
         console.error("[api/agents/chat] parseAttachments failed:", err);
@@ -590,7 +563,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
               imageProblems.push(`${img.name}: pesa más de ${MAX_IMAGE_MB_LABEL} y no se pudo enviar`);
               return;
             }
-            const file = await blobRefToFile({ url: img.url, name: img.name, type: img.type, size: img.size });
+            const file = await blobRefToFile({ url: img.url, name: img.name, type: img.type, size: img.size }, { userId });
             const buf = Buffer.from(await file.arrayBuffer());
             if (buf.byteLength > MAX_IMAGE_BYTES) {
               imageProblems.push(`${img.name}: pesa más de ${MAX_IMAGE_MB_LABEL} y no se pudo enviar`);
@@ -682,6 +655,19 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
 
       const readable = new ReadableStream({
         async start(controller) {
+          // Lo que cuesta el mensaje: TODAS las vueltas (pedir un archivo y comentarlo son dos llamadas que se pagan). Vive fuera del
+          // try para que, si una vuelta posterior falla, lo que ya se gastó igual quede registrado y cuente en el porcentaje de uso.
+          let usoDelMensaje = TOKENS_VACIOS;
+          let modeloDelMensaje = configDeFuncion(TIPOS.agenteChat).modelo;
+          let usoRegistrado = false;
+          const registrarUsoDelMensaje = async () => {
+            if (usoRegistrado || IS_DEMO || totalDeTokens(usoDelMensaje) <= 0) return;
+            usoRegistrado = true;
+            await registrarConsumo({
+              tipo: TIPOS.agenteChat, proveedor: "anthropic", modelo: modeloDelMensaje, tokens: usoDelMensaje,
+              userId, ref: chatId ? { tipo: "chat", id: chatId } : null,
+            });
+          };
           try {
             controller.enqueue(
               encoder.encode(`event: meta\ndata: ${JSON.stringify({ chatId, title })}\n\n`)
@@ -727,15 +713,14 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
 
             let fullReply = "";
             let stream!: ReturnType<typeof anthropic.messages.stream>;
-            // Lo que cuesta el mensaje: TODAS las vueltas (pedir un archivo y comentarlo son dos llamadas que se pagan).
-            let usoDelMensaje = TOKENS_VACIOS;
-            // El chat de los agentes usa Sonnet 5.5 (ver lib/ia/modelos.ts).
+            // El modelo y el esfuerzo del chat salen de lib/ia/modelos.ts (Haiku 5.5 por defecto).
             const configChat = configDeFuncion(TIPOS.agenteChat);
-            let modeloDelMensaje = configChat.modelo;
+            modeloDelMensaje = configChat.modelo;
+            // El esfuerzo se decide por turno: un saludo casi no piensa; un análisis o un adjunto, sí.
+            const esfuerzoDelMensaje = esfuerzoDelTurno(message, { adjuntos: Array.isArray(reqAttachments) ? reqAttachments.length : 0 });
 
-            // Dos vueltas: una para pedir el archivo y otra para comentarlo. Más
-            // vueltas solo alargarían la espera sin aportar.
-            const MAX_DE_VUELTAS = 6;
+            // Hasta MAX_DE_VUELTAS vueltas: consultar datos, pedir un archivo o una acción y la respuesta final (la última no admite
+            // herramientas). El caso normal usa 2 o 3; más vueltas solo alargarían la espera y repetirían el historial en la entrada.
             for (let vuelta = 0; vuelta < MAX_DE_VUELTAS; vuelta++) {
               stream = anthropic.messages.stream({
                 model: configChat.modelo,
@@ -743,11 +728,11 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                 // quedaba inválida. El pensamiento de los modelos 5 comparte este tope con la respuesta. Sin `temperature`:
                 // los modelos 5 la rechazan.
                 max_tokens: 16_000,
-                ...parametroDeEsfuerzo(configChat.modelo, configChat.esfuerzo),
+                ...parametroDeEsfuerzo(configChat.modelo, esfuerzoDelMensaje),
                 system: systemBlocks,
                 messages: mensajes,
                 // Las herramientas de operación solo existen con datos reales (no en el demo).
-                tools: IS_DEMO ? HERRAMIENTAS_ARCHIVO : [...HERRAMIENTAS_ARCHIVO, ...HERRAMIENTAS_OPERACION],
+                tools: IS_DEMO ? [HERRAMIENTA_GUIA, ...HERRAMIENTAS_ARCHIVO] : [HERRAMIENTA_GUIA, ...HERRAMIENTAS_ARCHIVO, ...HERRAMIENTAS_OPERACION],
                 // En la última vuelta se le quita la posibilidad de pedir más herramientas: tiene que responder con lo que ya reunió.
                 ...(vuelta === MAX_DE_VUELTAS - 1 ? { tool_choice: { type: "none" as const } } : {}),
               });
@@ -787,7 +772,14 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
               mensajes.push({ role: "assistant", content: respuesta.content });
 
               const resultados: Anthropic.ToolResultBlockParam[] = [];
+              let atendidas = 0;
               for (const llamada of llamadas) {
+                // Cada tool_use necesita su resultado: las que pasan del tope se contestan con un error que le dice al modelo qué hacer.
+                if (atendidas >= MAX_HERRAMIENTAS_POR_VUELTA) {
+                  resultados.push({ type: "tool_result", tool_use_id: llamada.id, is_error: true, content: `Máximo ${MAX_HERRAMIENTAS_POR_VUELTA} herramientas por vuelta: pide el resto en el siguiente mensaje.` });
+                  continue;
+                }
+                atendidas++;
                 // Aviso en vivo: generar y subir un archivo tarda varios segundos
                 // y sin esto la pantalla se queda muda a mitad de la respuesta.
                 controller.enqueue(
@@ -795,6 +787,13 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                     `event: herramienta\ndata: ${JSON.stringify({ nombre: llamada.name })}\n\n`
                   )
                 );
+
+                // Su biblioteca de guías: texto propio, sin red ni base de datos.
+                if (llamada.name === HERRAMIENTA_GUIA.name) {
+                  const g = leerGuia(agentId, (llamada.input ?? {}) as Record<string, unknown>);
+                  resultados.push({ type: "tool_result", tool_use_id: llamada.id, is_error: g.esError, content: g.texto });
+                  continue;
+                }
 
                 // Herramientas de operación: consultar datos reales, guardar en la memoria, proponer una acción (que aprueba la persona).
                 if (esHerramientaDeOperacion(llamada.name)) {
@@ -805,6 +804,17 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                     controller.enqueue(encoder.encode(`event: accion\ndata: ${JSON.stringify(r.propuesta)}\n\n`));
                   }
                   resultados.push({ type: "tool_result", tool_use_id: llamada.id, is_error: r.esError, content: r.texto });
+                  continue;
+                }
+
+                // Archivos: dos por mensaje y 25 al día. Un tercero en el mismo mensaje es raro («Excel + acta» ya son dos).
+                if (archivosGenerados.length >= MAX_ARCHIVOS_POR_MENSAJE) {
+                  resultados.push({ type: "tool_result", tool_use_id: llamada.id, is_error: true, content: `Ya entregaste ${MAX_ARCHIVOS_POR_MENSAJE} archivos en este mensaje: ofrece el resto en el siguiente.` });
+                  continue;
+                }
+                const ritmoDeArchivos = await rateLimit(`chat-file:${userId}`, { max: MAX_ARCHIVOS_POR_DIA, windowMs: 24 * 3_600_000 });
+                if (!ritmoDeArchivos.allowed) {
+                  resultados.push({ type: "tool_result", tool_use_id: llamada.id, is_error: true, content: "Llegaste al máximo de archivos generados por hoy. Dile al usuario que mañana podrá pedir más, o que te pida el contenido en el chat." });
                   continue;
                 }
 
@@ -889,12 +899,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
             // único que no registraba nada: no aparecía en Consumo IA ni en las
             // métricas de admin, así que el costo real quedaba invisible.
             // Las demás rutas (carta, refine, imports, draft) sí lo registran.
-            if (!IS_DEMO && totalDeTokens(usoDelMensaje) > 0) {
-              await registrarConsumo({
-                tipo: TIPOS.agenteChat, proveedor: "anthropic", modelo: modeloDelMensaje, tokens: usoDelMensaje,
-                userId, ref: chatId ? { tipo: "chat", id: chatId } : null,
-              });
-            }
+            await registrarUsoDelMensaje();
 
             // Auto-generate a semantic 3-5 word title for new chats. We already
             // pushed a truncated-message title in the meta event for instant
@@ -951,14 +956,27 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
               }
             }
 
+            // El uso que le queda después de este mensaje: la barra se actualiza sin recargar la página.
+            if (!IS_DEMO) {
+              const despues = await usoDelChat(userId);
+              if (despues && !despues.ilimitado) {
+                controller.enqueue(
+                  encoder.encode(
+                    `event: uso\ndata: ${JSON.stringify({ porcentajeRestante: despues.estado.porcentajeRestante, renovaEn: despues.estado.renovaEn.toISOString(), ventana: despues.estado.ventana })}\n\n`
+                  )
+                );
+              }
+            }
             controller.enqueue(encoder.encode(`event: done\ndata: {}\n\n`));
             controller.close();
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err);
             console.error("[api/agents/chat] stream error:", errMsg);
+            // Lo que alcanzó a gastar antes de fallar se registra igual (registrarConsumo no lanza).
+            await registrarUsoDelMensaje();
             try {
               controller.enqueue(
-                encoder.encode(`event: error\ndata: ${JSON.stringify({ error: `Error del servicio de IA: ${errMsg}` })}\n\n`)
+                encoder.encode(`event: error\ndata: ${JSON.stringify({ error: "Error del servicio de IA. Intenta de nuevo." })}\n\n`)
               );
             } catch { /* controller may already be errored */ }
             try { controller.close(); } catch { /* ignore */ }
@@ -977,7 +995,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error("[api/agents/chat] Anthropic init error:", errMsg, err);
       return NextResponse.json(
-        { error: `Error del servicio de IA: ${errMsg}` },
+        { error: "Error del servicio de IA. Intenta de nuevo." },
         { status: 502 }
       );
     }
@@ -985,7 +1003,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
     const errMsg = error instanceof Error ? error.message : String(error);
     console.error(`[api/agents/chat] Error at step '${step}':`, errMsg, error);
     return NextResponse.json(
-      { error: `Error interno en paso '${step}': ${errMsg}` },
+      { error: "Error interno. Intenta de nuevo.", paso: step },
       { status: 500 }
     );
   }

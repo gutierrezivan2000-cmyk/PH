@@ -14,7 +14,7 @@ import {
 import { LegalPage, Section, Item, Correo, Ir, DatosDelResponsable, FECHA_LEGAL } from "../legal-shell";
 
 export const metadata: Metadata = {
-  title: "Política de Tratamiento de Datos Personales — SOPH.IA",
+  title: "Política de Tratamiento de Datos Personales",
   description:
     "Política de Tratamiento de Datos Personales (Habeas Data) de SOPH.IA conforme a la Ley 1581 de 2012 y el Decreto 1377 de 2013 de Colombia.",
 };

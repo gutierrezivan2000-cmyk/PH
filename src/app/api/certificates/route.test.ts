@@ -66,6 +66,26 @@ describe("POST paz y salvo", () => {
     expect(db.certificate.create.mock.calls[0][0].data.meta.verificadoCon).toBe("declarado");
   });
 
+  it("una unidad del directorio SIN cobros en Cartera no se da por «verificada»: pide la declaración y queda como «declarado»", async () => {
+    db.unit.findFirst.mockResolvedValue({ label: "Apto 502", charges: [], payments: [] });
+    const r = await post({ ...base, unitId: "un1" });
+    expect(r.status).toBe(400);
+    expect(await r.json()).toMatchObject({ code: "falta_confirmacion" });
+    expect(db.certificate.create).not.toHaveBeenCalled();
+    expect((await post({ ...base, unitId: "un1", confirmaAlDia: true })).status).toBe(201);
+    const { meta, unitId } = db.certificate.create.mock.calls[0][0].data;
+    expect(unitId).toBe("un1");
+    expect(meta.verificadoCon).toBe("declarado");
+    expect(meta).not.toHaveProperty("saldoAlEmitir");
+  });
+
+  it("no expide un certificado que nace vencido ni con una vigencia de décadas", async () => {
+    for (const validUntil of ["2020-01-01", "2099-01-01", "2026-02-31"]) {
+      expect((await post({ ...base, unitLabel: "Apto 9", confirmaAlDia: true, validUntil })).status).toBe(400);
+    }
+    expect(db.certificate.create).not.toHaveBeenCalled();
+  });
+
   it("el certificado de residencia no consulta la cartera, pero también vence", async () => {
     const r = await post({ propertyId: "p1", type: "residencia", recipientName: "Ana", unitLabel: "Apto 9" });
     expect(r.status).toBe(201);

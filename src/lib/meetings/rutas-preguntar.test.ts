@@ -2,8 +2,9 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { auth, fake, cupo, iaActual } = vi.hoisted(() => ({
+const { auth, fake, cupo, iaActual, ritmo } = vi.hoisted(() => ({
   auth: vi.fn(),
+  ritmo: vi.fn(),
   fake: { db: null as unknown },
   cupo: vi.fn(),
   iaActual: { actual: null as unknown },
@@ -15,6 +16,8 @@ vi.mock("@/lib/feature-flags", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/feature-flags")>();
   return { ...real, puedeVerReuniones: (u: Parameters<typeof real.puedeVerReuniones>[0]) => real.reunionesVisibles("admins", u) };
 });
+// El freno por minuto cuenta en la base (en estas pruebas falsa): se simula; su propio comportamiento se prueba en `route.test.ts`.
+vi.mock("@/lib/rate-limit", () => ({ rateLimit: (...a: unknown[]) => ritmo(...a) }));
 vi.mock("@/lib/db", () => ({ get db() { return fake.db; } }));
 vi.mock("@/lib/ensure-meetings-schema", () => ({ ensureMeetingsSchema: async () => {} }));
 vi.mock("@/lib/meetings/cupo-preguntas", async (original) => ({ ...(await original<typeof import("@/lib/meetings/cupo-preguntas")>()), comprobarCupoDePreguntas: (...a: unknown[]) => cupo(...a) }));
@@ -67,7 +70,9 @@ beforeEach(() => {
   iaActual.actual = ia;
   auth.mockReset();
   cupo.mockReset();
-  cupo.mockResolvedValue({ permitido: true, ilimitado: false, usadoHoy: 3, limiteHoy: 30, usadoEstaSemana: 3, limiteSemana: 150, mensaje: null });
+  ritmo.mockReset();
+  ritmo.mockResolvedValue({ allowed: true });
+  cupo.mockResolvedValue({ permitido: true, ilimitado: false, porcentajeRestante: 97, mensaje: null });
   vi.stubEnv("DEMO_MODE", "false");
   vi.stubEnv("ANTHROPIC_API_KEY", "clave-de-prueba");
   auth.mockResolvedValue({ user: { id: "u1", email: "u1@x.com", role: "admin" } });
@@ -89,6 +94,16 @@ describe("POST /api/meetings/[id]/preguntar", () => {
     expect(textoDe(es)).toMatch(/cámaras/i);
     expect(textoDe(es)).toMatch(/\[\[t=\d{2}:\d{2}:\d{2}\]\]/);
     expect(es.some((e) => e.evento === "error")).toBe(false);
+  });
+
+  it("si la persona se pasa del ritmo por minuto: 429 con Retry-After, sin llamar a la IA (el freno es por persona)", async () => {
+    await sembrarReunion();
+    ritmo.mockResolvedValue({ allowed: false, retryAfterSec: 12 });
+    const r = await preguntar(pedir({ pregunta: "¿Qué se dijo?" }), ctx());
+    expect(r.status).toBe(429);
+    expect(r.headers.get("retry-after")).toBe("12");
+    expect(ritmo).toHaveBeenCalledWith("preguntar:u1", expect.objectContaining({ max: 6, failClosed: true }));
+    expect(ia.textos).toHaveLength(0);
   });
 
   it("le manda a la IA el sistema de «Preguntar», la pregunta y el historial (ya normalizado)", async () => {
@@ -162,10 +177,10 @@ describe("POST /api/meetings/[id]/preguntar", () => {
 
     it("sin cupo en el plan: 429 con el motivo, y sin llamar a la IA", async () => {
       await sembrarReunion();
-      cupo.mockResolvedValue({ permitido: false, ilimitado: false, usadoHoy: 30, limiteHoy: 30, usadoEstaSemana: 30, limiteSemana: 150, mensaje: "Has alcanzado el límite diario de 30 mensajes. Intenta mañana." });
+      cupo.mockResolvedValue({ permitido: false, ilimitado: false, porcentajeRestante: 0, mensaje: "Se agotó tu uso del chat de esta sesión de 5 horas. Vuelve a tener uso a las 5:00 p. m." });
       const r = await preguntar(pedir({ pregunta: "hola" }), ctx());
       expect(r.status).toBe(429);
-      expect(await r.json()).toEqual({ error: "Has alcanzado el límite diario de 30 mensajes. Intenta mañana." });
+      expect(await r.json()).toEqual({ error: "Se agotó tu uso del chat de esta sesión de 5 horas. Vuelve a tener uso a las 5:00 p. m." });
       expect(cupo).toHaveBeenCalledWith("u1");
       expect(ia.textos).toHaveLength(0);
       expect(db.usageRecord.filas).toHaveLength(0);
@@ -243,6 +258,37 @@ describe("POST /api/meetings/[id]/preguntar", () => {
       await lector.cancel();
       expect(ia.textos[0].senal!.aborted).toBe(true);
       soltar();
+    });
+
+    it("si la respuesta ya había empezado cuando falla, igual se registra lo que leyó la IA (estimado), y cuenta en el uso", async () => {
+      await sembrarReunion();
+      ia = crearIASimulada({ alLlamarTexto: (entrada) => { entrada.alTexto?.("Según el acta, "); throw new Error("se cortó la conexión"); } });
+      iaActual.actual = ia;
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      await eventos(await preguntar(pedir({ pregunta: "hola" }), ctx()));
+      expect(db.usageRecord.filas).toHaveLength(1);
+      expect(db.usageRecord.filas[0]).toMatchObject({ userId: "u1", type: TIPO_DE_USO_PREGUNTA });
+      // La transcripción completa va en cada pregunta: la entrada estimada es de miles de tokens, no de cero.
+      expect(Number(db.usageRecord.filas[0].tokens)).toBeGreaterThan(1000);
+      expect(Number(db.usageRecord.filas[0].costUsd)).toBeGreaterThan(0);
+      log.mockRestore();
+    });
+
+    it("si la persona detiene la respuesta («Detener»), se registra lo que la IA ya leyó: detener y reintentar no salen gratis", async () => {
+      await sembrarReunion();
+      ia = crearIASimulada({
+        alLlamarTexto: (entrada) => new Promise<void>((_, rechazar) => entrada.senal!.addEventListener("abort", () => rechazar(new Error("abortada")))),
+      });
+      iaActual.actual = ia;
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const r = await preguntar(pedir({ pregunta: "hola" }), ctx());
+      const lector = r.body!.getReader();
+      await lector.read(); // «inicio»
+      await vi.waitFor(() => expect(ia.textos).toHaveLength(1));
+      await lector.cancel();
+      await vi.waitFor(() => expect(db.usageRecord.filas).toHaveLength(1));
+      expect(db.usageRecord.filas[0]).toMatchObject({ userId: "u1", type: TIPO_DE_USO_PREGUNTA });
+      log.mockRestore();
     });
   });
 });

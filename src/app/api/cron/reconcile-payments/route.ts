@@ -1,10 +1,11 @@
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
+import { secretoCoincide } from "@/lib/secreto";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { verifyTransaction } from "@/lib/epayco";
-import { applyPaymentFifoTx, type Allocation } from "@/lib/cartera";
+import { conciliarConEpayco } from "@/lib/pagos-residentes";
 
 // Safety net for resident online payments: a callback can be lost (ePayco's
 // validation API down during all retries, admin rotated their keys mid-flight,
@@ -12,16 +13,47 @@ import { applyPaymentFifoTx, type Allocation } from "@/lib/cartera";
 // reflects it — they'd get mora, intereses and a collection letter.
 //
 // Every 15 min we sweep orders that have been pending too long and ask ePayco
-// directly what happened, using the order's own ref as the search key.
+// directly what happened: first with the reference ePayco itself gave us (when
+// the resident came back, or in a callback we could not verify) and, as a last
+// resort, with the order's own invoice.
 
 const STALE_MINUTES = 20;
 const MAX_AGE_HOURS = 72; // beyond this ePayco won't have a live reference
-const PER_RUN = 25;
+const PAGE_SIZE = 25;
+// Presupuesto de tiempo (maxDuration es 120s): se deja margen para cerrar la
+// respuesta. Se recorre TODA la cola con cursor hasta agotarlo, de modo que las
+// órdenes abandonadas del frente de la cola no impidan revisar las nuevas.
+const TIME_BUDGET_MS = 90_000;
+const VERIFY_TIMEOUT_MS = 6_000; // una consulta lenta no puede consumir todo el presupuesto
+const CONCURRENCY = 5;
+
+// Una orden en revisión por estos motivos aún puede resolverse sola (p. ej. el administrador ya corrigió su P_KEY, o el aviso con la
+// firma mala era falso): se sigue preguntando a ePayco. Las demás esperan la decisión del administrador.
+const MOTIVOS_QUE_SE_REINTENTAN = ["invalid_signature", "key_unreadable", "invoice_mismatch", "reconcile_error", "unverified_approved"];
+
+type Verificacion = Awaited<ReturnType<typeof verifyTransaction>>;
+
+// Consulta a ePayco con tope de tiempo; si vence se trata como "sin respuesta".
+async function verificarConTope(ref: string): Promise<Verificacion> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      verifyTransaction(ref),
+      new Promise<Verificacion>((resolve) => {
+        timer = setTimeout(() => resolve({ success: false, status: "timeout", data: null }), VERIFY_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return { success: false, status: "error", data: null };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   const authz = req.headers.get("authorization");
-  if (!secret || authz !== `Bearer ${secret}`) {
+  if (!secret || !secretoCoincide(authz, `Bearer ${secret}`)) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
@@ -39,97 +71,71 @@ export async function GET(req: NextRequest) {
   let expired = 0;
 
   try {
-    const stale = await db.unitPaymentOrder.findMany({
-      where: { status: "pending", createdAt: { lt: staleBefore, gt: tooOld } },
-      orderBy: { createdAt: "asc" },
-      take: PER_RUN,
-    });
+    type Order = Awaited<ReturnType<typeof db.unitPaymentOrder.findMany>>[number];
+    const deadline = now + TIME_BUDGET_MS;
+    const where = {
+      createdAt: { lt: staleBefore, gt: tooOld },
+      OR: [{ status: "pending" }, { status: "needs_review", failReason: { in: MOTIVOS_QUE_SE_REINTENTAN } }],
+    };
 
-    for (const order of stale) {
-      checked++;
-      // ePayco's validation endpoint also accepts the merchant invoice.
-      const v = await verifyTransaction(order.ref);
-      if (!v.success || !v.data) continue;
-
-      const cod = String(v.data.x_cod_response ?? "");
-      const isTest = String(v.data.x_test_request ?? "").toUpperCase() === "TRUE";
-      const amountOk =
-        Math.abs(Math.round(parseFloat(String(v.data.x_amount ?? "0"))) - order.amount) <= 1;
-      const invoiceOk = !v.data.x_id_invoice || String(v.data.x_id_invoice) === order.ref;
-      const epRef = v.data.x_ref_payco ? String(v.data.x_ref_payco) : null;
-
-      if (cod !== "1") {
-        if (cod === "2" || cod === "4") {
-          await db.unitPaymentOrder
-            .update({ where: { id: order.id }, data: { status: "rejected", epaycoRef: epRef } })
-            .catch(() => {});
-        }
-        continue; // "3" pending → check again next run
+    // El comercio de cada administrador: una transacción solo vale si entró a SU cuenta de ePayco.
+    const comercios = new Map<string, Promise<string | null>>();
+    const comercioDe = (userId: string) => {
+      let c = comercios.get(userId);
+      if (!c) {
+        c = db.user.findUnique({ where: { id: userId }, select: { epaycoPCustId: true } }).then((u) => u?.epaycoPCustId ?? null);
+        comercios.set(userId, c);
       }
+      return c;
+    };
 
-      if (isTest || order.test) {
-        await db.unitPaymentOrder
-          .update({ where: { id: order.id }, data: { status: "test", epaycoRef: epRef, completedAt: new Date() } })
-          .catch(() => {});
-        continue;
+    async function procesar(order: Order) {
+      const custId = await comercioDe(order.userId);
+      for (const ref of new Set([order.respuestaRef, order.callbackRef, order.ref])) {
+        if (!ref) continue;
+        const v = await verificarConTope(ref);
+        if (!v.success || !v.data) continue;
+        const r = await conciliarConEpayco(order, v.data, { verificado: false, custId }, "Pago en línea conciliado automáticamente");
+        if (r === "ajena") continue; // de otra factura o de otro comercio: no dice nada de esta orden
+        if (r === "acreditada") reconciled++;
+        return;
       }
-      if (!amountOk || !invoiceOk) {
-        await db.unitPaymentOrder
-          .update({
-            where: { id: order.id },
-            data: { status: "needs_review", failReason: !amountOk ? "amount_mismatch" : "invoice_mismatch" },
-          })
-          .catch(() => {});
-        continue;
-      }
+    }
 
-      // Approved and consistent → reconcile exactly like the callback would.
-      try {
-        await db.$transaction(async (tx) => {
-          const claim = await tx.unitPaymentOrder.updateMany({
-            where: { id: order.id, status: "pending" },
-            data: { status: "completed", epaycoRef: epRef, completedAt: new Date() },
-          });
-          if (claim.count !== 1) return;
-
-          const { allocations } = await applyPaymentFifoTx(
-            tx as unknown as Parameters<typeof applyPaymentFifoTx>[0],
-            order.unitId,
-            order.amount
-          );
-          void (allocations as Allocation[]);
-          await tx.unitPayment.create({
-            data: {
-              userId: order.userId,
-              propertyId: order.propertyId,
-              unitId: order.unitId,
-              amount: order.amount,
-              method: "online",
-              reference: epRef,
-              note: "Pago en línea conciliado automáticamente",
-              allocations: allocations as unknown as object,
-              receivedAt: new Date(),
-            },
-          });
-        });
-        reconciled++;
-      } catch (e) {
-        // Unique epaycoRef violation = this transaction already settled another
-        // order; flag rather than silently retry forever.
-        console.error("[reconcile-payments] reconcile failed", order.ref, e);
-        await db.unitPaymentOrder
-          .update({ where: { id: order.id }, data: { status: "needs_review", failReason: "reconcile_error" } })
-          .catch(() => {});
+    // Más nuevas primero (un pago con callback perdido es lo más probable en las
+    // recientes) y paginación por cursor sobre toda la cola hasta agotar el tiempo.
+    let cursor: string | undefined;
+    outer: while (Date.now() < deadline) {
+      const page: Order[] = await db.unitPaymentOrder.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      if (page.length === 0) break;
+      cursor = page[page.length - 1].id;
+      for (let i = 0; i < page.length; i += CONCURRENCY) {
+        if (Date.now() >= deadline) break outer;
+        const lote = page.slice(i, i + CONCURRENCY);
+        checked += lote.length;
+        // Un fallo en una orden no detiene el resto; queda como estaba y se reintenta en la próxima corrida.
+        await Promise.all(lote.map((o) => procesar(o).catch((e) => console.error("[reconcile-payments] falló", o.ref, e))));
       }
+      if (page.length < PAGE_SIZE) break;
     }
 
     // Orders older than the window that never confirmed: close them so they
     // stop being swept (the resident was never charged, or it needs a human).
+    // Las que ePayco avisó como aprobadas conservan ese motivo: son las primeras que el administrador debe mirar.
+    const avisadas = await db.unitPaymentOrder.updateMany({
+      where: { status: "pending", createdAt: { lt: tooOld }, failReason: "unverified_approved" },
+      data: { status: "needs_review" },
+    });
     const stuck = await db.unitPaymentOrder.updateMany({
       where: { status: "pending", createdAt: { lt: tooOld } },
       data: { status: "needs_review", failReason: "expired_without_confirmation" },
     });
-    expired = stuck.count;
+    expired = avisadas.count + stuck.count;
 
     return NextResponse.json({ ok: true, checked, reconciled, expired });
   } catch (error) {

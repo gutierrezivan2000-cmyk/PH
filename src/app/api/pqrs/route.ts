@@ -3,22 +3,23 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { requireCartera } from "@/lib/cartera-server";
 import { registrarEvento } from "@/lib/agentes/eventos";
+import { correoEnTexto } from "@/lib/correos";
+import { ESTADOS_ABIERTOS, ESTADOS_DE_PQRS, plazoDePqrs } from "@/lib/pqrs";
+import { tomarTurno } from "@/lib/una-sola-vez";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
-const STATUSES = ["radicado", "en_proceso", "resuelto", "cerrado"] as const;
+const STATUSES = ESTADOS_DE_PQRS;
 
-/** Admin PQRS inbox. Query: ?propertyId=&status=
- *  READING is always allowed for an authenticated admin — a resident's request
- *  must never become invisible because the plan changed. Only ANSWERING
- *  (PATCH) requires the Business/Élite plan. */
+/** Bandeja del administrador. Query: ?propertyId=&status=
+ *  Leer pide lo mismo que responder: módulo abierto para la cuenta y plan que lo cubra (si el plan dejó de cubrirlo, el portal
+ *  tampoco recibe solicitudes nuevas). Las abiertas van primero y de la más antigua a la más nueva —la que antes vence—, para que
+ *  el tope de filas nunca esconda una sin responder. Cada una lleva su `plazo` de referencia. */
 export async function GET(req: NextRequest) {
   if (IS_DEMO) {
     const { getDemoPqrs } = await import("@/lib/demo-store");
     const s = req.nextUrl.searchParams.get("status") || undefined;
-    return NextResponse.json({
-      ...getDemoPqrs(req.nextUrl.searchParams.get("propertyId"), s),
-      canAct: true,
-    });
+    const demo = getDemoPqrs(req.nextUrl.searchParams.get("propertyId"), s);
+    return NextResponse.json({ ...demo, pqrs: demo.pqrs.map((p) => ({ ...p, plazo: plazoDePqrs(p) })), canAct: true });
   }
 
   const { auth } = await import("@/lib/auth");
@@ -38,22 +39,26 @@ export async function GET(req: NextRequest) {
 
   try {
     const { db } = await import("@/lib/db");
-    const where: { userId: string; propertyId?: string; status?: string } = { userId };
-    if (propertyId) where.propertyId = propertyId;
-    if (status && STATUSES.includes(status as (typeof STATUSES)[number])) where.status = status;
+    const base = { userId, ...(propertyId ? { propertyId } : {}) };
+    const include = {
+      messages: { orderBy: { createdAt: "asc" as const } },
+      property: { select: { name: true } },
+    };
+    const pedido = status && STATUSES.includes(status as (typeof STATUSES)[number]) ? status : null;
+    const abiertos = ESTADOS_ABIERTOS.filter((e) => !pedido || e === pedido);
+    const cerrados = STATUSES.filter((e) => !(ESTADOS_ABIERTOS as readonly string[]).includes(e) && (!pedido || e === pedido));
 
-    const [pqrs, grouped] = await Promise.all([
-      db.pqrs.findMany({
-        where,
-        orderBy: [{ createdAt: "desc" }],
-        take: 100,
-        include: {
-          messages: { orderBy: { createdAt: "asc" } },
-          property: { select: { name: true } },
-        },
-      }),
-      db.pqrs.groupBy({ by: ["status"], where: { userId }, _count: { _all: true } }),
+    const [porResponder, terminadas, grouped] = await Promise.all([
+      abiertos.length
+        ? db.pqrs.findMany({ where: { ...base, status: { in: abiertos } }, orderBy: [{ createdAt: "asc" }], take: 200, include })
+        : [],
+      cerrados.length
+        ? db.pqrs.findMany({ where: { ...base, status: { in: cerrados } }, orderBy: [{ createdAt: "desc" }], take: 100, include })
+        : [],
+      db.pqrs.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
     ]);
+    const ahora = new Date();
+    const pqrs = [...porResponder, ...terminadas].map((q) => ({ ...q, plazo: plazoDePqrs(q, ahora) }));
 
     const counts: Record<string, number> = {};
     for (const g of grouped) counts[g.status] = g._count._all;
@@ -80,11 +85,12 @@ export async function PATCH(req: NextRequest) {
     status?: string;
     notify?: boolean;
   };
+  const respuesta = typeof reply === "string" ? reply.trim().slice(0, 4000) : "";
   if (!id) return NextResponse.json({ error: "ID requerido" }, { status: 400 });
   if (status && !STATUSES.includes(status as (typeof STATUSES)[number])) {
     return NextResponse.json({ error: "Estado inválido." }, { status: 400 });
   }
-  if (!reply?.trim() && !status) {
+  if (!respuesta && !status) {
     return NextResponse.json({ error: "Nada que actualizar." }, { status: 400 });
   }
 
@@ -92,24 +98,36 @@ export async function PATCH(req: NextRequest) {
     const { db } = await import("@/lib/db");
     const pqrs = await db.pqrs.findFirst({
       where: { id, userId },
-      select: { id: true, code: true, propertyId: true, residentContact: true, subject: true, property: { select: { name: true } } },
+      select: { id: true, code: true, status: true, propertyId: true, residentContact: true, subject: true, property: { select: { name: true } } },
     });
     if (!pqrs) return NextResponse.json({ error: "Solicitud no encontrada" }, { status: 404 });
 
-    if (reply?.trim()) {
-      await db.pqrsMessage.create({
-        data: { pqrsId: id, fromAdmin: true, content: reply.trim().slice(0, 4000) },
-      });
-    }
-    // Replying moves radicado → en_proceso unless an explicit status is given.
-    const newStatus = status || (reply?.trim() ? "en_proceso" : undefined);
-    if (newStatus) {
-      await db.pqrs.update({ where: { id }, data: { status: newStatus } });
-    } else {
-      await db.pqrs.update({ where: { id }, data: { updatedAt: new Date() } });
+    if (respuesta && !status && pqrs.status === "cerrado") {
+      return NextResponse.json({ error: "Esta solicitud está cerrada. Reábrela para responder." }, { status: 409 });
     }
 
-    if (reply?.trim()) {
+    // Doble clic o reintento: la misma respuesta no se guarda (ni se manda por correo) dos veces.
+    const turno = respuesta ? await tomarTurno("pqrs-respuesta", [id, respuesta], 2 * 60 * 1000) : null;
+    if (turno && !turno.ok) {
+      return turno.noDisponible
+        ? NextResponse.json({ error: "Servicio temporalmente no disponible. Intenta de nuevo en unos segundos." }, { status: 503 })
+        : NextResponse.json({ ok: true, notified: false, repetida: true });
+    }
+
+    // Responder pasa de «radicado» a «en proceso»; en cualquier otro estado la respuesta no lo devuelve hacia atrás.
+    const newStatus = status || (respuesta && pqrs.status === "radicado" ? "en_proceso" : undefined);
+    try {
+      // La respuesta y el estado van juntos: a medias, el administrador reintentaba y el residente la veía dos veces.
+      await db.$transaction([
+        ...(respuesta ? [db.pqrsMessage.create({ data: { pqrsId: id, fromAdmin: true, content: respuesta } })] : []),
+        db.pqrs.update({ where: { id }, data: newStatus ? { status: newStatus } : { updatedAt: new Date() } }),
+      ]);
+    } catch (e) {
+      if (turno?.ok) await turno.soltar();
+      throw e;
+    }
+
+    if (respuesta) {
       await registrarEvento({
         userId,
         propertyId: pqrs.propertyId,
@@ -132,44 +150,54 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    // Optional email notification if the resident left an email.
-    let notified = false;
-    if (notify && reply?.trim() && pqrs.residentContact && /[^@\s]+@[^@\s]+\.[^@\s]+/.test(pqrs.residentContact)) {
+    // Aviso por correo, si se pidió y el residente dejó una dirección (el campo es libre: puede traer también el teléfono).
+    if (!notify || !respuesta) return NextResponse.json({ ok: true, notified: false });
+    const destino = correoEnTexto(pqrs.residentContact);
+    if (!destino) return NextResponse.json({ ok: true, notified: false, motivoSinAviso: "El residente no dejó un correo válido: verá la respuesta en su portal." });
+
+    // La respuesta ya quedó guardada: si el correo falla se dice, pero la petición no falla (repetirla la duplicaría).
+    try {
+      const { sendAnnouncementEmails, textToEmailHtml } = await import("@/lib/email");
+      const { getEmailQuota, reservarEmails, liberarEmails } = await import("@/lib/email-quota");
+      const { checkSubscriptionAccess } = await import("@/lib/usage");
+
+      // Cuenta contra el cupo mensual como cualquier otro correo, con la misma reserva atómica.
+      const access = await checkSubscriptionAccess(userId);
+      const reserva = await reservarEmails(userId, 1, await getEmailQuota(userId, access.status === "beta"));
+      if (!reserva.allowed) {
+        return NextResponse.json({ ok: true, notified: false, quotaReached: !reserva.unavailable, motivoSinAviso: reserva.reason });
+      }
+
+      const admin = await db.user.findUnique({
+        where: { id: userId },
+        select: { name: true, email: true, company: true, logoUrl: true, brandColor: true },
+      });
+      let enviados = 0;
       try {
-        const { sendAnnouncementEmails, textToEmailHtml } = await import("@/lib/email");
-        const { checkEmailQuota, recordEmailsSent } = await import("@/lib/email-quota");
-        const { checkSubscriptionAccess } = await import("@/lib/usage");
-
-        // These notifications must count against the monthly email quota like
-        // every other send — otherwise the cost model has a hole.
-        const access = await checkSubscriptionAccess(userId);
-        const quota = await checkEmailQuota(userId, 1, access.status === "beta");
-        if (!quota.allowed) {
-          return NextResponse.json({ ok: true, notified: false, quotaReached: true, quotaReason: quota.reason });
-        }
-
-        const admin = await db.user.findUnique({
-          where: { id: userId },
-          select: { name: true, email: true, company: true, logoUrl: true, brandColor: true },
-        });
         const res = await sendAnnouncementEmails({
-          recipients: [pqrs.residentContact.trim().toLowerCase()],
-          subject: `Respuesta a su solicitud — ${pqrs.subject}`,
-          contentHtml: textToEmailHtml(reply.trim()),
+          recipients: [destino],
+          subject: `Respuesta a su solicitud ${pqrs.code} — ${pqrs.subject}`.replace(/\s+/g, " ").slice(0, 150),
+          contentHtml: textToEmailHtml(respuesta),
           propertyName: pqrs.property.name,
           senderName: admin?.company || admin?.name || "Administración",
           replyTo: admin?.email || undefined,
           logoUrl: admin?.logoUrl,
           brandColor: admin?.brandColor,
+          pie: `Lo recibes porque dejaste este correo en la solicitud ${pqrs.code}. También puedes ver la respuesta en el portal de tu unidad.`,
         });
-        notified = res.sent > 0;
-        if (res.sent > 0) await recordEmailsSent(userId, res.sent);
-      } catch (e) {
-        console.error("[pqrs notify]", e);
+        enviados = res.sent;
+      } finally {
+        if (enviados === 0) await liberarEmails(userId, 1);
       }
+      return NextResponse.json({
+        ok: true,
+        notified: enviados > 0,
+        ...(enviados > 0 ? {} : { motivoSinAviso: "No se pudo enviar el correo: el residente la verá en su portal." }),
+      });
+    } catch (e) {
+      console.error("[pqrs notify]", e);
+      return NextResponse.json({ ok: true, notified: false, motivoSinAviso: "No se pudo enviar el correo: el residente la verá en su portal." });
     }
-
-    return NextResponse.json({ ok: true, notified });
   } catch (e) {
     console.error("[pqrs PATCH]", e);
     return NextResponse.json({ error: "Error al actualizar" }, { status: 500 });

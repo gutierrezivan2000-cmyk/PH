@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Building2, ChevronDown, Mail, Megaphone, Send, Sparkles, Trash2, Users, Check, MessageCircle, History } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Building2, ChevronDown, Clock, Mail, Megaphone, Send, Sparkles, Trash2, Users, Check, MessageCircle, History } from "lucide-react";
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
 import { UnitImport } from "@/components/dashboard/UnitImport";
+import { separarCorreos } from "@/lib/correos";
 import {
   AreaTexto,
   Aviso,
@@ -43,6 +44,8 @@ interface Announcement {
   subject: string;
   content: string;
   recipientCount: number;
+  /** «sending»: se empezó a enviar y el servidor no alcanzó a confirmar cuántos salieron. */
+  status?: string;
   sentAt: string | null;
   createdAt: string;
   property?: { name: string };
@@ -122,7 +125,10 @@ function ComunicadosPage() {
   const [sendMsg, setSendMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [waCopied, setWaCopied] = useState(false);
 
-  const emailCount = units.filter((u) => u.email).length;
+  // A cuántas direcciones se le va a escribir DE VERDAD: sin repetir y sin contar las mal escritas (el servidor hace la misma cuenta).
+  const { enviables, malEscritos } = separarCorreos(units.map((u) => u.email));
+  const emailCount = enviables.length;
+  const armadoEn = useRef(0);
 
   const loadUnits = useCallback(async (pid: string) => {
     if (!pid) return;
@@ -236,9 +242,12 @@ function ComunicadosPage() {
 
   async function sendAnnouncement() {
     if (!confirming) {
+      armadoEn.current = Date.now();
       setConfirming(true);
       return;
     }
+    // Un doble clic en «Enviar» no puede ser a la vez la pregunta y la respuesta: el segundo clic seguido no cuenta.
+    if (Date.now() - armadoEn.current < 800) return;
     setSending(true);
     setSendMsg(null);
     try {
@@ -251,17 +260,20 @@ function ComunicadosPage() {
       if (!res.ok) {
         setSendMsg({ ok: false, text: data.error || "No se pudo enviar." });
       } else {
-        setSendMsg({
-          ok: true,
-          text: `Comunicado enviado a ${data.sent} ${data.sent === 1 ? "destinatario" : "destinatarios"}.`,
-        });
+        const partes = [`Comunicado enviado a ${data.sent} ${data.sent === 1 ? "correo" : "correos"}.`];
+        if (data.totalSinSalir > 0) {
+          partes.push(`No salió a ${data.totalSinSalir}: ${data.sinSalir.slice(0, 5).join(", ")}${data.totalSinSalir > 5 ? "…" : ""}. Revisa esas direcciones y avísales por otro medio.`);
+        }
+        if (data.sinCorreo > 0) partes.push(`${data.sinCorreo} ${data.sinCorreo === 1 ? "unidad no tiene" : "unidades no tienen"} correo registrado.`);
+        setSendMsg({ ok: !data.totalSinSalir, text: partes.join(" ") });
         setSubject("");
         setContent("");
         setBrief("");
         await loadAnnouncements(propertyId);
       }
     } catch {
-      setSendMsg({ ok: false, text: "Error de red al enviar." });
+      setSendMsg({ ok: false, text: "Se perdió la conexión mientras se enviaba. Puede que sí haya salido: revisa «Enviados» antes de repetirlo." });
+      await loadAnnouncements(propertyId);
     } finally {
       setSending(false);
       setConfirming(false);
@@ -327,7 +339,7 @@ function ComunicadosPage() {
                     <small>
                       {units.length === 0
                         ? "Sin unidades registradas — agrégalas para poder enviar"
-                        : `${units.length} unidades · ${emailCount} con correo`}
+                        : `${units.length} unidades · ${emailCount} ${emailCount === 1 ? "correo" : "correos"}${malEscritos.length ? ` · ${malEscritos.length} mal ${malEscritos.length === 1 ? "escrito" : "escritos"}: ${malEscritos.slice(0, 3).join(", ")}` : ""}`}
                     </small>
                   </span>
                   <ChevronDown className="chev" aria-hidden="true" focusable="false" />
@@ -426,7 +438,7 @@ function ComunicadosPage() {
                   <Entrada
                     id="co-asunto"
                     value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
+                    onChange={(e) => { setSubject(e.target.value); setConfirming(false); }}
                     placeholder="Asunto del comunicado"
                     maxLength={150}
                   />
@@ -436,7 +448,7 @@ function ComunicadosPage() {
                   <AreaTexto
                     id="co-contenido"
                     value={content}
-                    onChange={(e) => setContent(e.target.value)}
+                    onChange={(e) => { setContent(e.target.value); setConfirming(false); }}
                     rows={9}
                     placeholder="Escribe el comunicado o usa el redactor IA de arriba…"
                     maxLength={10000}
@@ -500,15 +512,19 @@ function ComunicadosPage() {
               {/* Enviados */}
               {announcements.length > 0 && (
                 <div style={{ marginTop: 32 }}>
-                  <Seccion id="co-enviados" titulo="Enviados" nota="lo más reciente primero" icono={History} tono="slate">
+                  <Seccion id="co-enviados" titulo="Enviados" nota="lo más reciente primero · «enviado» es que el correo salió, no que se haya leído" icono={History} tono="slate">
                     <ul className="co-env">
                       {announcements.map((a) => (
                         <li key={a.id}>
                           <div className="cab">
                             <h3>{a.subject}</h3>
-                            <Etiqueta icono={Users} tono="teal">
-                              {a.recipientCount} {a.recipientCount === 1 ? "destinatario" : "destinatarios"}
-                            </Etiqueta>
+                            {a.status === "sending" ? (
+                              <Etiqueta icono={Clock} tono="amber">Envío sin confirmar</Etiqueta>
+                            ) : (
+                              <Etiqueta icono={Users} tono="teal">
+                                {a.recipientCount} {a.recipientCount === 1 ? "destinatario" : "destinatarios"}
+                              </Etiqueta>
+                            )}
                           </div>
                           <p>{a.content}</p>
                           <div className="meta">

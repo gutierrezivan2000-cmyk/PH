@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
+import { MarcaS } from "@/components/kit/MarcaS";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Sparkles } from "lucide-react";
 import DemoTabs from "./DemoTabs";
 
 export const metadata: Metadata = {
-  title: "Documentos de ejemplo — SOPH.IA",
+  title: "Documentos de ejemplo",
   description:
     "Mira exactamente lo que SOPH.IA genera para administradores de propiedad horizontal: actas de consejo e informes de gestión profesionales, con citas verificadas contra la Ley 675 de 2001. Sin registro.",
 };
@@ -34,15 +35,7 @@ export default function DemoPage() {
       >
         <div className="mx-auto max-w-5xl px-5 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-3">
-            <div
-              className="h-9 w-9 rounded-lg flex items-center justify-center text-sm font-bold text-white"
-              style={{
-                background: "linear-gradient(135deg, var(--accent), var(--accent-lo))",
-                boxShadow: "0 0 24px rgb(var(--accent-rgb) / 0.35)",
-              }}
-            >
-              S
-            </div>
+            <MarcaS tam={36} />
             <span className="text-[15px] font-medium tracking-[-0.025em]">
               SOPH.<span style={{ color: "var(--accent-text)" }}>IA</span>
             </span>

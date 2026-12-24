@@ -1,12 +1,13 @@
 "use client";
 
-import { ChevronDown, ChevronsLeft, ChevronsRight, Hourglass, LogOut } from "lucide-react";
+import { ChevronDown, ChevronsLeft, ChevronsRight, Hourglass, LogOut, Search } from "lucide-react";
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { puedeVerReuniones, type ComingSoonKey } from "@/lib/feature-flags";
 import { useModulos } from "@/components/dashboard/useModulos";
+import { abrirBuscador, Buscador } from "@/components/dashboard/Buscador";
 import { GrupoIndice, Indice, ItemIndice, Loseta, MODULOS, type ClaveModulo } from "@/components/kit";
 import { AGENTES_ACTIVOS, type DatosIndice } from "@/components/dashboard/datosIndice";
 import { abrirSoporte, useSoporteAbierto, useSoporteDisponible } from "@/components/dashboard/soporte";
@@ -126,7 +127,7 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
   // Si la pantalla actual es una de ellas, el grupo se abre solo.
   const [prontoAbierto, setProntoAbierto] = useState(false);
   // Un módulo en lanzamiento gradual sigue en «Próximamente» para quien el servidor no deja usarlo (admins y testers sí lo ven abierto).
-  const { visible: moduloAbierto } = useModulos();
+  const { visible: moduloAbierto, exigePlan } = useModulos();
   const esPronto = (item: EntradaIndice) => Boolean(item.comingSoon && !moduloAbierto(item.comingSoon));
   // Las funciones en piloto (Reuniones) solo aparecen para quien la bandera deja verlas.
   // Aquí basta el rol de la sesión: los admins de ADMIN_EMAILS ya entran con rol admin.
@@ -144,7 +145,7 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
         href={item.href}
         actual={esActiva(pathname, item.href)}
         pronto={pronto}
-        dato={pronto ? undefined : datoDe(item.href, datos)}
+        dato={pronto ? undefined : item.comingSoon && exigePlan(item.comingSoon) ? { texto: "Business", tipo: "tot" } : datoDe(item.href, datos)}
         alNavegar={onClose}
         icono={m.icono}
         tono={m.tono}
@@ -203,10 +204,21 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
     </button>
   );
 
+  // El buscador ofrece lo mismo que el menú: nunca una pantalla que esta cuenta no puede abrir.
+  const rutas = NAV_GROUPS.flatMap((g) => g.items).filter((i) => !esPronto(i) && !enPiloto(i)).map((i) => i.modulo);
+
   return (
+    <>
+    <Buscador rutas={datos?.elite ? [...rutas, "portafolio"] : rutas} />
     <div className="k-col-indice" data-largo="" data-plegado={plegado || undefined} data-elite={datos?.elite || undefined}>
       <Indice abierto={open} alCerrar={onClose} pie={pie} hrefInicio="/dashboard" accionMarca={plegado ? undefined : botonPlegar}>
         {plegado && <div className="k-idx-tit">{botonPlegar}</div>}
+        <button type="button" className="k-buscar" title="Buscar o pedir algo (Ctrl K)" aria-label="Buscar o pedir algo"
+          onClick={() => { onClose(); abrirBuscador(); }}>
+          <Search aria-hidden="true" focusable="false" />
+          <span>Buscar o pedir</span>
+          <kbd aria-hidden="true">Ctrl K</kbd>
+        </button>
         {NAV_GROUPS.map((grupo) => {
           const visibles = grupo.items.filter((i) => !esPronto(i) && !enPiloto(i));
           return visibles.length === 0 ? null : (
@@ -260,5 +272,6 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
         )}
       </Indice>
     </div>
+    </>
   );
 }

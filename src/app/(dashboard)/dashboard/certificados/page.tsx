@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Ban, BadgeCheck, Check, CircleCheck, Clock, Home, Link2, Printer, X, type LucideIcon } from "lucide-react";
-import { estaVencido } from "@/lib/certificados";
+import { estaVencido, hoyEnBogota, vigenciaPorDefecto } from "@/lib/certificados";
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
@@ -61,15 +61,9 @@ const TYPE_LABELS: Record<string, string> = {
 
 /** Cada tipo con su icono y color: paz y salvo ✓ verde · residencia 🏠 celeste. */
 const TYPE_META: Record<string, { icono: LucideIcon; tono: Tono; detalle: string }> = {
-  paz_y_salvo: { icono: CircleCheck, tono: "green", detalle: "Certifica que la unidad está a paz y salvo hasta una fecha." },
+  paz_y_salvo: { icono: CircleCheck, tono: "green", detalle: "Certifica que la unidad está al día en la fecha en que lo expides." },
   residencia: { icono: Home, tono: "sky", detalle: "Constancia de que el titular reside en la unidad." },
 };
-
-function endOfMonthIso(): string {
-  const now = new Date();
-  const d = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 /* Estilos locales: formulario de expedición, avisos posteriores y lista de certificados. */
 const CSS_CERTIFICADOS = `
@@ -119,12 +113,14 @@ function CertificadosPage() {
   const [unitLabel, setUnitLabel] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [recipientDocument, setRecipientDocument] = useState("");
-  const [validUntil, setValidUntil] = useState(endOfMonthIso());
+  const [validUntil, setValidUntil] = useState(() => vigenciaPorDefecto("paz_y_salvo"));
   const [residesSince, setResidesSince] = useState("");
   const [note, setNote] = useState("");
   const [creating, setCreating] = useState(false);
   // Sin unidad del directorio no hay cartera que consultar: quien emite el paz y salvo declara que verificó que está al día.
   const [confirmaAlDia, setConfirmaAlDia] = useState(false);
+  // La unidad está en el directorio pero su cartera no está en uso: el servidor pide la misma declaración.
+  const [sinCartera, setSinCartera] = useState(false);
   // Revocar es definitivo y pide un motivo.
   const [motivoRevocacion, setMotivoRevocacion] = useState("");
   const [formError, setFormError] = useState("");
@@ -169,6 +165,8 @@ function CertificadosPage() {
       // property can never leak into a certificate for the new one.
       setUnitId("");
       setUnitLabel("");
+      setSinCartera(false);
+      setConfirmaAlDia(false);
       setIssuedId(null);
       setNotice("");
       loadCerts(propertyId);
@@ -202,11 +200,12 @@ function CertificadosPage() {
           validUntil: type === "paz_y_salvo" ? validUntil || undefined : undefined,
           residesSince: type === "residencia" ? residesSince.trim() || undefined : undefined,
           note: note.trim() || undefined,
-          confirmaAlDia: type === "paz_y_salvo" && !unitId ? confirmaAlDia : undefined,
+          confirmaAlDia: type === "paz_y_salvo" && (!unitId || sinCartera) ? confirmaAlDia : undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === "falta_confirmacion" && unitId) setSinCartera(true);
         setFormError(data.error || "No se pudo expedir el certificado.");
         return;
       }
@@ -222,8 +221,9 @@ function CertificadosPage() {
       setResidesSince("");
       setUnitId("");
       setUnitLabel("");
-      setValidUntil(endOfMonthIso());
+      setValidUntil(vigenciaPorDefecto("paz_y_salvo"));
       setConfirmaAlDia(false);
+      setSinCartera(false);
       setShowForm(false);
       if (data.demo) {
         setNotice("Modo demo: el certificado se generó pero no se guarda ni se imprime en la demo.");
@@ -349,6 +349,8 @@ function CertificadosPage() {
                             onChange={(e) => {
                               const v = e.target.value;
                               setUnitId(v);
+                              setSinCartera(false);
+                              setConfirmaAlDia(false);
                               // Clear any stale free-text label so it can never
                               // override the selected directory unit.
                               if (v) setUnitLabel("");
@@ -402,7 +404,7 @@ function CertificadosPage() {
                         />
                       </Campo>
                       {type === "paz_y_salvo" && (
-                        unitId ? (
+                        unitId && !sinCartera ? (
                           <p className="k-apoyo">
                             Al expedir, se verifica la cartera de la unidad: si tiene valores vencidos sin pagar, no se emite el paz y salvo.
                           </p>
@@ -411,13 +413,17 @@ function CertificadosPage() {
                             checked={confirmaAlDia}
                             onChange={(e) => setConfirmaAlDia(e.target.checked)}
                             etiqueta="Verifiqué que la unidad está al día"
-                            detalle="Esta unidad no está en el directorio, así que no hay cartera para verificar. Tú respondes por esta afirmación."
+                            detalle={
+                              sinCartera
+                                ? "Esta unidad no tiene cobros recientes en Cartera, así que el sistema no puede verificarlo. Tú respondes por esta afirmación."
+                                : "Esta unidad no está en el directorio, así que no hay cartera para verificar. Tú respondes por esta afirmación."
+                            }
                           />
                         )
                       )}
                       {type === "paz_y_salvo" ? (
-                        <Campo id="ce-hasta" etiqueta="A paz y salvo hasta">
-                          <Entrada id="ce-hasta" type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
+                        <Campo id="ce-hasta" etiqueta="Válido hasta">
+                          <Entrada id="ce-hasta" type="date" min={hoyEnBogota()} value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
                         </Campo>
                       ) : (
                         <Campo id="ce-desde" etiqueta="Reside desde" opcional>

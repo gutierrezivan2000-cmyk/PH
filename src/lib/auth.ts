@@ -5,8 +5,23 @@ import { DEMO_USER } from "@/lib/demo-store";
 import { revokedByPasswordChange } from "@/lib/session-revocation";
 import { esAdminDeEntorno } from "@/lib/admin-emails";
 import { datosDeAceptacion } from "@/lib/legal/aceptacion";
+import {
+  SESION_MAX_AGE_SEG,
+  SESION_UPDATE_AGE_SEG,
+  avisoCookieDomain,
+  cookiesDeSesion,
+  vencidoPorInactividad,
+} from "@/lib/session-config";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
+
+// El modo demo deja entrar sin contraseña (el proveedor «demo» no comprueba nada). Una variable mal puesta en producción abría toda
+// la plataforma. Se niega en el despliegue de producción de Vercel, salvo que se confirme a propósito que es una demo pública sin datos.
+if (IS_DEMO && process.env.VERCEL_ENV === "production" && process.env.DEMO_PERMITIDO_EN_PRODUCCION !== "true") {
+  throw new Error(
+    "DEMO_MODE=true no puede estar activo en producción (VERCEL_ENV=production). Quita la variable, o define DEMO_PERMITIDO_EN_PRODUCCION=true si este despliegue es una demo pública sin datos reales."
+  );
+}
 
 const secret =
   process.env.AUTH_SECRET ||
@@ -41,7 +56,7 @@ const productionProviders = [
       email: { label: "Email", type: "email" },
       password: { label: "Password", type: "password" },
     },
-    async authorize(credentials) {
+    async authorize(credentials, request) {
       try {
         const email = (credentials?.email as string)?.trim().toLowerCase();
         const password = credentials?.password as string;
@@ -57,11 +72,20 @@ const productionProviders = [
         // verificación, recuperación y el portal sí lo tienen. Se comprueba
         // antes de la consulta y del bcrypt, así que un ataque tampoco cuesta
         // CPU. La ventana es por correo: no castiga a toda una oficina detrás
-        // de la misma IP.
-        const { rateLimit } = await import("@/lib/rate-limit");
-        const rlKey = `login:email:${email}`;
-        const rl = await rateLimit(rlKey, { max: 10, windowMs: 15 * 60 * 1000 });
+        // de la misma IP. Con failClosed, si la base falla al contar NO se deja
+        // pasar: sin contador no hay freno, y alguien que sature la base
+        // probaría contraseñas sin límite. Se responde igual que ante un
+        // límite alcanzado (null): quien entra bien también necesita la base.
+        // Dos contadores: uno por correo+IP (10 por 15 min: frena a quien prueba contraseñas) y otro por correo mucho más holgado
+        // (100). Con solo el del correo, cualquiera que supiera el correo de otra persona podía gastarle los 10 intentos y
+        // dejarla fuera de su propia cuenta indefinidamente.
+        const { rateLimit, clientIp } = await import("@/lib/rate-limit");
+        const ip = request ? clientIp(request as unknown as Parameters<typeof clientIp>[0]) : "unknown";
+        const rlKey = `login:email:${email}:ip:${ip}`;
+        const rl = await rateLimit(rlKey, { max: 10, windowMs: 15 * 60 * 1000, failClosed: true });
         if (!rl.allowed) return null;
+        const rlCorreo = await rateLimit(`login:email:${email}`, { max: 100, windowMs: 15 * 60 * 1000, failClosed: true });
+        if (!rlCorreo.allowed) return null;
 
         const user = await db.user.findUnique({ where: { email } });
         if (!user || !user.passwordHash) return null;
@@ -90,37 +114,33 @@ const productionProviders = [
 
 const providers = IS_DEMO ? demoProviders : productionProviders;
 
-// Shared cookie config — lets the session work across www and admin subdomains.
-// Set COOKIE_DOMAIN to ".sophia.app" (with leading dot) in Vercel to enable.
+// Cookie compartida entre subdominios (www y admin). Solo si se define COOKIE_DOMAIN (con punto inicial, p. ej. ".sophia.app").
+// OJO: con dominio, la cookie de sesión viaja a TODOS los subdominios. Lo recomendado es dejarla sin definir (cookie solo del
+// host); ver docs/ADMIN_SETUP.md.
 const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
 const useSecureCookies = process.env.NODE_ENV === "production";
-const sessionCookieName = useSecureCookies
-  ? "__Secure-authjs.session-token"
-  : "authjs.session-token";
+
+// Aviso en el log (una vez por proceso) si en producción hay dominio compartido. No cambia el comportamiento.
+const avisoDominio = avisoCookieDomain(cookieDomain, process.env.NODE_ENV);
+const globalAviso = globalThis as { __cookieDomainAvisado?: boolean };
+if (avisoDominio && !globalAviso.__cookieDomainAvisado) {
+  globalAviso.__cookieDomainAvisado = true;
+  console.warn(avisoDominio);
+}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   secret,
 
-  session: { strategy: "jwt" },
+  // Sesión de 7 días deslizante (ver session-config.ts). El token y la cookie comparten el mismo plazo.
+  session: { strategy: "jwt", maxAge: SESION_MAX_AGE_SEG, updateAge: SESION_UPDATE_AGE_SEG },
+
+  jwt: { maxAge: SESION_MAX_AGE_SEG },
 
   providers,
 
   trustHost: true,
 
-  cookies: cookieDomain
-    ? {
-        sessionToken: {
-          name: sessionCookieName,
-          options: {
-            httpOnly: true,
-            sameSite: "lax",
-            path: "/",
-            secure: useSecureCookies,
-            domain: cookieDomain,
-          },
-        },
-      }
-    : undefined,
+  cookies: cookiesDeSesion({ cookieDomain, seguras: useSecureCookies }),
 
   pages: {
     signIn: "/login",
@@ -130,8 +150,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     // Runs before jwt on every sign-in. Blocks banned accounts for all
     // providers (Google, credentials). Credentials also checks in authorize().
-    async signIn({ user }) {
+    async signIn({ user, account, profile }) {
       if (IS_DEMO) return true;
+      // Google debe afirmar que el correo está verificado: el jwt enlaza por correo con una cuenta existente (o crea una), así
+      // que un correo sin verificar por Google permitiría tomar la cuenta de otra persona.
+      if (account?.provider === "google" && (profile as { email_verified?: boolean } | undefined)?.email_verified !== true) {
+        return false;
+      }
       const email = user?.email?.trim().toLowerCase();
       if (!email) return true;
       try {
@@ -149,6 +174,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       return true;
     },
     async jwt({ token, user, account }) {
+      // Tope de inactividad para los tokens emitidos con el plazo antiguo de 30 días (ver session-config.ts): si esta sesión lleva
+      // más de 7 días sin usarse se cierra. Solo al releer una sesión existente; al iniciar sesión el token es nuevo y no trae `iat`.
+      if (!user && !account && vencidoPorInactividad(token.iat, Date.now())) return null;
       if (user) {
         token.id = user.id;
         token.name = user.name;
@@ -272,10 +300,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           try {
             const { db } = await import("@/lib/db");
             // Este bloque lee `passwordChangedAt`, una columna que en runtime
-            // solo existe si corrió el DDL (el `prisma db push` del build puede
-            // fallar sin romper el despliegue). Sin esta llamada, la consulta
-            // lanzaba P2022, el catch se lo tragaba y con ella se perdían
-            // TAMBIÉN el corte de los baneados y el auto-sanado del id.
+            // solo existe si corrió el SQL de las funciones ensure*Schema (ver
+            // src/lib/ensure-admin-schema.ts): el build ya no corre `prisma db
+            // push`, así que el esquema sale de ese SQL. Sin esta llamada, la
+            // consulta lanzaba P2022, el catch se lo tragaba y con ella se
+            // perdían TAMBIÉN el corte de los baneados y el auto-sanado del id.
             const { ensureAdminSchema } = await import("@/lib/ensure-admin-schema");
             await ensureAdminSchema();
             const byId = await db.user.findUnique({

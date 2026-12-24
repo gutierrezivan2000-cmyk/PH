@@ -6,7 +6,7 @@ import { DOCUMENTOS_LEGALES } from "@/lib/legal/empresa";
 import { LEGAL_FECHA_TEXTO } from "@/lib/legal/empresa";
 
 export const metadata: Metadata = {
-  title: "Documentos legales — SOPH.IA",
+  title: "Documentos legales",
   description: "Términos, privacidad, habeas data, reuniones, encargado del tratamiento, inteligencia artificial y cookies de SOPH.IA.",
 };
 

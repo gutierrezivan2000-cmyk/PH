@@ -4,7 +4,7 @@
  *
  * Requisitos del armazón (una sola vez):
  *   - un ancestro con data-shell="app" (activa los tokens; <Armazon> lo pone),
- *   - import "@/components/kit/fuentes" (Inter y Figtree autoalojadas),
+ *   - import "@/components/kit/fuentes" (Sofia Sans autoalojada),
  *   - <RegionAvisos /> montado para que avisar() se vea.
  * Las clases k-* viven al final de src/app/globals.css (no hay kit.css que importar).
  */
@@ -46,3 +46,5 @@ export {
   type CopropiedadCornisa, type DestinoDock,
 } from "./Armazon";
 export { unir, nombreCorto, pesoLegible, tipoDeArchivo } from "./util";
+export { Fachada, type LuzDeVentana, type Ventana } from "./Fachada";
+export { MarcaS } from "./MarcaS";

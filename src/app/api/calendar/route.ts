@@ -10,6 +10,7 @@ import {
   type BuildingFeatures,
   type AssemblyDerivedItem,
 } from "@/lib/compliance";
+import { fechaEnBogota } from "@/lib/dias-habiles";
 import { categoryForKind, defaultTitle, assetDescription } from "@/lib/common-assets";
 import { getProperties, getDemoCommonAssets, DEMO_USER } from "@/lib/demo-store";
 
@@ -63,6 +64,7 @@ export async function GET() {
       name: string;
       features: BuildingFeatures;
       hasProfile: boolean;
+      createdAt: Date | null;
     }[];
     let records: {
       propertyId: string;
@@ -83,6 +85,7 @@ export async function GET() {
         name: p.name,
         features: {},
         hasProfile: true,
+        createdAt: p.createdAt,
       }));
     } else {
       const { db } = await import("@/lib/db");
@@ -91,7 +94,7 @@ export async function GET() {
 
       const props = await db.property.findMany({
         where: { userId },
-        select: { id: true, name: true, features: true },
+        select: { id: true, name: true, features: true, createdAt: true },
         orderBy: { createdAt: "asc" },
       });
       properties = props.map((p) => ({
@@ -99,6 +102,7 @@ export async function GET() {
         name: p.name,
         features: parseFeatures(p.features),
         hasProfile: p.features !== null,
+        createdAt: p.createdAt,
       }));
 
       if (props.length > 0) {
@@ -107,12 +111,13 @@ export async function GET() {
           where: { propertyId: { in: propIds } },
         });
 
-        // Monthly report auto-completion: any completed generation this month.
+        // Monthly report auto-completion: any completed generation this month (el mes de Bogotá, no el del servidor).
+        const [anio, mes] = fechaEnBogota(today).split("-").map(Number);
         const gens = await db.generation.findMany({
           where: {
             userId,
-            year: today.getFullYear(),
-            month: today.getMonth() + 1,
+            year: anio,
+            month: mes,
             status: "completed",
           },
           select: { propertyId: true },
@@ -149,7 +154,7 @@ export async function GET() {
 
     for (const prop of properties) {
       const autoItems = [
-        ...generateAutoItems(prop.features, today),
+        ...generateAutoItems(prop.features, today, prop.createdAt),
         monthlyReportItem(today),
         ...(assemblyByProp.get(prop.id) || []),
       ];

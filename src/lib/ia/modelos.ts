@@ -1,9 +1,10 @@
 /**
  * Qué modelo de Claude y qué esfuerzo usa cada función de la app: un solo lugar.
  *
- * Regla del dueño (9 de octubre de 2026):
- *  - El CHAT de los agentes usa Claude Sonnet 5.5.
- *  - TODO lo demás usa Claude Haiku 5.5.
+ * Regla del dueño (actualizada el 15 de octubre de 2026, con el tope de uso por porcentaje):
+ *  - TODO usa Claude Haiku 5.5, con el esfuerzo que corresponde a cada función (y a cada turno del chat).
+ *  - Sonnet 5.5 no se usa por defecto: el chat lo usaría solo si se asigna con `IA_MODELO_AGENTE_CHAT` (o `IA_MODELO_CHAT`),
+ *    porque con el uso real cuesta ~20 veces más por mensaje y casi todo el chat es consulta corta.
  *  - Opus 5.5 no se usa salvo que haga falta de verdad (hoy no se usa en ninguna función; se puede asignar a una con
  *    una variable de entorno, sin desplegar).
  *
@@ -11,15 +12,17 @@
  *  - `IA_MODELO_CHAT`          → el modelo del chat de los agentes.
  *  - `IA_MODELO_GENERAL`       → el modelo de todo lo demás.
  *  (La variable antigua `ANTHROPIC_MODEL` ya no se lee: si seguía puesta en Vercel con otro modelo, anularía esta decisión en silencio.)
- *  - `IA_MODELO_<TIPO>`        → el modelo de UNA función (p. ej. `IA_MODELO_REUNION_ACTA=claude-sonnet-5-5`).
+ *  - `IA_MODELO_<TIPO>`        → el modelo de UNA función (p. ej. `IA_MODELO_INFORME=claude-sonnet-5-5`).
  *  - `IA_ESFUERZO_<TIPO>`      → el esfuerzo de UNA función (`low`, `medium`, `high`, `xhigh` o `max`).
+ *  Reuniones (ficha, acta y preguntas) tiene su propia configuración (`lib/meetings/ia.ts`): `MEETINGS_MODEL` (o, si falta,
+ *  `IA_MODELO_GENERAL`), `MEETINGS_EFFORT` y `MEETINGS_EFFORT_PREGUNTAR`. Los ajustes por función de arriba no aplican a Reuniones.
  *
  * Los modelos 5 piensan por defecto (pensamiento adaptativo) y el pensamiento cuenta como tokens de salida: el esfuerzo es lo que
  * controla cuánto piensan, y por tanto el costo y la latencia. Los modelos 5 rechazan `temperature`, `top_k` y el prefill: no se mandan.
  */
 export type Esfuerzo = "low" | "medium" | "high" | "xhigh" | "max";
 
-export const MODELO_CHAT_POR_DEFECTO = "claude-sonnet-5-5";
+export const MODELO_CHAT_POR_DEFECTO = "claude-haiku-5-5";
 export const MODELO_GENERAL_POR_DEFECTO = "claude-haiku-5-5";
 
 const ESFUERZOS: readonly Esfuerzo[] = ["low", "medium", "high", "xhigh", "max"];
@@ -66,6 +69,26 @@ export function modeloDeFuncion(tipo: string, env: Entorno = process.env): strin
 export function esfuerzoDeFuncion(tipo: string, env: Entorno = process.env): Esfuerzo {
   const pedido = env[`IA_ESFUERZO_${sufijo(tipo)}`]?.trim().toLowerCase();
   return ESFUERZOS.find((e) => e === pedido) ?? ESFUERZO_POR_FUNCION[tipo] ?? ESFUERZO_POR_DEFECTO;
+}
+
+/**
+ * Frases que piden análisis o redactar un documento: ahí el chat piensa más. Preguntar «¿cuánto debe…?», «resume…» o «explica…» NO
+ * entra: la respuesta sale de las herramientas con los datos reales y pensar más solo la encarece.
+ */
+const PIDE_ANALISIS = /\b(analiz|compar|proyec|redact|borrador|informe|acta|estrategia)/i;
+
+/**
+ * Esfuerzo de UN turno del chat. Lo decide el asistente según lo que se pide: un saludo o una confirmación casi no piensan;
+ * una consulta con análisis, un archivo adjunto o un texto largo sí. Si `IA_ESFUERZO_AGENTE_CHAT` está definida, la fija para todos.
+ */
+export function esfuerzoDelTurno(mensaje: string, { adjuntos = 0 }: { adjuntos?: number } = {}, env: Entorno = process.env): Esfuerzo {
+  const fijo = env.IA_ESFUERZO_AGENTE_CHAT?.trim().toLowerCase();
+  const pedido = ESFUERZOS.find((e) => e === fijo);
+  if (pedido) return pedido;
+  const texto = mensaje.trim();
+  if (adjuntos > 0 || texto.length > 600 || PIDE_ANALISIS.test(texto)) return "high";
+  if (texto.length <= 25 && !texto.includes("?")) return "low";
+  return "medium";
 }
 
 export const configDeFuncion = (tipo: string, env: Entorno = process.env) => ({ modelo: modeloDeFuncion(tipo, env), esfuerzo: esfuerzoDeFuncion(tipo, env) });

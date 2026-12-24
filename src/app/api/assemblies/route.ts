@@ -4,11 +4,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { exigirModulo } from "@/lib/modulos-acceso";
 import { registrarEvento } from "@/lib/agentes/eventos";
+import { evaluarAntelacion } from "@/lib/compliance";
+import { ACCIONES_DE_ASAMBLEA, transicionDeAsamblea, type AccionDeAsamblea } from "@/lib/convocatoria";
+import { fechaEnBogota } from "@/lib/dias-habiles";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
 const TYPES = ["ordinaria", "extraordinaria"] as const;
 const MODALITIES = ["presencial", "virtual", "mixta"] as const;
+
+const NOMBRE_DE_ACCION: Record<AccionDeAsamblea, string> = {
+  mark_convoked: "convocatoria enviada",
+  acta_ready: "acta publicada",
+  mark_done: "marcada como realizada",
+  cancel: "cancelada",
+  restore: "restaurada",
+};
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -54,7 +65,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   {
-    const puerta = await exigirModulo("asambleas");
+    const puerta = await exigirModulo("asambleas", { escribe: true });
     if ("error" in puerta) return puerta.error;
   }
 
@@ -77,6 +88,14 @@ export async function POST(req: NextRequest) {
   }
   if (!MODALITIES.includes((modality || "presencial") as (typeof MODALITIES)[number])) {
     return NextResponse.json({ error: "Modalidad inválida." }, { status: 400 });
+  }
+  // Una convocatoria sin lugar (o sin enlace) no le sirve al propietario, y la asamblea no se puede editar después de creada.
+  const lugar = typeof location === "string" ? location.trim().slice(0, 300) : "";
+  if (!lugar) {
+    return NextResponse.json(
+      { error: modality === "virtual" ? "Indica el enlace de la reunión." : "Indica el lugar de la asamblea." },
+      { status: 400 }
+    );
   }
   const agendaItems = (Array.isArray(agenda) ? agenda : [])
     .map((s) => String(s).trim().slice(0, 300))
@@ -120,30 +139,26 @@ export async function POST(req: NextRequest) {
         type: type as string,
         date: when,
         modality: (modality || "presencial") as string,
-        location: location?.trim().slice(0, 300) || null,
+        location: lugar,
         agenda: agendaItems,
       },
     });
 
-    // Legal-notice check (Art. 39: ≥15 días calendario for ordinaria).
-    const daysNotice = Math.floor(
-      (new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime() -
-        new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()).getTime()) /
-        86400000
-    );
+    // Antelación en días de calendario de Bogotá (Art. 39: ≥15 para la ordinaria), si se enviara hoy.
+    const antelacion = evaluarAntelacion(assembly.type, fechaEnBogota(when), fechaEnBogota(new Date()));
 
     await registrarEvento({
       userId: session.user.id,
       propertyId,
       modulo: "asambleas",
       accion: "asamblea_creada",
-      resumen: `Asamblea ${assembly.type} (${assembly.modality}) programada para el ${assembly.date.toISOString().slice(0, 10)}`,
+      resumen: `Asamblea ${assembly.type} (${assembly.modality}) programada para el ${fechaEnBogota(assembly.date)}`,
       refType: "Assembly",
       refId: assembly.id,
     });
 
     return NextResponse.json(
-      { ok: true, id: assembly.id, daysNotice },
+      { ok: true, id: assembly.id, daysNotice: antelacion.dias, antelacion },
       { status: 201 }
     );
   } catch (error) {
@@ -158,14 +173,13 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   {
-    const puerta = await exigirModulo("asambleas");
+    const puerta = await exigirModulo("asambleas", { escribe: true });
     if ("error" in puerta) return puerta.error;
   }
 
   const body = await req.json().catch(() => ({}));
   const { id, action } = body as { id?: string; action?: string };
-  const ACTIONS = ["mark_convoked", "acta_ready", "mark_done", "cancel", "restore"];
-  if (!id || !ACTIONS.includes(action || "")) {
+  if (!id || !(ACCIONES_DE_ASAMBLEA as readonly string[]).includes(action || "")) {
     return NextResponse.json({ error: "Parámetros inválidos." }, { status: 400 });
   }
 
@@ -185,30 +199,29 @@ export async function PATCH(req: NextRequest) {
 
     const existing = await db.assembly.findFirst({
       where: { id, userId: session.user.id },
-      select: { id: true, propertyId: true, type: true, date: true },
+      select: { id: true, propertyId: true, type: true, date: true, status: true, convokedAt: true, actaReadyAt: true },
     });
     if (!existing) {
       return NextResponse.json({ error: "Asamblea no encontrada" }, { status: 404 });
     }
 
-    const data =
-      action === "mark_convoked"
-        ? { convokedAt: new Date() }
-        : action === "acta_ready"
-          ? { actaReadyAt: new Date(), status: "realizada" }
-          : action === "mark_done"
-            ? { status: "realizada" }
-            : action === "cancel"
-              ? { status: "cancelada" }
-              : { status: "convocada" };
+    const accion = action as AccionDeAsamblea;
+    const cambio = transicionDeAsamblea(existing, accion);
+    if (!cambio.ok) return NextResponse.json({ error: cambio.error }, { status: 409 });
+    if (!cambio.cambios) return NextResponse.json({ ok: true }); // ya estaba así: repetir la acción no cambia nada
 
-    await db.assembly.update({ where: { id }, data });
+    // Solo si sigue como se leyó: dos clics a la vez no pueden pisar la fecha de envío ni revivir una cancelada.
+    const hecho = await db.assembly.updateMany({
+      where: { id, userId: session.user.id, status: existing.status, convokedAt: existing.convokedAt, actaReadyAt: existing.actaReadyAt },
+      data: cambio.cambios,
+    });
+    if (hecho.count !== 1) return NextResponse.json({ ok: true });
     await registrarEvento({
       userId: session.user.id,
       propertyId: existing.propertyId,
       modulo: "asambleas",
       accion: `asamblea_${action}`,
-      resumen: `Asamblea ${existing.type} del ${existing.date.toISOString().slice(0, 10)}: ${action}`,
+      resumen: `Asamblea ${existing.type} del ${fechaEnBogota(existing.date)}: ${NOMBRE_DE_ACCION[accion]}`,
       refType: "Assembly",
       refId: existing.id,
     });

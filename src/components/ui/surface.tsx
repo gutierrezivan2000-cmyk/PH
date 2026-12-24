@@ -277,6 +277,8 @@ export function Toast({
 
   useEffect(() => {
     if (!msg) return;
+    // Reinicia la animación de salida cuando llega un mensaje nuevo; depende del mensaje, no es una cascada.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLeaving(false);
     const t1 = setTimeout(() => setLeaving(true), duration - 200);
     const t2 = setTimeout(onDone, duration);

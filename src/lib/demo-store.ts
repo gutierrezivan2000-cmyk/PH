@@ -216,9 +216,15 @@ export function updateGeneration(id: string, update: Partial<DemoGeneration>): v
   }
 }
 
-/** Solo para pruebas: deja las generaciones y sus archivos como al sembrar el demo. */
+const SEMBRADO_EN = Date.now();
+/**
+ * Solo para pruebas: deja las generaciones y sus archivos como al sembrar el demo. Las fechas se corren al reloj actual: con uno
+ * simulado en el pasado, las muestras quedaban «en el futuro» y contaban como generadas hoy.
+ */
 export function reiniciarDemoGeneraciones(): void {
-  _store.generations = [...seededGenerations];
+  const d = Date.now() - SEMBRADO_EN;
+  const correr = (f: Date) => new Date(f.getTime() + d);
+  _store.generations = seededGenerations.map((g) => ({ ...g, createdAt: correr(g.createdAt), completedAt: g.completedAt ? correr(g.completedAt) : g.completedAt }));
   _store.fileBuffers = {};
 }
 

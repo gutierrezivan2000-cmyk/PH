@@ -16,7 +16,7 @@ export type AccionUI = {
 const CSS = `
 .acc-lista { display: grid; gap: 10px; margin: 12px 0 4px; }
 .acc-tarjeta { border: 1px solid var(--line, rgba(128,128,128,.28)); border-radius: 14px; padding: 14px 16px; background: var(--surface-2, transparent); }
-.acc-tarjeta[data-estado="pendiente"] { border-color: var(--accent, #7c3aed); }
+.acc-tarjeta[data-estado="pendiente"] { border-color: var(--accent, #2F45E0); }
 .acc-cab { display: flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3, #888); }
 .acc-cab svg { width: 15px; height: 15px; flex: none; }
 .acc-res { margin: 8px 0 0; font-size: 15px; line-height: 1.4; color: var(--ink, inherit); white-space: pre-wrap; max-height: 260px; overflow-y: auto; }
@@ -24,9 +24,9 @@ const CSS = `
 .acc-pie { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .acc-btn { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line, rgba(128,128,128,.4)); background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .acc-btn svg { width: 15px; height: 15px; }
-.acc-btn[data-p="1"] { background: var(--accent, #7c3aed); border-color: var(--accent, #7c3aed); color: #fff; }
+.acc-btn[data-p="1"] { background: var(--accent, #2F45E0); border-color: var(--accent, #2F45E0); color: #fff; }
 .acc-btn:disabled { opacity: .55; cursor: default; }
-.acc-btn:focus-visible { outline: 2px solid var(--accent, #7c3aed); outline-offset: 2px; }
+.acc-btn:focus-visible { outline: 2px solid var(--accent, #2F45E0); outline-offset: 2px; }
 .acc-estado { font-size: 13.5px; line-height: 1.4; }
 .acc-estado[data-e="aprobada"] { color: var(--ok-text, #15803d); }
 .acc-estado[data-e="fallida"] { color: var(--danger, #b91c1c); }
