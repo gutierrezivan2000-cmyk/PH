@@ -58,3 +58,24 @@ export function verificarDescarga(token: string, userId: string): Permiso | null
     return null;
   }
 }
+
+/**
+ * El enlace guardado en un mensaje, con la vigencia renovada. El archivo sigue en el almacén aunque el enlace haya caducado: a los ocho días,
+ * volver por un acta desde la conversación daba un 403. Solo renueva permisos que firmó este servidor y a nombre de la misma persona; con
+ * cualquier otra cosa devuelve el enlace tal cual (y la descarga lo rechazará).
+ */
+export function renovarEnlace(enlace: string, userId: string): string {
+  const token = /[?&]t=([^&]+)/.exec(enlace)?.[1];
+  const [payload, mac] = decodeURIComponent(token ?? "").split(".");
+  if (!payload || !mac) return enlace;
+  try {
+    const a = Buffer.from(mac);
+    const b = Buffer.from(firma(payload));
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return enlace;
+    const { url, nombre, mime, userId: dueno } = JSON.parse(Buffer.from(payload, "base64url").toString()) as Permiso;
+    if (dueno !== userId) return enlace;
+    return `/api/agents/files?t=${encodeURIComponent(firmarDescarga({ url, nombre, mime, userId }))}`;
+  } catch {
+    return enlace;
+  }
+}

@@ -1,35 +1,18 @@
 "use client";
 
-import { Mic } from "lucide-react";
+import { Check, Mic, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Boton } from "@/components/kit";
-
-/* Estilos locales («Guía»): la grabadora vive en la fila de herramientas del
-   redactor del chat (`.k-redactor .herr`), cuyos botones ya llevan icono y texto.
-   Aquí solo el estado «grabando»: píldora roja con punto que late, onda y tiempo. */
-const CSS_GRABADORA = `
-.grab { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.grab-vivo { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 16px 0 14px; border-radius: 999px;
-  border: 1.5px solid var(--c-red-line); background: var(--c-red-soft); font-size: 14px; font-weight: 800; color: var(--ink); }
-.grab-vivo > i { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--danger); }
-.grab-vivo canvas { width: 88px; height: 20px; color: var(--danger-text); }
-.grab-vivo time { font: 800 14px/1 var(--f-sans); font-feature-settings: "tnum" 1; }
-.grab-btn svg { width: 18px; height: 18px; flex: none; }
-.grab-btn:disabled { color: var(--ink-3); cursor: not-allowed; }
-@media (prefers-reduced-motion: no-preference) {
-  .grab-vivo > i { animation: grab-pulso 1.2s ease-in-out infinite alternate; }
-}
-@keyframes grab-pulso { to { opacity: .35; } }
-@media (max-width: 860px) { .grab-vivo, .grab-btn { min-height: 44px; } }
-`;
 
 interface AudioRecorderProps {
   onRecorded: (file: File) => void;
+  /** Avisa cuándo está grabando: el cuadro de escribir le cede todo el renglón. */
+  alGrabar?: (grabando: boolean) => void;
   disabled?: boolean;
   maxSeconds?: number;
 }
 
-export function AudioRecorder({ onRecorded, disabled, maxSeconds = 300 }: AudioRecorderProps) {
+/** Nota de voz (hasta 5 minutos) dentro del cuadro de escribir del chat. Los estilos están en agents/chat/chat.css. */
+export function AudioRecorder({ onRecorded, alGrabar, disabled, maxSeconds = 300 }: AudioRecorderProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +55,9 @@ export function AudioRecorder({ onRecorded, disabled, maxSeconds = 300 }: AudioR
   };
 
   useEffect(() => () => cleanupStream(), []);
+  const avisarQueGraba = useRef(alGrabar);
+  useEffect(() => { avisarQueGraba.current = alGrabar; }, [alGrabar]);
+  useEffect(() => { avisarQueGraba.current?.(isRecording); }, [isRecording]);
 
   const startWaveform = (stream: MediaStream) => {
     type WindowWithWebkitAC = Window & { webkitAudioContext?: typeof AudioContext };
@@ -113,9 +99,9 @@ export function AudioRecorder({ onRecorded, disabled, maxSeconds = 300 }: AudioR
       const buf = new Uint8Array(a.frequencyBinCount);
       a.getByteTimeDomainData(buf);
 
-      const bars = 24;
+      const bars = Math.max(24, Math.min(96, Math.floor(cssWidth / 6)));
       const samplesPerBar = Math.max(1, Math.floor(buf.length / bars));
-      const gap = 2;
+      const gap = 3;
       const barWidth = Math.max(1, (cssWidth - gap * (bars - 1)) / bars);
       const mid = cssHeight / 2;
 
@@ -166,7 +152,7 @@ export function AudioRecorder({ onRecorded, disabled, maxSeconds = 300 }: AudioR
     cancelledRef.current = false;
     try {
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-        setError("Tu navegador no soporta grabación de audio.");
+        setError("Este navegador no puede grabar audio. Adjunta la nota de voz con el botón +.");
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -219,9 +205,9 @@ export function AudioRecorder({ onRecorded, disabled, maxSeconds = 300 }: AudioR
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes("permission") || msg.toLowerCase().includes("denied")) {
-        setError("Permiso de micrófono denegado.");
+        setError("El navegador no tiene permiso para usar el micrófono. Actívalo en el candado de la dirección.");
       } else {
-        setError("No se pudo acceder al micrófono.");
+        setError("No encontramos un micrófono. Conéctalo e intenta de nuevo.");
       }
       cleanupStream();
       setIsRecording(false);
@@ -245,50 +231,21 @@ export function AudioRecorder({ onRecorded, disabled, maxSeconds = 300 }: AudioR
     return `${m}:${sec.toString().padStart(2, "0")}`;
   };
 
-  const estilos = (
-    <style href="grabadora-audio" precedence="default">
-      {CSS_GRABADORA}
-    </style>
-  );
-
   if (isRecording) {
     return (
-      <span className="grab" role="group" aria-label="Grabación de audio">
-        {estilos}
-        <span className="grab-vivo">
-          <i aria-hidden="true" />
-          Grabando
-          <canvas ref={canvasRef} aria-hidden="true" />
-          <time>{formatTime(seconds)}</time>
-        </span>
-        <Boton variante="fantasma" tam={40} onClick={cancelRecording}>
-          Cancelar
-        </Boton>
-        <Boton variante="secundario" tam={40} tono="green" onClick={stopRecording} aria-label="Terminar la grabación y adjuntarla">
-          Terminar
-        </Boton>
+      <span className="ch-graba" role="group" aria-label="Grabando una nota de voz">
+        <button type="button" className="ch-ic" onClick={cancelRecording} aria-label="Descartar la grabación" title="Descartar"><X aria-hidden="true" /></button>
+        <canvas ref={canvasRef} aria-hidden="true" />
+        <time>{formatTime(seconds)}</time>
+        <button type="button" className="ch-ir" onClick={stopRecording} aria-label="Terminar y adjuntar la nota de voz" title="Terminar"><Check aria-hidden="true" /></button>
       </span>
     );
   }
 
   return (
-    <span className="grab">
-      {estilos}
-      <button
-        onClick={startRecording}
-        disabled={disabled}
-        className="grab-btn"
-        title="Grabar una nota de voz"
-        type="button"
-      >
-        <Mic aria-hidden="true" focusable="false" />
-        Grabar audio
-      </button>
-      {error && (
-        <span className="k-err" role="alert">
-          {error}
-        </span>
-      )}
-    </span>
+    <>
+      <button type="button" className="ch-ic" onClick={startRecording} disabled={disabled} aria-label="Grabar una nota de voz" title="Grabar una nota de voz"><Mic aria-hidden="true" /></button>
+      {error && <span className="ch-graba-error" role="alert" onClick={() => setError(null)}>{error}</span>}
+    </>
   );
 }

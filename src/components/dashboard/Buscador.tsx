@@ -117,7 +117,11 @@ export function Buscador({ rutas }: { rutas: ClaveModulo[] }) {
   const ir = (o: Opcion | undefined) => {
     if (!o) return;
     dialogo.current?.close();
-    if (o.agente && o.pedido) dejarPedido(o.agente as AgentId, o.pedido);
+    if (o.agente && o.pedido) {
+      dejarPedido(o.agente as AgentId, o.pedido);
+      // Con el chat de ese agente ya abierto, él mismo abre una conversación nueva y lo manda: navegar encima la cerraría.
+      if (window.location.pathname === o.href) return;
+    }
     router.push(o.href);
   };
   const mover = (n: number) => {

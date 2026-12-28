@@ -1,0 +1,215 @@
+/* ════════════════════════════════════════════════════════════════════
+   «VIDRIO» · el material de la app (diciembre de 2026). Va DESPUÉS de globals.css y manda sobre él.
+
+   La idea: el contenido descansa sobre un fondo con luz, y lo que se usa para actuar (menú, barra, cuadro de escribir, diálogos,
+   botones) es una capa de vidrio que flota encima. Tres reglas:
+   1. Lo que flota sobre contenido que se mueve (.v-flota) desenfoca y dobla lo que tiene debajo. Las tarjetas de contenido NO desenfocan:
+      el fondo ya es liso, así que basta su transparencia y no cuestan nada al desplazarse.
+   2. Las formas son concéntricas: el radio de adentro es el de afuera menos el margen. Los controles son cápsulas.
+   3. El color sigue siendo escaso: índigo para actuar, luz cálida para lo encendido, rojo para el peligro. El vidrio no se tiñe por gusto.
+   Con «reducir transparencia» o «más contraste», todo pasa a superficies firmes (al final del archivo).
+   ════════════════════════════════════════════════════════════════════ */
+:root {
+  --v-base: #070C19;
+  --v-luces:
+    radial-gradient(58vmax 46vmax at 6% -10%, rgb(70 94 255 / .30), transparent 64%),
+    radial-gradient(48vmax 44vmax at 106% 8%, rgb(28 128 206 / .22), transparent 62%),
+    radial-gradient(54vmax 40vmax at 84% 114%, rgb(255 178 56 / .12), transparent 62%),
+    radial-gradient(46vmax 48vmax at -8% 106%, rgb(104 66 214 / .22), transparent 64%);
+  --v-capa: rgb(152 176 240 / .085);
+  --v-capa-alta: rgb(152 176 240 / .14);
+  --v-hueco: rgb(152 176 240 / .10);
+  --v-flota: rgb(22 32 60 / .56);
+  --v-firme: rgb(19 28 52 / .86);
+  --v-control: rgb(166 188 246 / .13);
+  --v-control-hi: rgb(166 188 246 / .21);
+  --v-elegido: rgb(178 198 250 / .20);
+  --v-filo: inset 0 1px 0 rgb(255 255 255 / .20), inset 0 0 0 1px rgb(255 255 255 / .075), inset 0 -1px 0 rgb(255 255 255 / .05);
+  --v-filo-suave: inset 0 1px 0 rgb(255 255 255 / .10), inset 0 0 0 1px rgb(255 255 255 / .06);
+  --v-sombra: 0 22px 50px -20px rgb(0 0 0 / .66), 0 3px 10px rgb(0 0 0 / .20);
+  --v-sombra-suave: 0 14px 34px -24px rgb(0 0 0 / .7);
+  --v-brillo: rgb(190 208 255 / .13);
+  --v-borroso: blur(20px) saturate(1.7);
+  --r-tarjeta: 24px; --r-flota: 28px; --r-dialogo: 32px;
+  --resorte: cubic-bezier(.32, 1.42, .5, 1);
+}
+:root[data-theme="light"] {
+  --v-base: #E9EEF9;
+  --v-luces:
+    radial-gradient(58vmax 46vmax at 4% -10%, rgb(108 130 255 / .30), transparent 64%),
+    radial-gradient(50vmax 46vmax at 106% 6%, rgb(92 190 255 / .30), transparent 62%),
+    radial-gradient(54vmax 42vmax at 88% 114%, rgb(255 196 92 / .30), transparent 62%),
+    radial-gradient(48vmax 50vmax at -8% 106%, rgb(176 150 255 / .26), transparent 64%);
+  --v-capa: rgb(255 255 255 / .62);
+  --v-capa-alta: rgb(255 255 255 / .82);
+  --v-hueco: rgb(20 34 80 / .055);
+  --v-flota: rgb(255 255 255 / .60);
+  --v-firme: rgb(250 252 255 / .88);
+  --v-control: rgb(255 255 255 / .66);
+  --v-control-hi: rgb(255 255 255 / .92);
+  --v-elegido: rgb(255 255 255 / .90);
+  --v-filo: inset 0 1px 0 rgb(255 255 255), inset 0 0 0 1px rgb(255 255 255 / .62), 0 0 0 1px rgb(20 34 80 / .06);
+  --v-filo-suave: inset 0 1px 0 rgb(255 255 255 / .95), inset 0 0 0 1px rgb(255 255 255 / .55), 0 0 0 1px rgb(20 34 80 / .045);
+  --v-sombra: 0 24px 54px -24px rgb(24 40 96 / .34), 0 3px 12px rgb(24 40 96 / .07);
+  --v-sombra-suave: 0 16px 36px -28px rgb(24 40 96 / .34), 0 1px 3px rgb(24 40 96 / .04);
+  --v-brillo: rgb(255 255 255 / .85);
+}
+
+/* — superficies de la app: translúcidas. Los textos secundarios suben de contraste porque ahora el fondo tiene color — */
+@supports selector(:has(*)) {
+  :root[data-paleta="calma"]:not([data-theme="light"]):has([data-shell="app"]) {
+    --surface-0: rgb(4 8 20 / .30); --surface-1: var(--v-capa); --surface-2: rgb(152 176 240 / .10); --surface-3: rgb(152 176 240 / .17); --surface-4: rgb(152 176 240 / .27); --surface-5: rgb(152 176 240 / .40);
+    --ink-3: #A6B2CF; --ink-4: #9CA9C8; --hl: rgb(152 176 240 / .12); --surface-rgb: 12 19 38;
+    --scrim: rgb(3 6 16 / .52); --shadow-pop: var(--v-filo), var(--v-sombra); --sh-1: var(--v-filo-suave); --sh-2: var(--v-filo-suave), var(--v-sombra-suave);
+  }
+  :root[data-paleta="calma"][data-theme="light"]:has([data-shell="app"]) {
+    --surface-0: rgb(20 34 80 / .035); --surface-1: var(--v-capa); --surface-2: rgb(20 34 80 / .055); --surface-3: rgb(20 34 80 / .095); --surface-4: rgb(20 34 80 / .17); --surface-5: rgb(20 34 80 / .28);
+    --ink-3: #45506B; --ink-4: #4E5974; --hl: rgb(20 34 80 / .05); --surface-rgb: 240 244 252;
+    --scrim: rgb(24 36 78 / .26); --shadow-pop: var(--v-filo), var(--v-sombra); --sh-1: var(--v-filo-suave); --sh-2: var(--v-filo-suave), var(--v-sombra-suave);
+  }
+  body:has([data-shell="app"]) { background: var(--v-base); }
+  body:has([data-shell="app"])::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--v-luces); pointer-events: none; }
+}
+:root[data-paleta] :is([data-shell="app"], .k-app) { background: transparent; }
+
+/* ── los dos materiales ───────────────────────────────────────────── */
+.v-flota { background: var(--v-flota); box-shadow: var(--v-filo), var(--v-sombra); -webkit-backdrop-filter: var(--v-borroso); backdrop-filter: var(--v-borroso); }
+:root[data-paleta] :is(.k-menu, .k-modal, .busc, .guias, .k-aviso.entra, .k-avisos > *, .sop, .re-rep, .ai-dialogo) {
+  background: var(--v-firme); border: 0; box-shadow: var(--v-filo), var(--v-sombra); -webkit-backdrop-filter: blur(28px) saturate(1.8); backdrop-filter: blur(28px) saturate(1.8);
+}
+:root[data-paleta] :is(.k-panel, .k-kpi, .k-cubo, .k-acceso, .k-agente, .k-tabla, .k-plan, .k-gen, .k-grupo-campos, .k-vacio, .ini-prop, .ini-tira, .ini-mpie, .ini-hero, .ini-sug, .asis-ag, .gen-bloque, .bit-fila, .bit-mesg, .bit-plegable,
+  .pq-item, .as-item, .as-ok, .ce-item, .ce-ok, .co-cuota, .co-dest, .co-ia, .co-env > li, .ca-acc, .pr-grupo, .pr-mov, .pr-lista, .k-arch, .k-ob, .k-opfila) {
+  background-color: var(--v-capa); border-color: transparent; border-radius: var(--r-tarjeta); box-shadow: var(--v-filo-suave), var(--v-sombra-suave);
+}
+:root[data-paleta] :is(.k-arch, .k-ob, .k-opfila, .bit-fila, .bit-plegable, .ca-acc) { border-radius: 18px; }
+:root[data-paleta] :is(.k-panel, .k-tabla, .gen-bloque, .pr-grupo, .co-dest) :is(.k-arch, .k-ob, .k-opfila, .bit-fila, .k-panel) { box-shadow: none; background-color: var(--v-hueco); }
+:root[data-paleta] :is(.k-vacio, .k-zona) { border: 1.5px dashed rgb(var(--veil-rgb) / .2); box-shadow: none; }
+:root[data-paleta] .k-zona { border-radius: var(--r-tarjeta); background: var(--v-capa); }
+/* El brillo que sigue al cursor (LuzDelCursor pone --lx y --ly). */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root[data-paleta] :is(.v-luz, .k-acceso, .k-kpi, .k-agente, .k-cubo, .k-plan:not(.k-neg), .asis-ag, .ini-prop, .pedir):hover {
+    background-image: radial-gradient(260px circle at var(--lx, 50%) var(--ly, 0px), var(--v-brillo), transparent 72%);
+  }
+}
+
+/* ── botones: cápsulas ────────────────────────────────────────────── */
+:root[data-paleta] :is(.k-btn, .k-btn.k-40, .k-btn.k-56, .k-bt, .k-lote .bl, .k-lote .quitar, .k-ob > .acc, .k-agente .ir, .k-salir, .k-plegar, .k-tema-ciclo, .k-ver, .k-pag > *, .k-sug) { border-radius: 999px; }
+:root[data-paleta] :is(.k-ic, .k-ic.k-40) { border-radius: 50%; }
+:root[data-paleta] .k-btn { min-height: 44px; padding: 0 19px; }
+:root[data-paleta] .k-btn.k-40 { min-height: 38px; padding: 0 15px; }
+:root[data-paleta] .k-btn:not(.k-sec, .k-fan, .k-pel):not(:disabled, [aria-disabled="true"]), :root[data-paleta] .k-agente .ir {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 88%, #fff), var(--accent) 62%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .42), inset 0 0 0 1px rgb(255 255 255 / .10), 0 10px 22px -12px rgb(var(--accent-rgb) / .9);
+}
+:root[data-paleta] :is(.k-btn.k-sec, .k-bt, .k-ic, .k-lote .bl, .k-ob > .acc):not(:disabled, [aria-disabled="true"]) { background: var(--v-control); border-color: transparent; box-shadow: var(--v-filo), 0 6px 14px -10px rgb(10 20 60 / .45); }
+:root[data-paleta] :is(.k-btn.k-sec, .k-bt, .k-ic, .k-lote .bl, .k-ob > .acc):not(:disabled, [aria-disabled="true"]):hover { background: var(--v-control-hi); border-color: transparent; }
+:root[data-paleta] .k-ic.k-sin, :root[data-paleta] .k-ic.sin-borde { box-shadow: none; background: transparent; }
+:root[data-paleta] .k-btn.k-pel.k-lleno { box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 10px 22px -12px rgb(var(--danger-rgb) / .8); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-paleta] :is(.k-btn, .k-bt, .k-ic, .k-ob > .acc) { transition: background-color .16s, box-shadow .2s, filter .16s, transform .32s var(--resorte); }
+  :root[data-paleta] :is(.k-btn, .k-bt, .k-ic, .k-ob > .acc):active:not(:disabled) { transform: scale(.955); transition-duration: .08s; }
+}
+
+/* ── campos ───────────────────────────────────────────────────────── */
+:root[data-paleta] .k-in { min-height: 46px; border-radius: 15px; border-color: rgb(var(--veil-rgb) / .24); background-color: var(--v-capa); }
+:root[data-paleta] textarea.k-in { border-radius: 18px; }
+:root[data-paleta] .k-campo { min-height: 46px; border-radius: 999px; border-color: rgb(var(--veil-rgb) / .20); background: var(--v-capa); }
+:root[data-paleta] select.k-in option, :root[data-paleta] select option { background: Canvas; color: CanvasText; }
+
+/* ── pestañas y segmentos: una pista de vidrio y una pieza encima ─── */
+:root[data-paleta] :is(.k-seg, .k-pest, .k-tema) { padding: 4px; border: 0; border-radius: 999px; background: var(--v-hueco); box-shadow: inset 0 1px 2px rgb(10 20 60 / .10); }
+:root[data-paleta] :is(.k-seg, .k-pest) > :is(button, a), :root[data-paleta] .k-tema button { border-radius: 999px; }
+:root[data-paleta] :is(.k-seg, .k-pest) > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]), :root[data-paleta] .k-tema button:is([aria-pressed="true"], [aria-checked="true"]) {
+  color: var(--ink); background: var(--v-elegido); box-shadow: var(--v-filo), 0 6px 14px -9px rgb(10 20 60 / .5);
+}
+:root[data-paleta] .k-cornisa { border: 0; background: transparent; }
+:root[data-paleta] .k-cornisa > button { border-radius: 999px; background: var(--v-control); box-shadow: var(--v-filo-suave); }
+:root[data-paleta] .k-cornisa > button[aria-pressed="true"] { background: rgb(var(--accent-rgb) / .16); box-shadow: inset 0 0 0 1.5px rgb(var(--accent-rgb) / .55); }
+:root[data-paleta] :is(.k-estado:not(.neutro), .k-cat, .k-tipo, .k-bdg) { border-radius: 999px; }
+:root[data-paleta] .k-estado:not(.neutro) { padding: 4px 11px 4px 9px; }
+
+/* ── menú lateral: una lámina suelta, no una pared ────────────────── */
+:root[data-paleta] .k-col-indice { background: transparent; border: 0; }
+:root[data-paleta] .k-indice { background: var(--v-flota); box-shadow: var(--v-filo), var(--v-sombra); }
+@media (min-width: 861px) {
+  :root[data-paleta]:has([data-shell="app"]) { --nav-w: 288px; }
+  :root[data-paleta] .k-col-indice > .k-indice { top: 12px; height: calc(100dvh - 24px - var(--demo-banner-h, 0px)); margin: 12px 0 12px 12px; border-radius: var(--r-flota); overflow: hidden; }
+}
+:root[data-paleta] .k-indice-pie { border-top-color: rgb(var(--veil-rgb) / .08); }
+:root[data-paleta] .k-it { min-height: 40px; border-radius: 14px; color: var(--ink-2); font-size: 15.5px; }
+:root[data-paleta] .k-it:hover { background: var(--v-hueco); color: var(--ink); }
+:root[data-paleta] .k-it .k-tile { border-radius: 9px; }
+:root[data-paleta] .k-it[aria-current="page"] { color: var(--ink); background: var(--v-elegido); box-shadow: var(--v-filo), 0 8px 18px -13px rgb(10 20 60 / .6); font-weight: 650; }
+:root[data-paleta] .k-it[aria-current="page"] .k-tile { background: linear-gradient(180deg, #FFD66B, #FFC02E); color: var(--on-luz); box-shadow: inset 0 1px 0 rgb(255 255 255 / .7), 0 3px 10px -3px rgb(255 178 30 / .8); }
+:root[data-paleta] .k-it[aria-current="page"] .k-tile > svg { width: 17px; height: 17px; stroke-width: 2.2; }
+:root[data-paleta] .k-it .c { border-radius: 999px; padding: 4px 9px; font-weight: 650; }
+:root[data-paleta] .k-it .c.tot { background: transparent; color: var(--ink-3); padding-right: 2px; }
+:root[data-paleta] .k-it .c.pend { background: rgb(var(--luz-rgb) / .24); color: var(--luz-text); box-shadow: none; }
+:root[data-paleta] .k-it .c.alerta { background: #D93A40; color: #fff; }
+:root[data-paleta] .k-it[aria-current="page"] .c.tot { background: transparent; }
+:root[data-paleta] .k-yo-a { width: 38px; height: 38px; border-radius: 50%; color: var(--ink); background: var(--v-elegido); box-shadow: var(--v-filo); }
+:root[data-paleta] .k-grupo-h { color: var(--ink-3); }
+
+/* ── barra superior: sin fondo; el contenido se desvanece debajo ──── */
+:root[data-paleta] .k-cab, :root[data-paleta] .k-cab:not([data-sin-titulo], [data-migas]) { isolation: isolate; border: 0; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
+:root[data-paleta] .k-cab > * { pointer-events: auto; }
+:root[data-paleta] .k-cab::before { content: ""; position: absolute; inset: 0 0 -22px; z-index: -1; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(#000 38%, transparent); mask-image: linear-gradient(#000 38%, transparent); }
+:root[data-paleta] .k-cab-ruta .miga { border-radius: 999px; padding: 6px 12px; color: var(--ink-2); background: var(--v-control); box-shadow: var(--v-filo-suave); }
+
+/* ── dock del teléfono: una cápsula ───────────────────────────────── */
+@media (max-width: 860px) {
+  :root[data-paleta] .k-dock { bottom: calc(10px + env(safe-area-inset-bottom)); margin: 12px 12px calc(10px + env(safe-area-inset-bottom)); padding: 6px; border: 0; border-radius: 30px; background: var(--v-flota); box-shadow: var(--v-filo), var(--v-sombra);
+    -webkit-backdrop-filter: var(--v-borroso); backdrop-filter: var(--v-borroso); }
+  :root[data-paleta] .k-dock > * { min-height: 54px; border-radius: 24px; font-size: 12.5px; }
+  :root[data-paleta] .k-dock > * > .ico { --t: 28px; background: transparent; box-shadow: none; color: var(--ink-2); }
+  :root[data-paleta] .k-dock > :is([aria-current="page"], [aria-expanded="true"]) { background: var(--v-elegido); box-shadow: var(--v-filo); }
+  :root[data-paleta] .k-dock > :is([aria-current="page"], [aria-expanded="true"]) > .ico { background: linear-gradient(180deg, #FFD66B, #FFC02E); color: var(--on-luz); }
+  :root[data-paleta] .k-indice { background: var(--v-firme); -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8); }
+  :root[data-paleta] .k-it { min-height: 52px; }
+  :root[data-paleta] :is(.k-modal, .k-panel, .k-kpi, .k-tabla, .k-plan, .gen-bloque, .ini-prop, .pr-grupo, .pr-lista, .k-agente, .k-cubo, .k-gen, .k-vacio) { border-radius: 22px; }
+}
+
+/* ── diálogos, menús y avisos ─────────────────────────────────────── */
+:root[data-paleta] .k-scrim { -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
+:root[data-paleta] :is(.busc, .guias)::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
+:root[data-paleta] .k-modal { border-radius: var(--r-dialogo); padding: 28px 28px 24px; }
+:root[data-paleta] :is(.busc, .guias) { border-radius: var(--r-flota); }
+:root[data-paleta] .k-menu { padding: 7px; border-radius: 22px; }
+:root[data-paleta] .k-menu > :is(button, a) { border-radius: 15px; }
+:root[data-paleta] .k-avisos > * { border-radius: 22px; }
+:root[data-paleta] .k-aviso { border-radius: 18px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-paleta] .k-menu { animation: v-brota .26s var(--resorte) both; transform-origin: calc(100% - 28px) -6px; }
+  :root[data-paleta] :is(.k-modal, .busc[open], .guias[open]) { animation: v-aparece .32s var(--resorte) both; }
+}
+@keyframes v-brota { from { opacity: 0; transform: scale(.86); } }
+@keyframes v-aparece { from { opacity: 0; transform: translateY(10px) scale(.965); } }
+
+/* ── tablas y otros interiores ────────────────────────────────────── */
+:root[data-paleta] .k-tr:not(.th):hover { border-radius: 14px; }
+:root[data-paleta] .k-tile { border-radius: min(calc(var(--t) * .34), 14px); }
+:root[data-paleta] .k-sg.k-tile, :root:not([data-theme="light"])[data-paleta] .k-sg.k-tile { border-radius: 32%; background: linear-gradient(160deg, #1F3160, #0C1428 72%); color: var(--luz); box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), inset 0 0 0 1px rgb(255 255 255 / .10), 0 6px 14px -8px rgb(8 16 48 / .8); }
+:root[data-paleta] :is(.k-neg, .k-lote, .k-paso[aria-current="step"], .k-plan.k-neg) { background: linear-gradient(170deg, #1B2B57, #0C1428 78%); border: 0; box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), var(--v-sombra); }
+:root[data-paleta] .k-fach { border-radius: 16px; background: linear-gradient(170deg, #1A2950, #0C1428 70%); box-shadow: inset 0 1px 0 rgb(255 255 255 / .16); }
+:root[data-paleta] .k-fach-fila i { border-radius: 4px; }
+:root[data-paleta] .k-fach-fila i[data-luz="encendida"] { box-shadow: 0 0 10px -1px rgb(var(--luz-rgb) / .75); }
+:root[data-paleta] .pedir { border: 0; border-radius: var(--r-flota); padding: 18px 14px 13px 22px; background-color: var(--v-capa-alta); box-shadow: var(--v-filo), var(--v-sombra); }
+:root[data-paleta] .pedir:focus-within { box-shadow: var(--v-filo), 0 0 0 3px rgb(var(--accent-rgb) / .30), var(--v-sombra); }
+:root[data-paleta] :is(.pedir-quien, .pedir-sug button) { border-radius: 999px; }
+:root[data-paleta] .pedir-quien { background: var(--v-hueco); padding: 0 14px 0 10px; }
+:root[data-paleta] .pedir-sug button { border-color: transparent; background: var(--v-control); box-shadow: var(--v-filo-suave); color: var(--ink); }
+:root[data-paleta] .pedir-sug button:hover { background: var(--v-control-hi); }
+:root[data-paleta] .pedir-ir { border-radius: 50%; }
+:root[data-paleta] .pedir-ir:not(:disabled) { background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 86%, #fff), var(--accent)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .45), 0 8px 18px -8px rgb(var(--accent-rgb) / .9); }
+:root[data-paleta] .tk-respuesta { background: transparent; box-shadow: none; }
+
+/* ── quien pide menos transparencia o más contraste recibe superficies firmes ── */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root { --v-luces: none; --v-capa: #131D36; --v-capa-alta: #17223F; --v-flota: #131D36; --v-firme: #131D36; --v-control: #22315A; --v-control-hi: #2C3E70; --v-elegido: #2C3E70; --v-borroso: none; }
+  :root[data-theme="light"] { --v-capa: #fff; --v-capa-alta: #fff; --v-flota: #fff; --v-firme: #fff; --v-control: #fff; --v-control-hi: #EEF2FB; --v-elegido: #fff; }
+  .v-flota, :root[data-paleta] :is(.k-dock, .k-menu, .k-modal, .busc, .guias, .k-avisos > *) { -webkit-backdrop-filter: none; backdrop-filter: none; outline: 1px solid rgb(var(--veil-rgb) / .4); }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --v-flota: rgb(19 28 52 / .96); --v-firme: rgb(19 28 52 / .98); }
+  :root[data-theme="light"] { --v-flota: rgb(248 250 255 / .96); --v-firme: rgb(250 252 255 / .98); }
+}

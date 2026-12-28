@@ -9,6 +9,7 @@ import { DemoBanner } from "@/components/dashboard/DemoBanner";
 import { RenewalBanner } from "@/components/dashboard/RenewalBanner";
 import { AvisoLegal } from "@/components/dashboard/AvisoLegal";
 import { AvisoDeGrabacion } from "@/components/reuniones/AvisoDeGrabacion";
+import { LuzDelCursor } from "@/components/kit/Vidrio";
 import { Dock, MODULOS, RegionAvisos, type ClaveModulo, type DestinoDock } from "@/components/kit";
 import { useState, useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
@@ -71,6 +72,7 @@ export default function DashboardLayout({
     <SessionProvider>
       {/* data-shell="app" activa los tokens «Guía» (globals.css, :root:has(…)). */}
       <div data-shell="app" className="bg-background text-foreground">
+        <LuzDelCursor />
         <DemoBanner />
         {/* El armazón arranca DEBAJO del banner de demo: medir la ventana entera
             (100dvh) hacía que la página midiera 100dvh + el banner y apareciera
@@ -84,7 +86,7 @@ export default function DashboardLayout({
             onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
             datos={datos}
           />
-          <div ref={principalRef} id="k-principal" className="k-principal flex flex-col">
+          <div ref={principalRef} id="k-principal" className="k-principal flex flex-col" data-chat={enChatDeAgente || undefined}>
             <RenewalBanner />
             <AvisoLegal />
             <AvisoDeGrabacion />
@@ -92,7 +94,8 @@ export default function DashboardLayout({
                 crear un contenedor de scroll, así la cabecera sticky sigue pegándose. */}
             <main className="flex-1 min-w-0 overflow-x-clip">{children}</main>
             {/* Dock móvil (≤ 860 px): sustituye al menú hamburguesa; «Menú» abre el menú como diálogo. */}
-            <Dock
+            {/* En el chat no va: la conversación usa toda la pantalla y tiene su propio «volver». */}
+            {!enChatDeAgente && <Dock
               alAbrirIndice={abrirIndice}
               indiceAbierto={sidebarOpen}
               destinos={[
@@ -107,7 +110,7 @@ export default function DashboardLayout({
                 }),
                 destino("asistente", "Asistente"),
               ]}
-            />
+            />}
             {/* Panel del chat de soporte: se abre desde «Ayuda y soporte» en el menú (sin
                 botón flotante). En el chat de un agente no se monta: dos chats a la
                 vez confunden. Va dentro de la columna principal para quedar inerte

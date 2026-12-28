@@ -1,7 +1,7 @@
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   MAX_IMAGE_BYTES,
@@ -28,6 +28,7 @@ import { modulosDeLaCuenta } from "@/lib/modulos-acceso";
 import { parseAttachments, seTranscribe, type ParsedAttachment } from "@/lib/parse-attachment";
 import { rateLimit } from "@/lib/rate-limit";
 import { MENSAJE_BLOB_AJENO, primerBlobAjeno } from "@/lib/blob-owner";
+import { renovarEnlace } from "@/lib/agent-file-token";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -48,11 +49,27 @@ const MAX_HERRAMIENTAS_POR_VUELTA = 4;
 const MAX_ARCHIVOS_POR_MENSAJE = 2;
 const MAX_ARCHIVOS_POR_DIA = 25;
 
+/** Lo que se le recuerda de una conversación: caracteres de texto y, aparte, de documentos que la persona adjuntó antes. */
+const HISTORY_MAX_MESSAGES = 50;
+const HISTORY_CHAR_BUDGET = 40_000;
+const DOCUMENTOS_CHAR_BUDGET = 24_000;
+/** Un mensaje de la persona va entero (el tope de envío ya lo acota); una respuesta muy larga del agente se recorta. */
+const TOPE_POR_MENSAJE = { user: MAX_CARACTERES_DE_MENSAJE, assistant: 6_000 } as const;
+const MARCA_DETENIDA = "\n\n*Respuesta detenida.*";
+
 type ContentBlock =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; cache_control?: { type: "ephemeral" } }
   | { type: "image"; source: { type: "base64"; media_type: ImageMediaType; data: string } };
 
+/** Un adjunto tal como se guarda con el mensaje. `texto` es lo que se leyó de él: así el agente lo recuerda en los turnos siguientes. */
+type AdjuntoGuardado = { name: string; url: string; type: string; size: number; generado?: boolean; texto?: string };
+const adjuntosDe = (v: unknown): AdjuntoGuardado[] => (Array.isArray(v) ? (v as AdjuntoGuardado[]).filter((a) => a && typeof a.url === "string") : []);
 
+/** Lo que ve el navegador: sin el texto extraído (puede pesar mucho) y con el enlace de descarga al día. */
+const adjuntosParaLaPantalla = (v: unknown, userId: string) => {
+  const lista = adjuntosDe(v);
+  return lista.length === 0 ? null : lista.map(({ texto: _texto, ...a }) => (a.generado ? { ...a, url: renovarEnlace(a.url, userId) } : a));
+};
 
 export async function GET(
   req: NextRequest,
@@ -91,14 +108,18 @@ export async function GET(
 
       // El foco guardado es un extra: si esa tabla no está, el chat se abre igual.
       const foco = await db.agentChatFocus.findFirst({ where: { chatId, userId: session.user.id }, select: { propertyId: true } }).catch(() => null);
-      return NextResponse.json({ messages, propertyId: foco?.propertyId ?? null });
+      return NextResponse.json({
+        messages: messages.map((m) => ({ ...m, attachments: adjuntosParaLaPantalla(m.attachments, session.user.id) })),
+        propertyId: foco?.propertyId ?? null,
+      });
     } catch (err) {
+      // Una conversación que no se pudo leer NO es una conversación vacía: se dice, para poder reintentar.
       console.error("[api/agents/chat] GET db error:", err);
-      return NextResponse.json({ messages: [] });
+      return NextResponse.json({ error: "No pudimos abrir la conversación. Intenta de nuevo." }, { status: 503 });
     }
   } catch (error) {
     console.error("[api/agents/chat] GET error:", error);
-    return NextResponse.json({ messages: [] });
+    return NextResponse.json({ error: "No pudimos abrir la conversación. Intenta de nuevo." }, { status: 500 });
   }
 }
 
@@ -184,12 +205,16 @@ export async function POST(
 
     step = "parse-body";
     const body = await req.json();
-    const { chatId: existingChatId, message, attachments: adjuntosCrudos, history: demoHistory, propertyId: propiedadPedida } = body as {
+    const { chatId: existingChatId, message, attachments: adjuntosCrudos, history: demoHistory, propertyId: propiedadPedida, reemplazarDesde, nuevoChatId } = body as {
       chatId?: string;
       /** La copropiedad en foco de la conversación (si no viene, se usa la guardada en el chat, o la única que tenga). */
       propertyId?: string;
       message: string;
       attachments?: { name: string; url: string; type: string; size: number }[];
+      /** Identificador que el navegador ya le puso a una conversación nueva (para tener su dirección desde el primer instante). */
+      nuevoChatId?: string;
+      /** Repetir o editar: el mensaje de la persona que se cambia. Él y todo lo que siguió se quitan de la conversación. */
+      reemplazarDesde?: string;
       /** Solo en demo: el hilo lo guarda el navegador, no la base de datos. */
       history?: { role: string; content: string }[];
     };
@@ -214,6 +239,19 @@ export async function POST(
       return NextResponse.json({ error: MENSAJE_BLOB_AJENO }, { status: 403 });
     }
 
+    // Repetir o editar un mensaje: se busca antes de los topes, porque lo que ya se leyó de sus adjuntos no se vuelve a leer ni a cobrar.
+    let reemplazado: { id: string; createdAt: Date; attachments: unknown } | null = null;
+    if (!IS_DEMO && typeof reemplazarDesde === "string" && reemplazarDesde && existingChatId) {
+      reemplazado = await db.agentMessage.findFirst({
+        where: { id: reemplazarDesde, chatId: existingChatId, role: "user", chat: { userId: session.user.id, agentId } },
+        select: { id: true, createdAt: true, attachments: true },
+      });
+      if (!reemplazado) {
+        return NextResponse.json({ error: "Ese mensaje ya no está en la conversación. Recarga la página." }, { status: 409 });
+      }
+    }
+    const textoYaLeido = new Map(adjuntosDe(reemplazado?.attachments).filter((a) => a.texto).map((a) => [a.url, a.texto as string]));
+
     step = "check-api-key";
     if (!process.env.ANTHROPIC_API_KEY) {
       console.error("[api/agents/chat] ANTHROPIC_API_KEY is not set");
@@ -228,7 +266,7 @@ export async function POST(
     // Uses UsageRecord where type="transcription", tokens=seconds.
     step = "transcription-limits";
     // Los que se van a transcribir de verdad: mismo criterio que el parser (tipo detectado y tope de 10 MB).
-    const allAudioAtts = (reqAttachments || []).filter((a) => seTranscribe(a));
+    const allAudioAtts = (reqAttachments || []).filter((a) => seTranscribe(a) && !textoYaLeido.has(a.url));
     let estimatedMinutesForThisRequest = 0;
     if (!isBeta && allAudioAtts.length > 0) {
       // Conservative estimate: 1 MB ~ 1 minute for typical compressed voice audio.
@@ -312,9 +350,13 @@ export async function POST(
         }
       }
       if (!IS_DEMO && !chatId) {
+        const idPropuesto = typeof nuevoChatId === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(nuevoChatId) ? nuevoChatId : undefined;
+        if (idPropuesto && (await db.agentChat.findFirst({ where: { id: idPropuesto }, select: { id: true } }).catch(() => null))) {
+          return NextResponse.json({ error: "Esa conversación ya empezó. Recarga la página para seguirla." }, { status: 409 });
+        }
         try {
           const chat = await db.agentChat.create({
-            data: { userId, agentId, title: "Nuevo chat" },
+            data: { id: idPropuesto, userId, agentId, title: "Nuevo chat" },
           });
           chatId = chat.id;
           isNewChat = true;
@@ -323,7 +365,7 @@ export async function POST(
             console.warn("[api/agents/chat] tables missing, running auto-migration");
             await ensureAgentTables();
             const chat = await db.agentChat.create({
-              data: { userId, agentId, title: "Nuevo chat" },
+              data: { id: idPropuesto, userId, agentId, title: "Nuevo chat" },
             });
             chatId = chat.id;
             isNewChat = true;
@@ -357,8 +399,16 @@ export async function POST(
 
     // ── Save user message ───────────────────────────────────────────────────
     step = "save-user-message";
+    let mensajeId: string | undefined;
     if (!IS_DEMO) try {
-      await db.agentMessage.create({
+      if (reemplazado) {
+        // Las propuestas de lo que se descarta tampoco pueden quedar a un clic de aprobarse: al repetir, el agente las propone otra vez.
+        await db.agentAction
+          .updateMany({ where: { chatId: chatId!, userId, status: "pendiente", createdAt: { gte: reemplazado.createdAt } }, data: { status: "rechazada", decidedAt: new Date() } })
+          .catch(() => {});
+        await db.agentMessage.deleteMany({ where: { chatId: chatId!, createdAt: { gte: reemplazado.createdAt } } });
+      }
+      const guardado = await db.agentMessage.create({
         data: {
           chatId: chatId!,
           role: "user",
@@ -367,6 +417,9 @@ export async function POST(
             reqAttachments && reqAttachments.length > 0 ? reqAttachments : undefined,
         },
       });
+      mensajeId = guardado?.id;
+      // Seguir una conversación vieja la trae de vuelta arriba en la lista (los mensajes no tocan la fila del chat por su cuenta).
+      if (!isNewChat) await db.agentChat.update({ where: { id: chatId! }, data: { updatedAt: new Date() } }).catch(() => {});
     } catch (err) {
       console.error("[api/agents/chat] save user message failed:", err);
       return NextResponse.json(
@@ -452,10 +505,6 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
     // newest backward, and truncates very long individual messages. This keeps
     // costs bounded for long conversations and prevents context-window blowup.
     step = "load-messages";
-    const HISTORY_MAX_MESSAGES = 50;
-    const HISTORY_CHAR_BUDGET = 40_000;
-    const PER_MESSAGE_CAP = 4_000;
-
     let recentMessages: { role: string; content: string; attachments: unknown }[] = [];
     let totalMessageCount = 0;
     let droppedOlderCount = 0;
@@ -466,7 +515,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
       // infle el contexto y el costo.
       const { sanitizeDemoHistory } = await import("@/lib/demo-history");
       recentMessages = sanitizeDemoHistory(demoHistory, message, {
-        perMessageCap: PER_MESSAGE_CAP,
+        perMessageCap: TOPE_POR_MENSAJE.assistant,
         currentAttachments: reqAttachments ?? null,
       });
       totalMessageCount = recentMessages.length;
@@ -484,10 +533,9 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
       let totalChars = 0;
       for (const m of desc) {
         let content = m.content || "";
-        if (content.length > PER_MESSAGE_CAP) {
-          content =
-            content.slice(0, PER_MESSAGE_CAP) +
-            `\n\n[...mensaje truncado: ${content.length - PER_MESSAGE_CAP} caracteres omitidos]`;
+        const tope = m.role === "user" ? TOPE_POR_MENSAJE.user : TOPE_POR_MENSAJE.assistant;
+        if (content.length > tope) {
+          content = content.slice(0, tope) + `\n\n[...mensaje truncado: ${content.length - tope} caracteres omitidos]`;
         }
         if (totalChars + content.length > HISTORY_CHAR_BUDGET && kept.length >= 4) break;
         kept.unshift({ role: m.role, content, attachments: m.attachments });
@@ -521,20 +569,28 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
     // Parse documents from the current message (extract text from PDFs, DOCX, XLSX, audio)
     step = "parse-current-attachments";
     let parsedCurrent: ParsedAttachment[] = [];
-    if (reqAttachments && reqAttachments.length > 0) {
+    const porLeer = (reqAttachments ?? []).filter((a) => !textoYaLeido.has(a.url));
+    if (porLeer.length > 0) {
       try {
         // Lo que se lea de los adjuntos (audios que se transcriben, imágenes que se describen) se carga a este chat. Los
         // audios se registran como «transcription», que es lo que cuentan los cupos de minutos.
         parsedCurrent = await conConsumo(
           { userId, ref: chatId ? { tipo: "chat", id: chatId } : undefined, tipos: { audio: TIPOS.audioEnAgente, imagen: TIPOS.agenteLectura } },
           // Con el dueño, la lectura vuelve a comprobar que cada adjunto es de esta persona (la validación de arriba ya lo hizo).
-          () => parseAttachments(reqAttachments, { userId }),
+          () => parseAttachments(porLeer, { userId }),
         );
       } catch (err) {
         console.error("[api/agents/chat] parseAttachments failed:", err);
       }
     }
-    const parsedByUrl = new Map(parsedCurrent.map((p) => [p.url, p]));
+    const parsedByUrl = new Map<string, { text: string }>([...textoYaLeido].map(([url, text]) => [url, { text }]));
+    for (const p of parsedCurrent) parsedByUrl.set(p.url, p);
+    // Lo leído se guarda con el mensaje. Antes solo existía en este turno: a la segunda pregunta sobre un contrato, el agente ya no lo
+    // tenía («[Archivo adjunto: contrato.pdf]») y había que volver a subirlo, gastando otra vez los minutos si era un audio.
+    if (!IS_DEMO && mensajeId && reqAttachments && parsedByUrl.size > 0) {
+      const conTexto = reqAttachments.map((a) => ({ ...a, ...(parsedByUrl.get(a.url)?.text ? { texto: parsedByUrl.get(a.url)!.text } : {}) }));
+      await db.agentMessage.update({ where: { id: mensajeId }, data: { attachments: conTexto } }).catch((err: unknown) => console.error("[api/agents/chat] no se guardó el texto de los adjuntos:", err));
+    }
 
     // ── Imágenes del turno actual ────────────────────────────────────────
     // Se descargan aquí y viajan en base64. Antes se mandaba `source: {type:
@@ -582,13 +638,20 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
     // estimaba por el tamaño: 1 MB ≈ 1 minuto).
 
     step = "build-anthropic-messages";
+    // Documentos de turnos anteriores que caben en la memoria de la conversación: del más reciente al más viejo, enteros o nada.
+    const recordados = new Set<string>();
+    let espacio = DOCUMENTOS_CHAR_BUDGET;
+    for (const m of [...recentMessages.slice(0, -1)].reverse()) {
+      for (const a of adjuntosDe(m.attachments)) {
+        if (!a.texto || recordados.has(a.url) || a.texto.length > espacio) continue;
+        espacio -= a.texto.length;
+        recordados.add(a.url);
+      }
+    }
     const anthropicMessages = recentMessages.map((m, idx) => {
-      const atts = m.attachments as
-        | { name: string; url: string; type: string; size: number }[]
-        | null
-        | undefined;
-      const imageAtts = Array.isArray(atts) ? atts.filter((a) => a.type?.startsWith("image/")) : [];
-      const docAtts = Array.isArray(atts) ? atts.filter((a) => !a.type?.startsWith("image/")) : [];
+      const atts = adjuntosDe(m.attachments);
+      const imageAtts = atts.filter((a) => a.type?.startsWith("image/"));
+      const docAtts = atts.filter((a) => !a.type?.startsWith("image/"));
       const isLastUser = idx === recentMessages.length - 1 && m.role === "user";
 
       if (m.role === "user" && (imageAtts.length > 0 || docAtts.length > 0)) {
@@ -613,9 +676,9 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
         }
         if (docAtts.length > 0) {
           const docSections = docAtts.map((d) => {
-            const parsed = isLastUser ? parsedByUrl.get(d.url) : undefined;
-            if (parsed && parsed.text) {
-              return `=== Archivo adjunto: ${d.name} (${d.type}) ===\n${parsed.text}\n=== Fin del archivo ===`;
+            const texto = isLastUser ? parsedByUrl.get(d.url)?.text : recordados.has(d.url) ? d.texto : undefined;
+            if (texto) {
+              return `=== Archivo adjunto: ${d.name} (${d.type}) ===\n${texto}\n=== Fin del archivo ===`;
             }
             return `[Archivo adjunto: ${d.name} (${d.type})]`;
           });
@@ -631,6 +694,14 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
 
       return { role: m.role as "user" | "assistant", content: m.content };
     });
+    // Punto de caché al final de la conversación: el turno siguiente (y las vueltas con herramientas de este) leen lo anterior a una
+    // décima parte del precio, que es lo que hace asumible recordar los documentos.
+    const ultimo = anthropicMessages[anthropicMessages.length - 1];
+    if (ultimo) {
+      const bloques: ContentBlock[] = typeof ultimo.content === "string" ? [{ type: "text", text: ultimo.content }] : ultimo.content;
+      const final = bloques[bloques.length - 1];
+      if (final?.type === "text" && final.text) ultimo.content = [...bloques.slice(0, -1), { ...final, cache_control: { type: "ephemeral" } }];
+    }
 
     // ── Update chat title for new chats (before stream) ───────────────────
     step = "update-title";
@@ -653,8 +724,50 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
       const anthropic = new Anthropic();
       const encoder = new TextEncoder();
 
+      // «Detener», cerrar la pestaña o perder la conexión cortan la IA en el acto (no se sigue pagando) y guardan lo que alcanzó a
+      // escribir. `after` mantiene viva la función hasta que eso queda guardado, aunque ya no haya a quién responderle.
+      const cortar = new AbortController();
+      let terminar: () => void = () => {};
+      const terminado = new Promise<void>((ok) => { terminar = ok; });
+      try {
+        after(() => terminado);
+      } catch {
+        /* fuera de una petición de Next (pruebas): no hay función que mantener viva */
+      }
+      if (req.signal?.aborted) cortar.abort();
+      else req.signal?.addEventListener("abort", () => cortar.abort(), { once: true });
+
       const readable = new ReadableStream({
+        cancel() {
+          cortar.abort();
+        },
         async start(controller) {
+          /** Manda un evento si todavía hay quien escuche. Antes, escribir en un canal cerrado lanzaba y se perdía la respuesta entera. */
+          const emitir = (evento: string, datos: unknown) => {
+            if (cortar.signal.aborted) return;
+            try {
+              controller.enqueue(encoder.encode(`event: ${evento}\ndata: ${JSON.stringify(datos)}\n\n`));
+            } catch {
+              cortar.abort();
+            }
+          };
+          let fullReply = "";
+          let vueltaEnCurso: { mensaje: () => Anthropic.Message | undefined; desde: number } | null = null;
+          let respuestaId: string | undefined;
+          const archivosGenerados: { name: string; url: string; type: string; size: number; generado: true }[] = [];
+          let guardada = false;
+          const guardarRespuesta = async () => {
+            if (guardada || IS_DEMO || (!fullReply && archivosGenerados.length === 0)) return;
+            guardada = true;
+            try {
+              const fila = await db.agentMessage.create({
+                data: { chatId: chatId!, role: "assistant", content: fullReply, attachments: archivosGenerados.length > 0 ? archivosGenerados : undefined },
+              });
+              respuestaId = fila?.id;
+            } catch (err) {
+              console.error("[api/agents/chat] save assistant message failed:", err);
+            }
+          };
           // Lo que cuesta el mensaje: TODAS las vueltas (pedir un archivo y comentarlo son dos llamadas que se pagan). Vive fuera del
           // try para que, si una vuelta posterior falla, lo que ya se gastó igual quede registrado y cuente en el porcentaje de uso.
           let usoDelMensaje = TOKENS_VACIOS;
@@ -669,9 +782,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
             });
           };
           try {
-            controller.enqueue(
-              encoder.encode(`event: meta\ndata: ${JSON.stringify({ chatId, title })}\n\n`)
-            );
+            emitir("meta", { chatId, title, mensajeId });
 
             // Stable system prefix is marked cacheable (5-min ephemeral). The
             // volatile note (if any) is appended as a separate block AFTER the
@@ -703,15 +814,6 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
             // Conversación de trabajo: crece con lo que responde el modelo y con
             // los resultados de las herramientas, sin tocar el historial guardado.
             const mensajes: Anthropic.MessageParam[] = [...anthropicMessages];
-            const archivosGenerados: {
-              name: string;
-              url: string;
-              type: string;
-              size: number;
-              generado: true;
-            }[] = [];
-
-            let fullReply = "";
             let stream!: ReturnType<typeof anthropic.messages.stream>;
             // El modelo y el esfuerzo del chat salen de lib/ia/modelos.ts (Haiku 5.5 por defecto).
             const configChat = configDeFuncion(TIPOS.agenteChat);
@@ -735,14 +837,14 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                 tools: IS_DEMO ? [HERRAMIENTA_GUIA, ...HERRAMIENTAS_ARCHIVO] : [HERRAMIENTA_GUIA, ...HERRAMIENTAS_ARCHIVO, ...HERRAMIENTAS_OPERACION],
                 // En la última vuelta se le quita la posibilidad de pedir más herramientas: tiene que responder con lo que ya reunió.
                 ...(vuelta === MAX_DE_VUELTAS - 1 ? { tool_choice: { type: "none" as const } } : {}),
-              });
+              }, { signal: cortar.signal });
+              const flujo = stream;
+              vueltaEnCurso = { mensaje: () => flujo.currentMessage, desde: fullReply.length };
 
               for await (const event of stream) {
                 if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
                   fullReply += event.delta.text;
-                  controller.enqueue(
-                    encoder.encode(`event: delta\ndata: ${JSON.stringify({ text: event.delta.text })}\n\n`)
-                  );
+                  emitir("delta", { text: event.delta.text });
                 }
               }
 
@@ -750,18 +852,19 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
               const usoDeLaVuelta = tokensDeAnthropic(respuesta, modeloDelMensaje);
               usoDelMensaje = sumarTokens(usoDelMensaje, usoDeLaVuelta.tokens);
               modeloDelMensaje = usoDeLaVuelta.modelo;
+              vueltaEnCurso = null;
               if (respuesta.stop_reason === "max_tokens") {
                 // La respuesta se cortó por el tope: se dice en el chat en vez de guardarla como completa.
                 const aviso = "\n\n(La respuesta se cortó por su longitud. Pídeme la parte que falta, o una versión más breve.)";
                 fullReply += aviso;
-                controller.enqueue(encoder.encode(`event: delta\ndata: ${JSON.stringify({ text: aviso })}\n\n`));
+                emitir("delta", { text: aviso });
                 break;
               }
               if (respuesta.stop_reason === "refusal") {
                 // Los clasificadores de seguridad pueden declinar una solicitud: se le dice a la persona en vez de dejar la respuesta vacía.
                 const aviso = fullReply ? "\n\nNo puedo continuar con esa solicitud. Reformúlala y lo intento de nuevo." : "No puedo atender esa solicitud. Reformúlala y lo intento de nuevo.";
                 fullReply += aviso;
-                controller.enqueue(encoder.encode(`event: delta\ndata: ${JSON.stringify({ text: aviso })}\n\n`));
+                emitir("delta", { text: aviso });
                 break;
               }
               if (respuesta.stop_reason !== "tool_use") break;
@@ -782,11 +885,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                 atendidas++;
                 // Aviso en vivo: generar y subir un archivo tarda varios segundos
                 // y sin esto la pantalla se queda muda a mitad de la respuesta.
-                controller.enqueue(
-                  encoder.encode(
-                    `event: herramienta\ndata: ${JSON.stringify({ nombre: llamada.name })}\n\n`
-                  )
-                );
+                emitir("herramienta", { nombre: llamada.name });
 
                 // Su biblioteca de guías: texto propio, sin red ni base de datos.
                 if (llamada.name === HERRAMIENTA_GUIA.name) {
@@ -801,7 +900,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                     userId, agentId, chatId: chatId ?? null, visibles, enFoco: propiedadEnFoco,
                   });
                   if (r.propuesta) {
-                    controller.enqueue(encoder.encode(`event: accion\ndata: ${JSON.stringify(r.propuesta)}\n\n`));
+                    emitir("accion", r.propuesta);
                   }
                   resultados.push({ type: "tool_result", tool_use_id: llamada.id, is_error: r.esError, content: r.texto });
                   continue;
@@ -854,9 +953,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                     generado: true as const,
                   };
                   archivosGenerados.push(ficha);
-                  controller.enqueue(
-                    encoder.encode(`event: archivo\ndata: ${JSON.stringify(ficha)}\n\n`)
-                  );
+                  emitir("archivo", ficha);
                   resultados.push({
                     type: "tool_result",
                     tool_use_id: llamada.id,
@@ -880,20 +977,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
               mensajes.push({ role: "user", content: resultados });
             }
 
-            if ((fullReply || archivosGenerados.length > 0) && !IS_DEMO) {
-              try {
-                await db.agentMessage.create({
-                  data: {
-                    chatId: chatId!,
-                    role: "assistant",
-                    content: fullReply,
-                    attachments: archivosGenerados.length > 0 ? archivosGenerados : undefined,
-                  },
-                });
-              } catch (err) {
-                console.error("[api/agents/chat] save assistant message failed:", err);
-              }
-            }
+            await guardarRespuesta();
 
             // El chat es el consumo de IA MÁS FRECUENTE de la app y era el
             // único que no registraba nada: no aparecía en Consumo IA ni en las
@@ -905,7 +989,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
             // pushed a truncated-message title in the meta event for instant
             // feedback; this replaces it with something better and emits a
             // title_update event so the client can refresh its sidebar.
-            if (isNewChat && chatId && fullReply) {
+            if (isNewChat && chatId && fullReply && !cortar.signal.aborted) {
               try {
                 const configTitulo = configDeFuncion(TIPOS.agenteTitulo);
                 const titleResp = await anthropic.messages.create({
@@ -942,11 +1026,7 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
                         data: { title: generatedTitle },
                       });
                     }
-                    controller.enqueue(
-                      encoder.encode(
-                        `event: title_update\ndata: ${JSON.stringify({ title: generatedTitle })}\n\n`
-                      )
-                    );
+                    emitir("title_update", { title: generatedTitle });
                   } catch (err) {
                     console.error("[api/agents/chat] semantic title update failed:", err);
                   }
@@ -960,26 +1040,28 @@ por vencer), avísalo con tacto aunque no te lo hayan preguntado.
             if (!IS_DEMO) {
               const despues = await usoDelChat(userId);
               if (despues && !despues.ilimitado) {
-                controller.enqueue(
-                  encoder.encode(
-                    `event: uso\ndata: ${JSON.stringify({ porcentajeRestante: despues.estado.porcentajeRestante, renovaEn: despues.estado.renovaEn.toISOString(), ventana: despues.estado.ventana })}\n\n`
-                  )
-                );
+                emitir("uso", { porcentajeRestante: despues.estado.porcentajeRestante, renovaEn: despues.estado.renovaEn.toISOString(), ventana: despues.estado.ventana });
               }
             }
-            controller.enqueue(encoder.encode(`event: done\ndata: {}\n\n`));
-            controller.close();
+            emitir("done", { mensajeId: respuestaId });
+            try { controller.close(); } catch { /* ya no había quien escuchara */ }
           } catch (err) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            console.error("[api/agents/chat] stream error:", errMsg);
-            // Lo que alcanzó a gastar antes de fallar se registra igual (registrarConsumo no lanza).
+            const detenida = cortar.signal.aborted;
+            if (!detenida) console.error("[api/agents/chat] stream error:", err instanceof Error ? err.message : String(err));
+            // Lo que alcanzó a gastar se registra igual, también la vuelta que quedó a medias: la entrada la dice la propia respuesta y la
+            // salida se estima por lo escrito (el proveedor solo la informa al final).
+            const aMedias = vueltaEnCurso?.mensaje();
+            if (vueltaEnCurso && aMedias) {
+              const { tokens } = tokensDeAnthropic(aMedias, modeloDelMensaje);
+              usoDelMensaje = sumarTokens(usoDelMensaje, { ...tokens, salida: Math.max(tokens.salida, Math.ceil((fullReply.length - vueltaEnCurso.desde) / 3.5)) });
+            }
+            if (fullReply) fullReply += detenida ? MARCA_DETENIDA : "\n\n*La respuesta se interrumpió por una falla del servicio.*";
+            await guardarRespuesta();
             await registrarUsoDelMensaje();
-            try {
-              controller.enqueue(
-                encoder.encode(`event: error\ndata: ${JSON.stringify({ error: "Error del servicio de IA. Intenta de nuevo." })}\n\n`)
-              );
-            } catch { /* controller may already be errored */ }
-            try { controller.close(); } catch { /* ignore */ }
+            emitir("error", { error: "El servicio de IA falló. Intenta de nuevo.", mensajeId: respuestaId });
+            try { controller.close(); } catch { /* ya estaba cerrado */ }
+          } finally {
+            terminar();
           }
         },
       });

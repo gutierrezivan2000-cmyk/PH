@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { AGENTS, isValidAgentId } from "@/lib/agents";
 import { ensureAgentTables } from "@/lib/ensure-agent-tables";
+import { textoParaPdf } from "@/lib/pdf-texto";
 import React from "react";
 import {
   Document,
@@ -30,6 +31,12 @@ const styles = StyleSheet.create({
   content: { fontSize: 10, color: "#1f2937", lineHeight: 1.5 },
   footer: { position: "absolute", bottom: 30, left: 40, right: 40, fontSize: 7, color: "#9ca3af", textAlign: "center" },
 });
+
+// En hora de Colombia: el servidor corre en UTC y un mensaje de las 5 de la tarde salía a las 10 de la noche.
+const ZONA = "America/Bogota";
+const exportadoEl = () =>
+  new Date().toLocaleDateString("es-CO", { timeZone: ZONA, year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const horaDelMensaje = (fecha: Date) => new Date(fecha).toLocaleString("es-CO", { timeZone: ZONA, dateStyle: "short", timeStyle: "short" });
 
 interface ExportMessage {
   role: string;
@@ -58,20 +65,22 @@ function ChatPdf({
         View,
         { style: styles.header },
         React.createElement(Text, { style: styles.headerTitle }, `${agentName} — ${agentTitle}`),
-        React.createElement(Text, { style: styles.headerSub }, chatTitle),
+        React.createElement(Text, { style: styles.headerSub }, textoParaPdf(chatTitle)),
         React.createElement(
           Text,
           { style: styles.headerSub },
-          `Exportado: ${new Date().toLocaleDateString("es-CO", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+          textoParaPdf(`Exportado: ${exportadoEl()}`)
         )
       ),
       ...messages.map((msg, i) =>
         React.createElement(
           View,
-          { key: i, style: styles.msgBlock, wrap: false },
+          // Sin `wrap: false`: un mensaje más alto que la hoja no se partía y todo lo que sobraba quedaba dibujado por fuera del papel.
+          { key: i, style: styles.msgBlock },
           React.createElement(
             View,
-            { style: { flexDirection: "row", justifyContent: "space-between", marginBottom: 2 } },
+            // Quién habla y a qué hora no se quedan solos al final de una hoja.
+            { style: { flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }, minPresenceAhead: 30, wrap: false },
             React.createElement(
               Text,
               { style: msg.role === "user" ? styles.roleUser : styles.roleAssistant },
@@ -80,10 +89,10 @@ function ChatPdf({
             React.createElement(
               Text,
               { style: styles.timestamp },
-              new Date(msg.createdAt).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" })
+              textoParaPdf(horaDelMensaje(msg.createdAt))
             )
           ),
-          React.createElement(Text, { style: styles.content }, msg.content)
+          React.createElement(Text, { style: styles.content }, textoParaPdf(msg.content))
         )
       ),
       React.createElement(
@@ -106,15 +115,12 @@ function formatTxt(
   lines.push(`${agentName} — ${agentTitle}`);
   lines.push(chatTitle);
   lines.push(
-    `Exportado: ${new Date().toLocaleDateString("es-CO", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+    `Exportado: ${exportadoEl()}`
   );
   lines.push(`${"=".repeat(60)}\n`);
 
   for (const msg of messages) {
-    const ts = new Date(msg.createdAt).toLocaleString("es-CO", {
-      dateStyle: "short",
-      timeStyle: "short",
-    });
+    const ts = horaDelMensaje(msg.createdAt);
     const role = msg.role === "user" ? "USUARIO" : agentName.toUpperCase();
     lines.push(`[${ts}] ${role}:`);
     lines.push(msg.content);
