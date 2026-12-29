@@ -3,6 +3,7 @@
 // the stored documents once and cached on PropertyDocument.extractedText.
 
 import { blobEsDeLaCopropiedad } from "@/lib/documento-propiedad";
+import { sinContenidoLegible } from "@/lib/parsers/lectura";
 
 // Lo que se devuelve de todos los documentos juntos. Un reglamento de propiedad horizontal colombiano suele tener entre 100.000 y
 // 300.000 caracteres: con el tope anterior (45.000) solo se leía el primer tercio, y el asistente les decía a los residentes «el
@@ -21,11 +22,10 @@ const MAX_BYTES_DE_DOCUMENTO = 15 * 1024 * 1024;
 
 /**
  * Los lectores de archivos no lanzan cuando fallan: devuelven un marcador entre corchetes («[Imagen: foto.jpg — error al
- * analizar: …]»). Eso NO es el reglamento: no se guarda ni se le entrega a la IA, o la copropiedad se quedaría respondiendo
- * «el reglamento no menciona ese punto» hasta que el administrador vuelva a subir el archivo.
+ * analizar: …]») o un encabezado sin texto (un PDF escaneado). Eso NO es el reglamento: no se guarda ni se le entrega a la IA, o la
+ * copropiedad se quedaría respondiendo «el reglamento no menciona ese punto» hasta que el administrador vuelva a subir el archivo.
  */
-const MARCADOR_DE_FALLO = /^\[[^\]]*—\s*(error al analizar|no se pudo|error al procesar|analisis visual no disponible|formato no soportado)/i;
-export const esLecturaFallida = (texto: string): boolean => MARCADOR_DE_FALLO.test(texto.trim());
+export const esLecturaFallida = (texto: string): boolean => texto.trim() !== "" && sinContenidoLegible(texto);
 
 const sinTildes = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const VACIAS = new Set(

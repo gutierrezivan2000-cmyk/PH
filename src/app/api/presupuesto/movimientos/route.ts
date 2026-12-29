@@ -5,6 +5,7 @@ import { requireCartera } from "@/lib/cartera-server";
 import { fmtCOP } from "@/lib/cartera";
 import { registrarEvento } from "@/lib/agentes/eventos";
 import { saldoDelFondo } from "@/lib/presupuesto";
+import { MESES_LARGOS, leerClaveDeMes, notaDeRecaudo } from "@/lib/recaudo";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -21,7 +22,9 @@ export async function POST(req: NextRequest) {
   const { userId } = r;
 
   const body = await req.json().catch(() => ({}));
-  const { propertyId, date, concept, itemId, type, amount, note } = body as {
+  const { propertyId, date, concept, itemId, type, amount, note, recaudoDe } = body as {
+    /** «2026-12»: este ingreso es el recaudo de Cartera de ese mes. Solo se acepta uno por mes. */
+    recaudoDe?: string;
     propertyId?: string;
     date?: string;
     concept?: string;
@@ -44,6 +47,16 @@ export async function POST(req: NextRequest) {
   const when = date ? new Date(`${date}T12:00:00`) : new Date();
   if (Number.isNaN(when.getTime())) {
     return NextResponse.json({ error: "Fecha inválida." }, { status: 400 });
+  }
+
+  const recaudo = recaudoDe === undefined ? null : leerClaveDeMes(recaudoDe);
+  if (recaudoDe !== undefined) {
+    if (!recaudo || type !== "ingreso") {
+      return NextResponse.json({ error: "El recaudo de un mes se registra como un ingreso de ese mes." }, { status: 400 });
+    }
+    if (!date?.startsWith(`${recaudoDe}-`)) {
+      return NextResponse.json({ error: `La fecha debe ser de ${MESES_LARGOS[recaudo.mes - 1]} de ${recaudo.anio}, el mes de ese recaudo.` }, { status: 400 });
+    }
   }
 
   try {
@@ -76,18 +89,30 @@ export async function POST(req: NextRequest) {
 
     // Fund movements never carry a rubro; ordinary ones may.
     const isFondo = type === "fondo_aporte" || type === "fondo_retiro";
-    const entry = await db.ledgerEntry.create({
-      data: {
-        userId,
-        propertyId,
-        date: when,
-        concept: concept.trim().slice(0, 120),
-        itemId: isFondo ? null : itemId?.slice(0, 40) || null,
-        type: type as string,
-        amount: amt,
-        note: note?.trim().slice(0, 300) || null,
-      },
-    });
+    const datos = {
+      userId,
+      propertyId,
+      date: when,
+      concept: concept.trim().slice(0, 120),
+      itemId: isFondo ? null : itemId?.slice(0, 40) || null,
+      type: type as string,
+      amount: amt,
+      note: recaudo ? notaDeRecaudo(recaudoDe!) : note?.trim().slice(0, 300) || null,
+    };
+    // El recaudo de un mes entra una sola vez: con la propiedad bloqueada, un doble clic o dos pestañas no lo suman dos veces.
+    const entry = recaudo
+      ? await db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "Property" WHERE id = ${propertyId} FOR UPDATE`;
+          const previo = await tx.ledgerEntry.findFirst({ where: { propertyId, note: datos.note }, select: { id: true } });
+          return previo ? null : tx.ledgerEntry.create({ data: datos });
+        })
+      : await db.ledgerEntry.create({ data: datos });
+    if (!entry) {
+      return NextResponse.json(
+        { error: `El recaudo de ${MESES_LARGOS[recaudo!.mes - 1]} de ${recaudo!.anio} ya está registrado. Para cambiarlo, elimina ese movimiento y regístralo de nuevo.`, code: "recaudo_registrado" },
+        { status: 409 }
+      );
+    }
 
     await registrarEvento({
       userId,

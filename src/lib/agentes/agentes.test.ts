@@ -3,8 +3,9 @@ import { MODULO_DE_ACCION, TIPOS_DE_ACCION, aMonto, fechaIso, validarAccion } fr
 import { moduloPermitido } from "./acciones-ejecutar";
 import { agentePausadoAbierto } from "./acceso";
 import { filaDeEvento, limpiarResumen, TOPE_DEL_RESUMEN } from "./eventos";
-import { fragmentosRelevantes, validarNota } from "./consultas";
+import { hiloQueCabe, validarNota } from "./consultas";
 import { HERRAMIENTAS_OPERACION } from "./herramientas";
+import { modulosFueraDelPlan, sinModuloParaElAgente, sinModuloParaLaPersona } from "./sin-modulo";
 import type { Visibles } from "./briefing-datos";
 
 const HOY = "2026-10-09";
@@ -22,6 +23,14 @@ describe("validación de acciones", () => {
     expect(validarAccion("registrar_pago", { unidad: "A1", monto: 10, metodo: "cripto" }, HOY).ok).toBe(false);
     expect(validarAccion("registrar_pago", { unidad: "A1", monto: 10, fecha: "2026-02-31" }, HOY).ok).toBe(false);
     expect(validarAccion("registrar_pago", { monto: 10 }, HOY).ok).toBe(false);
+  });
+  it("un pago recibido no puede tener fecha futura, como en Cartera; hoy y ayer sí", () => {
+    const pago = (fecha: string) => validarAccion("registrar_pago", { unidad: "A1", monto: 10, fecha }, HOY);
+    expect(pago("2026-10-10")).toMatchObject({ ok: false, error: expect.stringContaining("futuro") });
+    expect(pago("2027-03-05").ok).toBe(false);
+    expect(pago("0026-10-01").ok).toBe(false);
+    expect(pago(HOY).ok).toBe(true);
+    expect(pago("2026-10-08").ok).toBe(true);
   });
   it("aMonto entiende cómo se escribe un monto en Colombia y rechaza lo ambiguo o inválido", () => {
     expect(aMonto(1250000)).toBe(1_250_000);
@@ -48,6 +57,9 @@ describe("validación de acciones", () => {
   });
   it("la respuesta a una PQRS pide un código bien formado y un estado válido; el código se normaliza a mayúsculas", () => {
     expect(validarAccion("responder_pqrs", { codigo: "pqr-ab12cd", respuesta: "Ya revisamos y programamos la reparación.", estado: "resuelto" }, HOY)).toMatchObject({ ok: true, datos: { codigo: "PQR-AB12CD", estado: "resuelto" } });
+    // Lo que se aprueba es lo que leerá el residente, y nada se manda por correo si no se pidió expresamente.
+    const r = validarAccion("responder_pqrs", { codigo: "PQR-AB12CD", respuesta: "Ya revisamos la gotera." }, HOY);
+    expect(r).toMatchObject({ ok: true, datos: { avisar: false }, resumen: expect.stringContaining("leerá el residente") });
     expect(validarAccion("responder_pqrs", { codigo: "123", respuesta: "Respuesta suficiente" }, HOY).ok).toBe(false);
     expect(validarAccion("responder_pqrs", { codigo: "PQR-AB12CD", respuesta: "corta" }, HOY).ok).toBe(false);
     expect(validarAccion("responder_pqrs", { codigo: "PQR-AB12CD", respuesta: "Respuesta suficiente", estado: "borrada" }, HOY).ok).toBe(false);
@@ -107,18 +119,28 @@ describe("memoria", () => {
   });
 });
 
-describe("fragmentosRelevantes", () => {
-  const reglamento = ["Artículo 10. Las mascotas deben ir con correa en las zonas comunes.", "Artículo 11. El horario de la piscina es de 8 a 20 horas.", "Artículo 12. Las obras en los apartamentos solo se hacen de lunes a sábado en horario diurno."].join("\n\n");
-  it("devuelve los párrafos que comparten palabras con la consulta, en su orden original", () => {
-    const t = fragmentosRelevantes(reglamento, "¿Puedo tener mascotas en la piscina?");
-    expect(t).toContain("mascotas");
-    expect(t).toContain("piscina");
-    expect(t).not.toContain("obras");
-    expect(t.indexOf("mascotas")).toBeLessThan(t.indexOf("piscina"));
+describe("hiloQueCabe", () => {
+  it("si todo cabe, va todo; si no, se quitan los del medio y nunca lo que pidió el residente ni el último mensaje", () => {
+    expect(hiloQueCabe(["petición", "respuesta"], 500)).toBe("petición\n\nrespuesta");
+    const largo = ["PETICIÓN", ...Array.from({ length: 8 }, (_, i) => `medio ${i} ${"x".repeat(100)}`), "ÚLTIMO"];
+    const t = hiloQueCabe(largo, 300);
+    expect(t.length).toBeLessThanOrEqual(300);
+    expect(t).toContain("PETICIÓN");
+    expect(t).toContain("ÚLTIMO");
+    expect(t).toMatch(/mensajes omitidos/);
+    expect(hiloQueCabe([], 100)).toBe("");
   });
-  it("respeta el tope y, sin palabras útiles, devuelve el comienzo", () => {
-    expect(fragmentosRelevantes(reglamento, "de la", 60).length).toBeLessThanOrEqual(60);
-    expect(fragmentosRelevantes("a".repeat(100), "xyz", 50).length).toBeLessThanOrEqual(50);
+});
+
+describe("módulos que el plan no incluye", () => {
+  it("cartera, presupuesto y PQRS mandan a Business; no se dice que llegarán pronto", () => {
+    expect(sinModuloParaElAgente("cartera")).toMatch(/Cartera.*Business y Élite.*Suscripción/);
+    expect(sinModuloParaElAgente("cartera")).not.toMatch(/todavía/);
+    expect(sinModuloParaLaPersona("pqrs")).toMatch(/PQRS viene con los planes Business y Élite/);
+  });
+  it("el contexto lo advierte de entrada, y no dice nada si el plan lo cubre todo", () => {
+    expect(modulosFueraDelPlan({ ...todos(true), cartera: false, pqrs: false })).toContain("Cartera, PQRS: vienen con los planes Business y Élite");
+    expect(modulosFueraDelPlan(todos(true))).toBe("");
   });
 });
 

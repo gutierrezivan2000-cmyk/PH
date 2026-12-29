@@ -42,6 +42,7 @@ const STATEMENTS: string[] = [
     "city" TEXT,
     "onboarded" BOOLEAN NOT NULL DEFAULT false,
     "logoUrl" TEXT,
+    "logoBlobUrl" TEXT,
     "brandColor" TEXT,
     "epaycoPublicKey" TEXT,
     "epaycoPCustId" TEXT,
@@ -244,6 +245,8 @@ const STATEMENTS: string[] = [
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "lastLoginAt" TIMESTAMP(3)`,
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "role" TEXT NOT NULL DEFAULT 'user'`,
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "logoUrl" TEXT`,
+  // El archivo privado del logo; `logoUrl` pasa a ser la dirección pública que lo sirve (lib/logo.ts).
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "logoBlobUrl" TEXT`,
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "brandColor" TEXT`,
   // Moderation: ban/suspend a user (blocks login + revokes sessions).
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "banned" BOOLEAN NOT NULL DEFAULT false`,
@@ -261,10 +264,13 @@ const STATEMENTS: string[] = [
     "priority" TEXT NOT NULL DEFAULT 'normal',
     "status" TEXT NOT NULL DEFAULT 'open',
     "assignedTo" TEXT,
+    "userSeenAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "Ticket_pkey" PRIMARY KEY ("id")
   )`,
+  // Para saber qué respuestas del equipo no ha leído la persona.
+  `ALTER TABLE "Ticket" ADD COLUMN IF NOT EXISTS "userSeenAt" TIMESTAMP(3)`,
   `CREATE INDEX IF NOT EXISTS "Ticket_userId_idx" ON "Ticket"("userId")`,
   `CREATE INDEX IF NOT EXISTS "Ticket_status_idx" ON "Ticket"("status")`,
   `CREATE INDEX IF NOT EXISTS "Ticket_assignedTo_idx" ON "Ticket"("assignedTo")`,
@@ -315,11 +321,14 @@ const STATEMENTS: string[] = [
     "amount" INTEGER NOT NULL,
     "currency" TEXT NOT NULL DEFAULT 'cop',
     "status" TEXT NOT NULL DEFAULT 'pending',
+    "callbackRef" TEXT,
     "epaycoRef" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "completedAt" TIMESTAMP(3),
     CONSTRAINT "PendingOrder_pkey" PRIMARY KEY ("id")
   )`,
+  // La transacción en proceso de una orden de plan (PSE, efectivo): para volver a preguntarle a ePayco y mostrarla en Suscripción.
+  `ALTER TABLE "PendingOrder" ADD COLUMN IF NOT EXISTS "callbackRef" TEXT`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "PendingOrder_ref_key" ON "PendingOrder"("ref")`,
   `CREATE INDEX IF NOT EXISTS "PendingOrder_userId_idx" ON "PendingOrder"("userId")`,
   // Rate limiting: fixed-window counters

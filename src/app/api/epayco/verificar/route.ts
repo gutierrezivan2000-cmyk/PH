@@ -3,7 +3,7 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { verifyTransaction } from "@/lib/epayco";
-import { aplicarPagoDeSuscripcion } from "@/lib/pagos-suscripcion";
+import { aplicarPagoDeSuscripcion, pagoEnCurso } from "@/lib/pagos-suscripcion";
 import { rateLimit } from "@/lib/rate-limit";
 
 /**
@@ -38,5 +38,20 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("[epayco verificar]", error);
     return NextResponse.json({ error: "No pudimos comprobar el pago. Intenta de nuevo." }, { status: 500 });
+  }
+}
+
+/** El pago de plan que esta cuenta tiene en camino, para que Suscripción lo muestre: `{ pago: null }` si no hay ninguno. */
+export async function GET() {
+  const session = await auth();
+  if (!session?.user?.id) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  if (process.env.DEMO_MODE === "true") return NextResponse.json({ pago: null });
+  try {
+    const { ensureAdminSchema } = await import("@/lib/ensure-admin-schema");
+    await ensureAdminSchema();
+    return NextResponse.json({ pago: await pagoEnCurso(session.user.id) });
+  } catch (error) {
+    console.error("[epayco verificar GET]", error);
+    return NextResponse.json({ error: "No pudimos consultar tus pagos." }, { status: 500 });
   }
 }

@@ -4,6 +4,8 @@ import { Mic, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Header } from "@/components/dashboard/Header";
+import { propiedadInicial as propiedadRecordadaEn, recordarPropiedad } from "@/components/dashboard/propiedadElegida";
+import { HorasDisponibles } from "@/components/reuniones/HorasDisponibles";
 import {
   Aviso, Boton, CabeceraPieza, Campo, Entrada, Esqueleto, Pagina, Panel, Pieza, Segmentos, Selector, Vacio,
 } from "@/components/kit";
@@ -33,6 +35,8 @@ export function NuevaReunion({ modoInicial, propiedadInicial }: { modoInicial: M
   const router = useRouter();
   const [propiedades, setPropiedades] = useState<Propiedad[] | null>(null);
   const [errorCarga, setErrorCarga] = useState(false);
+  // «Reintentar» vuelve a pedir la lista: router.refresh() conserva el estado de la pantalla y no repetía el pedido.
+  const [intento, setIntento] = useState(0);
 
   const [modo, setModo] = useState<ModoRegistro>(modoInicial);
   const [propertyId, setPropertyId] = useState(propiedadInicial ?? "");
@@ -54,7 +58,7 @@ export function NuevaReunion({ modoInicial, propiedadInicial }: { modoInicial: M
         if (!vivo) return;
         const lista: Propiedad[] = Array.isArray(data) ? data.map((p: Propiedad) => ({ id: p.id, name: p.name })) : [];
         setPropiedades(lista);
-        setPropertyId((actual) => (lista.some((p) => p.id === actual) ? actual : (lista[0]?.id ?? "")));
+        setPropertyId((actual) => (lista.some((p) => p.id === actual) ? actual : propiedadRecordadaEn(lista)));
       })
       .catch(() => {
         if (vivo) setErrorCarga(true);
@@ -62,7 +66,7 @@ export function NuevaReunion({ modoInicial, propiedadInicial }: { modoInicial: M
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [intento]);
 
   const fechaElegida = deValorLocal(fecha);
   const sugerido = tituloSugerido(tipo, fechaElegida ?? new Date(), zonaLocal());
@@ -117,7 +121,13 @@ export function NuevaReunion({ modoInicial, propiedadInicial }: { modoInicial: M
               titulo="No pudimos cargar tus copropiedades."
               texto="Revisa tu conexión e inténtalo de nuevo."
               acciones={
-                <Boton variante="secundario" onClick={() => router.refresh()}>
+                <Boton
+                  variante="secundario"
+                  onClick={() => {
+                    setErrorCarga(false);
+                    setIntento((n) => n + 1);
+                  }}
+                >
                   Reintentar
                 </Boton>
               }
@@ -138,6 +148,7 @@ export function NuevaReunion({ modoInicial, propiedadInicial }: { modoInicial: M
 
           {propiedades !== null && propiedades.length > 0 && (
             <form onSubmit={enviar} noValidate>
+              <HorasDisponibles className="re-aviso" />
               <div className="re-modo">
                 <Segmentos
                   etiquetaAccesible="Cómo quieres registrar la reunión"
@@ -153,7 +164,7 @@ export function NuevaReunion({ modoInicial, propiedadInicial }: { modoInicial: M
               <Panel titulo="Datos de la reunión" nota="podrás cambiarlos después" nivel={2}>
                 <div className="re-campos">
                   <Campo id="re-prop" etiqueta="Copropiedad">
-                    <Selector id="re-prop" value={propertyId} onChange={(e) => setPropertyId(e.target.value)}>
+                    <Selector id="re-prop" value={propertyId} onChange={(e) => { setPropertyId(e.target.value); recordarPropiedad(e.target.value); }}>
                       {propiedades.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}

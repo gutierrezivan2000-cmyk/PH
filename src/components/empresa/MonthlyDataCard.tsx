@@ -1,8 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { upload as blobUpload } from "@vercel/blob/client";
 import { idDeUsuarioActual, rutaDeSubidaActual } from "@/lib/blob-owner-client";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { useDatos } from "@/components/dashboard/useDatos";
+import { esWordAntiguo, mensajeDeWordAntiguo } from "@/lib/parsers/lectura";
 import {
   limiteBytesPara,
   mensajeDeTamano,
@@ -31,80 +34,89 @@ const MONTHS = [
   "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
 ];
 
+const MAX_ARCHIVOS = 20;
+type DatosDelMes = { files: FileRef[]; additionalText: string };
+
 export function MonthlyDataCard({ propertyId }: { propertyId: string }) {
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
-  const [files, setFiles] = useState<FileRef[]>([]);
-  const [additionalText, setAdditionalText] = useState("");
-  const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const years = [now.getFullYear(), now.getFullYear() - 1];
 
-  // Load staged data whenever the period changes.
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setSaved(false);
-    fetch(`/api/empresa/properties/${propertyId}/monthly?month=${month}&year=${year}`)
-      .then((r) => (r.ok ? r.json() : { files: [], additionalText: "" }))
-      .then((d) => {
-        if (!active) return;
-        setFiles(Array.isArray(d.files) ? d.files : []);
-        setAdditionalText(d.additionalText || "");
-      })
-      .catch(() => {})
-      .finally(() => active && setLoading(false));
-    return () => {
-      active = false;
-    };
-  }, [propertyId, month, year]);
+  /**
+   * Cada guardado manda la lista COMPLETA de archivos, y el servidor borra los que ya no estén en ella. Por eso no se puede editar hasta
+   * saber qué hay: antes, si esta lectura fallaba, la tarjeta se veía vacía y agregar un solo archivo borraba todos los del mes.
+   */
+  const ruta = `/api/empresa/properties/${propertyId}/monthly`;
+  const mes = `${ruta}?month=${month}&year=${year}`;
+  const guardado = useDatos<Partial<DatosDelMes>>(mes);
+  // Lo editado en esta visita, por mes. La copia en `vivo` es la que se guarda: una subida de varios minutos no puede terminar
+  // escribiendo encima de las notas que se redactaron mientras tanto (ni al revés).
+  const [editado, setEditado] = useState<Record<string, DatosDelMes>>({});
+  const vivo = useRef<Record<string, DatosDelMes>>({});
+  const delServidor: DatosDelMes = {
+    files: Array.isArray(guardado.datos?.files) ? guardado.datos.files : [],
+    additionalText: guardado.datos?.additionalText || "",
+  };
+  const { files, additionalText } = editado[mes] ?? delServidor;
 
-  const persist = useCallback(
-    async (nextFiles: FileRef[], nextText: string) => {
-      setError("");
-      try {
-        const res = await fetch(`/api/empresa/properties/${propertyId}/monthly`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ month, year, files: nextFiles, additionalText: nextText }),
-        });
-        if (!res.ok) {
-          const d = await res.json().catch(() => ({}));
-          setError(d.error || "No se pudo guardar.");
-          return;
-        }
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
-      } catch {
-        setError("Error de conexión al guardar.");
+  const cambiar = (cambio: (d: DatosDelMes) => Partial<DatosDelMes>) => {
+    const antes = vivo.current[mes] ?? delServidor;
+    const nuevo = { ...antes, ...cambio(antes) };
+    vivo.current[mes] = nuevo;
+    setEditado((e) => ({ ...e, [mes]: nuevo }));
+  };
+
+  const persist = async () => {
+    const datos = vivo.current[mes];
+    if (!datos) return;
+    setError("");
+    try {
+      const res = await fetch(ruta, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month, year, ...datos }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "No se pudo guardar.");
+        return;
       }
-    },
-    [propertyId, month, year]
-  );
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch {
+      setError("Error de conexión al guardar.");
+    }
+  };
 
   const handleFiles = async (list: FileList | File[] | null) => {
     if (!list || list.length === 0) return;
+    const seleccionados = Array.from(list);
+    const caben = MAX_ARCHIVOS - files.length;
+
+    // Todo se comprueba ANTES de subir: avisar después de esperar la subida entera era parte de lo que los usuarios reportaban como error.
+    // El tope depende del tipo (una grabación de asamblea necesita mucho más que un PDF).
+    const antiguo = seleccionados.find((f) => esWordAntiguo(f.name));
+    const grande = seleccionados.find((f) => f.size > limiteBytesPara(f.name));
+    if (antiguo || grande || seleccionados.length > caben) {
+      setError(
+        antiguo
+          ? mensajeDeWordAntiguo(antiguo.name)
+          : grande
+            ? mensajeDeTamano(grande)
+            : `Elegiste ${seleccionados.length} archivos y ${caben === 1 ? "cabe 1 más" : `caben ${caben} más`}: el máximo es ${MAX_ARCHIVOS} por mes.`
+      );
+      return;
+    }
+
     setUploading(true);
     setError("");
     try {
       const added: FileRef[] = [];
-      const seleccionados = Array.from(list).slice(0, 20);
-
-      // Se comprueba ANTES de subir: el tope depende del tipo (una grabación de
-      // asamblea necesita mucho más que un PDF) y avisar después de esperar la
-      // subida entera era parte de lo que los usuarios reportaban como error.
-      const grande = seleccionados.find((f) => f.size > limiteBytesPara(f.name));
-      if (grande) {
-        setError(mensajeDeTamano(grande));
-        setUploading(false);
-        return;
-      }
-
       // El servidor solo autoriza rutas `subidas/<tu id>/…`: el id se resuelve una vez, no por archivo.
       const usuarioId = await idDeUsuarioActual();
       for (const file of seleccionados) {
@@ -114,17 +126,16 @@ export function MonthlyDataCard({ propertyId }: { propertyId: string }) {
           {
             access: "private",
             handleUploadUrl: "/api/upload/token",
-            // El navegador deja el tipo vacío en muchas grabaciones; mandar
-            // "application/octet-stream" garantizaba el rechazo del servidor.
+            // El navegador deja el tipo vacío en muchas grabaciones, y llama «video» a un .webm o .mp4 de solo audio: con cualquiera de
+            // los dos el servidor rechazaba la subida. `tipoDeArchivo` lo saca de la extensión.
             contentType: tipoDeArchivo(file),
             multipart: file.size > 10 * 1024 * 1024,
           }
         );
         added.push({ name: file.name, url: result.url, type: tipoDeArchivo(file), size: file.size });
       }
-      const next = [...files, ...added].slice(0, 20);
-      setFiles(next);
-      await persist(next, additionalText);
+      cambiar((d) => ({ files: [...d.files, ...added].slice(0, MAX_ARCHIVOS) }));
+      await persist();
     } catch {
       setError(
         `No se pudo subir el archivo. Revisa que sea un formato admitido y que la grabación no supere ${MAX_AUDIO_MB} MB.`
@@ -135,33 +146,45 @@ export function MonthlyDataCard({ propertyId }: { propertyId: string }) {
     }
   };
 
-  const removeFile = async (idx: number) => {
-    const next = files.filter((_, i) => i !== idx);
-    setFiles(next);
-    await persist(next, additionalText);
+  const removeFile = async (url: string) => {
+    cambiar((d) => ({ files: d.files.filter((f) => f.url !== url) }));
+    await persist();
   };
 
   const onNoteChange = (v: string) => {
-    setAdditionalText(v);
+    cambiar(() => ({ additionalText: v }));
     if (noteTimer.current) clearTimeout(noteTimer.current);
-    noteTimer.current = setTimeout(() => persist(files, v), 700);
+    noteTimer.current = setTimeout(() => {
+      noteTimer.current = null;
+      void persist();
+    }, 700);
   };
 
-  const lleno = files.length >= 20;
+  /** Lo que se acaba de escribir en este mes se guarda antes de pasar a otro: el temporizador es uno solo y se perdía. */
+  const cambiarPeriodo = (aplicar: () => void) => {
+    if (noteTimer.current) {
+      clearTimeout(noteTimer.current);
+      noteTimer.current = null;
+      void persist();
+    }
+    aplicar();
+  };
+
+  const lleno = files.length >= MAX_ARCHIVOS;
 
   return (
     <Panel titulo="Datos del mes" nota="para la generación en lote" className="emp-mes">
       <style href="k-empresa-mes" precedence="default">{CSS_MES}</style>
       <div className="emp-mes-per">
         <Campo id={`mes-${propertyId}`} etiqueta="Mes">
-          <Selector id={`mes-${propertyId}`} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+          <Selector id={`mes-${propertyId}`} value={month} onChange={(e) => { const m = Number(e.target.value); cambiarPeriodo(() => setMonth(m)); }}>
             {MONTHS.map((m, i) => (
               <option key={i} value={i + 1}>{m}</option>
             ))}
           </Selector>
         </Campo>
         <Campo id={`anio-${propertyId}`} etiqueta="Año">
-          <Selector id={`anio-${propertyId}`} value={year} onChange={(e) => setYear(Number(e.target.value))}>
+          <Selector id={`anio-${propertyId}`} value={year} onChange={(e) => { const a = Number(e.target.value); cambiarPeriodo(() => setYear(a)); }}>
             {years.map((y) => (
               <option key={y} value={y}>{y}</option>
             ))}
@@ -179,8 +202,10 @@ export function MonthlyDataCard({ propertyId }: { propertyId: string }) {
 
       {error && <Aviso enLinea tipo="error" titulo={error} className="emp-mes-err" />}
 
-      {loading ? (
+      {guardado.cargando ? (
         <Esqueleto variante="bloque" etiquetaAccesible="Cargando los datos del mes…" />
+      ) : !guardado.datos && guardado.fallo ? (
+        <FalloDeCarga nivel={3} fallo={guardado.fallo} titulo="No pudimos cargar los datos de este mes." alReintentar={guardado.reintentar} />
       ) : (
         <>
           <ZonaSubida
@@ -197,13 +222,13 @@ export function MonthlyDataCard({ propertyId }: { propertyId: string }) {
 
           {files.length > 0 && (
             <ListaArchivos etiquetaAccesible={`Archivos de ${MONTHS[month - 1].toLowerCase()} ${year}`}>
-              {files.map((f, i) => (
+              {files.map((f) => (
                 <FilaArchivo
-                  key={i}
+                  key={f.url}
                   nombre={f.name}
                   detalle={pesoLegible(f.size)}
                   estado="listo"
-                  alQuitar={() => removeFile(i)}
+                  alQuitar={() => removeFile(f.url)}
                   etiquetaQuitar={`Quitar ${f.name}`}
                 />
               ))}

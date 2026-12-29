@@ -3,11 +3,11 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminOr401, logAdminAction, isEnvAdmin } from "@/lib/admin-auth";
 import { db } from "@/lib/db";
-import { finDeAcceso, validarAcceso } from "@/lib/admin/acceso";
+import { periodoDeAcceso, validarAcceso } from "@/lib/admin/acceso";
 import { MENSAJE_AUTOCONCESION, autoconcesionBloqueada, marcaDeCambioPropio } from "@/lib/admin/autoconcesion";
 
 /**
- * Da acceso a un plan por un número de días (crea la suscripción si no existe o la reactiva).
+ * Da acceso a un plan por un número de días (crea la suscripción si no existe o la reactiva). Nunca acorta lo que la cuenta ya tenía.
  * No toca ePayco ni cobra: es una cortesía del administrador y queda en la auditoría.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -29,9 +29,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const usuario = await db.user.findUnique({ where: { id }, select: { id: true } });
   if (!usuario) return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
 
-  const antes = await db.subscription.findUnique({ where: { userId: id }, select: { planId: true, status: true, currentPeriodEnd: true } });
-  const ahora = new Date();
-  const datos = { planId, status: "active", currentPeriodStart: ahora, currentPeriodEnd: finDeAcceso(ahora, dias) };
+  const antes = await db.subscription.findUnique({ where: { userId: id }, select: { planId: true, status: true, currentPeriodStart: true, currentPeriodEnd: true } });
+  const datos = { planId, status: "active", ...periodoDeAcceso(antes, v.acceso, new Date()) };
   const sub = await db.subscription.upsert({
     where: { userId: id },
     create: { userId: id, ...datos },
@@ -44,7 +43,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     action: "user.grant_access",
     targetType: "user",
     targetId: id,
-    metadata: { planId, dias, from: antes ? { planId: antes.planId, status: antes.status } : null, ...marcaDeCambioPropio(admin.userId, id) },
+    metadata: { planId, dias, from: antes ? { planId: antes.planId, status: antes.status, hasta: antes.currentPeriodEnd?.toISOString() ?? null } : null, ...marcaDeCambioPropio(admin.userId, id) },
   });
 
   return NextResponse.json({ subscription: sub });

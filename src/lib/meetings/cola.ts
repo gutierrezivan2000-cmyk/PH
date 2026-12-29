@@ -6,6 +6,7 @@
  * Las drena el cron cada minuto (solo producción) y las empujan las rutas con `after()`.
  */
 import { db } from "@/lib/db";
+import { avisarReunionDetenida } from "./aviso-detenida";
 import { ESPERAS_REINTENTO_MS, MAX_INTENTOS_TAREA, TAREA_MUERTA_MS, formatearRelojCorto } from "./tipos";
 import { esClaveDeActa, generacionDeClaveDeActa, prefijoDeActa } from "./transcripcion/claves";
 
@@ -155,9 +156,11 @@ export type DestinoDelFallo = "reintento" | "fallida" | "inexistente";
 const NO_ES_DE_ACTA = { NOT: { key: { startsWith: "acta:" } } };
 
 /** La reunión pasa a «error» con un mensaje legible, y el resto de sus tareas pendientes se congela. */
-async function marcarReunionEnError(meetingId: string, mensaje: string): Promise<void> {
-  await db.meeting.updateMany({ where: { id: meetingId, status: { in: ["en_cola", "procesando"] } }, data: { status: "error", errorMessage: mensaje } });
+async function marcarReunionEnError(meetingId: string, mensaje: string, clave: string): Promise<void> {
+  const r = await db.meeting.updateMany({ where: { id: meetingId, status: { in: ["en_cola", "procesando"] } }, data: { status: "error", errorMessage: mensaje } });
   await db.meetingTask.updateMany({ where: { meetingId, status: "pendiente", ...NO_ES_DE_ACTA }, data: { runAfter: FUTURO_LEJANO } });
+  // Varias tareas pueden fallar a la vez: avisa solo la que de verdad cambió el estado.
+  if (r.count > 0) await avisarReunionDetenida(meetingId, { causa: "error", motivo: mensaje, clave });
 }
 
 /** El acta pasa a «failed» con un mensaje legible y lo que le queda pendiente se congela hasta que se reintente. */
@@ -188,7 +191,7 @@ export async function fallar(id: string, motivo: string, opciones: { reintentabl
   const mensaje = mensajeDeFallo(t.kind, t.payload, texto, opciones.reintentable);
   // El acta es un trabajo aparte: si falla, falla el acta (con su mensaje y «Intentar de nuevo»), no la reunión, que sigue lista.
   if (esClaveDeActa(t.key)) await marcarActaEnError(t.meetingId, t.key, mensaje);
-  else await marcarReunionEnError(t.meetingId, mensaje);
+  else await marcarReunionEnError(t.meetingId, mensaje, `${t.id}-${ahora.getTime()}`);
   return "fallida";
 }
 

@@ -199,3 +199,20 @@ export async function conciliarDesdeRespuesta(datos: Record<string, unknown>, re
     return null;
   }
 }
+
+export type VistaDelPago = "aprobado" | "por_revisar" | "prueba" | "en_proceso" | "sin_cobro" | "confirmando";
+
+/**
+ * Qué se le dice al residente que vuelve de ePayco. Un pago cancelado, vencido o fallido NO es un pago «en verificación»: decirle que lo
+ * recibimos lo dejaba tranquilo, sin pagar y entrando en mora.
+ */
+export function vistaDelPago(datos: Record<string, unknown>, resultado: ResultadoConciliacion | null): VistaDelPago {
+  const codigo = texto(datos.x_cod_response) || texto(datos.x_cod_transaction_state);
+  if (CODIGOS_SIN_COBRO.has(codigo) || codigo === CODIGO_REVERSADA) return "sin_cobro";
+  if (codigo === "1") {
+    if (resultado === "prueba" || texto(datos.x_test_request).toUpperCase() === "TRUE") return "prueba";
+    if (resultado === "ajena") return "confirmando"; // no entró a la cuenta de su administración: no se le da por pagado
+    return resultado === "revision" ? "por_revisar" : "aprobado";
+  }
+  return codigo === "3" || codigo === "7" || codigo === "8" ? "en_proceso" : "confirmando";
+}

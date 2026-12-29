@@ -7,6 +7,10 @@ import { Header } from "@/components/dashboard/Header";
 import { refrescarIndice } from "@/components/dashboard/datosIndice";
 import { upload } from "@vercel/blob/client";
 import { idDeUsuarioActual, rutaDeSubidaActual } from "@/lib/blob-owner-client";
+import { conPropiedad } from "@/components/dashboard/propiedadElegida";
+import { VER_PLANES, esLimiteDePlan } from "@/lib/limite-de-plan";
+import { esWordAntiguo, leerArchivosNoLeidos, mensajeDeWordAntiguo } from "@/lib/parsers/lectura";
+import { ACCEPT_ARCHIVOS, limiteBytesPara, mensajeDeTamano, tipoDeArchivo } from "@/lib/upload-limits";
 import {
   AreaTexto,
   Aviso,
@@ -55,7 +59,12 @@ interface Generation {
     transcripcion?: string;
     actaRequirements?: string;
     pptxRequested?: string;
+    /** JSON con los archivos que no se pudieron leer (parsers/lectura). */
+    archivosNoLeidos?: string;
   };
+  propertyId?: string;
+  /** El acta de una reunión grabada: se reintenta y se lee allí. */
+  meetingId?: string | null;
   /** La fila de /api/jobs trae los insumos; la copia de sessionStorage, no. */
   inputFiles?: { name: string; type?: string }[] | null;
   property: {
@@ -120,6 +129,7 @@ const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno
 
 const CSS_RESULTADO = `
 .res-fila { margin-bottom: 56px; }
+.res-noleidos { margin-bottom: 28px; }
 .res-lado { min-width: 0; }
 .res-docs { list-style: none; margin: 0; padding: 0; }
 .res-doc { position: relative; display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; column-gap: 16px; align-items: center;
@@ -205,7 +215,9 @@ export default function JobResultPage() {
 
     let cancelled = false;
     const fetchJob = async () => {
-      const res = await fetch(`/api/jobs/${params.jobId}`);
+      // Un corte de red no es «no encontrada»: se sigue intentando mientras la pantalla esté abierta.
+      const res = await fetch(`/api/jobs/${params.jobId}`).catch(() => null);
+      if (!res || res.status >= 500) return;
       if (res.ok && !cancelled) {
         const data = await res.json();
         setGeneration(data);
@@ -216,6 +228,7 @@ export default function JobResultPage() {
         }
       }
       if (!cancelled) setLoading(false);
+      if (res.status === 404) clearInterval(interval);
     };
 
     fetchJob();
@@ -321,6 +334,9 @@ export default function JobResultPage() {
   const subtitulo = `${generation.property.name} · ${periodo.toLowerCase()}`;
   const insumos = Array.isArray(generation.inputFiles) ? generation.inputFiles : null;
   const salida = generation.outputFiles;
+  const noLeidos = leerArchivosNoLeidos(salida?.archivosNoLeidos);
+  const textoDeArchivos = (n: number) =>
+    n === 0 ? "Ninguno" : noLeidos.length > 0 ? `${Math.max(0, n - noLeidos.length)} de ${n}` : plural(n, "archivo", "archivos");
   const pptxPendiente = Boolean(!salida?.presentacionPptx && salida?.pptxRequested && salida?.informeMarkdown);
   const nDocs =
     [salida?.informeHtml, salida?.actaHtml, salida?.presentacionPptx, salida?.transcripcion].filter(Boolean).length +
@@ -386,13 +402,32 @@ export default function JobResultPage() {
                   titulo="No pudimos generar los documentos."
                   texto={generation.errorMessage || "Ocurrió un error inesperado."}
                   acciones={
-                    <Boton href="/dashboard/generar" flecha="avanza">
-                      Intentar de nuevo
-                    </Boton>
+                    generation.meetingId ? (
+                      // El acta de una reunión se retoma allí: lo ya redactado se conserva y no gasta otra generación.
+                      <Boton href={`/dashboard/reuniones/${generation.meetingId}?pestana=acta`} flecha="avanza">
+                        Reintentar en la reunión
+                      </Boton>
+                    ) : (
+                      <Boton href={`/dashboard/generar?reintentar=${encodeURIComponent(generation.id)}`} flecha="avanza">
+                        Intentar de nuevo
+                      </Boton>
+                    )
                   }
                 />
               </div>
             </div>
+          )}
+
+          {/* ── Archivos que no se pudieron leer: el documento salió sin ellos ── */}
+          {isCompleted && noLeidos.length > 0 && (
+            <Aviso
+              enLinea
+              rol={null}
+              tipo="aviso"
+              className="res-noleidos"
+              titulo={noLeidos.length === 1 ? "Un archivo no se pudo leer y no está en el documento." : `${noLeidos.length} archivos no se pudieron leer y no están en el documento.`}
+              texto={`${noLeidos.map((f) => `«${f.nombre}» ${f.motivo}`).join("; ")}. Súbelos de nuevo abajo, en «Corregir o complementar».`}
+            />
           )}
 
           {/* ── Documentos ── */}
@@ -494,7 +529,7 @@ export default function JobResultPage() {
                         ? [{ etiqueta: "Generados", valor: fechaHora(generation.completedAt) }]
                         : []),
                       ...(insumos
-                        ? [{ etiqueta: "Archivos usados", valor: insumos.length ? plural(insumos.length, "archivo", "archivos") : "Ninguno" }]
+                        ? [{ etiqueta: "Archivos usados", valor: textoDeArchivos(insumos.length) }]
                         : []),
                     ]}
                   />
@@ -514,6 +549,7 @@ export default function JobResultPage() {
               generationId={generation.id}
               hasInforme={!!generation.outputFiles?.informeHtml}
               hasActa={!!generation.outputFiles?.actaHtml}
+              conPresentacion={Boolean(generation.outputFiles?.pptxRequested || generation.outputFiles?.presentacionPptx)}
               onRefreshed={(data) => { pptxTriggered.current = false; setGeneration(data); }}
             />
           )}
@@ -523,8 +559,13 @@ export default function JobResultPage() {
             <Boton variante="secundario" href="/dashboard/historial" flecha="vuelve">
               Historial
             </Boton>
+            {generation.meetingId && !isFailed && (
+              <Boton variante="secundario" href={`/dashboard/reuniones/${generation.meetingId}?pestana=acta`} flecha="avanza">
+                Ver la reunión
+              </Boton>
+            )}
             {isCompleted && (
-              <Boton href="/dashboard/generar" flecha="crea">
+              <Boton href={conPropiedad("/dashboard/generar", generation.propertyId)} flecha="crea">
                 Nueva generación
               </Boton>
             )}
@@ -581,24 +622,41 @@ function ActaRequirementsChecklist({ requirements }: { requirements: ActaRequire
   );
 }
 
-function CorrectionPanel({ generationId, hasInforme, hasActa, onRefreshed }: { generationId: string; hasInforme: boolean; hasActa: boolean; onRefreshed: (data: Generation) => void }) {
+/** El mismo tope que aplica la ruta de corrección. */
+const MAX_ADJUNTOS = 10;
+
+function CorrectionPanel({ generationId, hasInforme, hasActa, conPresentacion, onRefreshed }: { generationId: string; hasInforme: boolean; hasActa: boolean; conPresentacion: boolean; onRefreshed: (data: Generation) => void }) {
   const [instruction, setInstruction] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
   const [error, setError] = useState("");
+  const [errorPorPlan, setErrorPorPlan] = useState(false);
   const [success, setSuccess] = useState("");
+  // Lo que quedó por fuera de la corrección (un adjunto ilegible, un documento muy largo).
+  const [advertencia, setAdvertencia] = useState("");
 
-  // Elegidos con el selector o soltados en la zona: como antes, hasta 10.
+  // Elegidos con el selector o soltados en la zona. Las mismas comprobaciones que Generar, antes de subir: un PDF de 60 MB terminaba en
+  // «Error de conexión».
   const handleFiles = (newFiles: File[]) => {
-    setFiles((prev) => [...prev, ...newFiles].slice(0, 10));
+    setErrorPorPlan(false);
+    const malo = newFiles.find((f) => esWordAntiguo(f.name) || f.size > limiteBytesPara(f.name));
+    if (malo) {
+      setError(esWordAntiguo(malo.name) ? mensajeDeWordAntiguo(malo.name) : mensajeDeTamano(malo));
+      return;
+    }
+    const todos = [...files, ...newFiles];
+    setError(todos.length > MAX_ADJUNTOS ? `Puedes adjuntar hasta ${MAX_ADJUNTOS} archivos por corrección: no se agregaron los últimos ${todos.length - MAX_ADJUNTOS}.` : "");
+    setFiles(todos.slice(0, MAX_ADJUNTOS));
   };
 
   const handleCorrect = async () => {
-    if (!instruction.trim() && files.length === 0) return;
+    if (loading || (!instruction.trim() && files.length === 0)) return;
     setLoading(true);
     setError("");
+    setErrorPorPlan(false);
     setSuccess("");
+    setAdvertencia("");
     setUploadStatus("");
 
     try {
@@ -612,10 +670,10 @@ function CorrectionPanel({ generationId, hasInforme, hasActa, onRefreshed }: { g
         const result = await upload(await rutaDeSubidaActual(file.name, "corrections", usuarioId), file, {
           access: "private",
           handleUploadUrl: "/api/upload/token",
-          contentType: file.type || "application/octet-stream",
+          contentType: tipoDeArchivo(file),
           multipart: file.size > 10 * 1024 * 1024,
         });
-        blobFiles.push({ url: result.url, name: file.name, type: file.type, size: file.size });
+        blobFiles.push({ url: result.url, name: file.name, type: tipoDeArchivo(file), size: file.size });
       }
 
       setUploadStatus("Aplicando corrección…");
@@ -629,9 +687,10 @@ function CorrectionPanel({ generationId, hasInforme, hasActa, onRefreshed }: { g
           blobFiles,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Error al corregir.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setError(data?.error || "La corrección tardó demasiado o falló. El documento no cambió: inténtalo de nuevo, o pide menos cambios a la vez.");
+        setErrorPorPlan(esLimiteDePlan(data));
         return;
       }
 
@@ -639,20 +698,25 @@ function CorrectionPanel({ generationId, hasInforme, hasActa, onRefreshed }: { g
       const docNames = docs.map((d: string) => d === "informe" ? "Informe" : "Acta").join(" y ");
       // `warning` llega cuando algún documento quedó fuera (demasiado extenso o
       // respuesta cortada). Callarlo dejaba creer que se corrigió todo.
-      const warning = typeof data.warning === "string" ? data.warning : "";
+      setAdvertencia(typeof data.warning === "string" ? data.warning : "");
       // Concordancia: «Acta actualizada», «Informe actualizado», «Informe y Acta actualizados».
       const actualizado = docs.length > 1 ? "actualizados" : docs[0] === "acta" ? "actualizada" : "actualizado";
-      setSuccess(
-        `${docNames} ${actualizado} exitosamente.${hasInforme ? " La presentación PPTX se regenerará." : ""}` +
-          (warning ? ` ${warning}` : "")
-      );
+      setSuccess(`${docNames} ${actualizado}.${docs.includes("informe") && conPresentacion ? " La presentación se vuelve a armar con los cambios." : ""}`);
       setInstruction("");
       setFiles([]);
 
       const refreshRes = await fetch(`/api/jobs/${generationId}`);
       if (refreshRes.ok) onRefreshed(await refreshRes.json());
-    } catch {
-      setError("Error de conexión.");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      // Los errores del almacenamiento llegan en inglés: se dice cuál fue, no «error de conexión» para todo.
+      setError(
+        /content.?type|not allowed/i.test(msg)
+          ? "Uno de los archivos tiene un formato que no reconocemos. Guárdalo como PDF, .docx, Excel o imagen y vuelve a intentarlo."
+          : /too large|maximum size|exceeded|greater than/i.test(msg)
+            ? "Uno de los archivos supera el tamaño permitido."
+            : "Se perdió la conexión. El documento no cambió: revisa tu internet e inténtalo de nuevo.",
+      );
     } finally {
       setLoading(false);
       setUploadStatus("");
@@ -682,10 +746,11 @@ function CorrectionPanel({ generationId, hasInforme, hasActa, onRefreshed }: { g
           <ZonaSubida
             compacta
             titulo="Subir archivos adicionales"
-            texto="Audios, PDF, fotos, Excel: para complementar información faltante."
+            texto="Audios, PDF, Word (.docx), fotos o Excel: para complementar información faltante."
             etiquetaAccesible="Subir archivos adicionales para la corrección"
             multiple
-            accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.jpg,.jpeg,.png,.webp,.mp3,.wav,.ogg,.m4a,.webm"
+            accept={ACCEPT_ARCHIVOS}
+            deshabilitado={loading}
             alElegir={handleFiles}
           />
 
@@ -696,15 +761,16 @@ function CorrectionPanel({ generationId, hasInforme, hasActa, onRefreshed }: { g
                   key={`${file.name}-${i}`}
                   nombre={file.name}
                   detalle={pesoLegible(file.size)}
-                  estado="listo"
-                  alQuitar={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                  estado={loading ? "espera" : "anadido"}
+                  alQuitar={loading ? undefined : () => setFiles((prev) => prev.filter((_, j) => j !== i))}
                 />
               ))}
             </ListaArchivos>
           )}
 
-          {error && <Aviso tipo="error" enLinea titulo={error} />}
+          {error && <Aviso tipo="error" enLinea titulo={error} accion={errorPorPlan ? VER_PLANES : undefined} />}
           {success && <Aviso tipo="ok" enLinea titulo={success} />}
+          {advertencia && <Aviso tipo="aviso" enLinea titulo="Revisa esto:" texto={advertencia} />}
 
           <div className="enviar">
             <Boton onClick={handleCorrect} disabled={!canSubmit} cargando={loading} textoCargando="Corrigiendo…">

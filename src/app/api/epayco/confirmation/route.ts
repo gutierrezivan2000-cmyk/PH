@@ -46,3 +46,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }
 }
+
+/** Según cómo esté configurada la cuenta, ePayco avisa por GET (los datos llegan en la dirección). Sin esto respondía 405. */
+export async function GET(req: NextRequest) {
+  return POST(req);
+}

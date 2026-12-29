@@ -21,6 +21,7 @@ import { Persona, fechaLarga } from "@/components/admin/Persona";
 import { LEGAL_VERSION } from "@/lib/legal/empresa";
 import { informeDeConsumo } from "@/lib/consumo/reporte";
 import { asegurarColumnasDeConsumo } from "@/lib/consumo/registrar";
+import { normalizePlanId } from "@/lib/plan";
 import { AccionesDeUsuario } from "./AccionesDeUsuario";
 import { esAdminDeEntorno } from "@/lib/admin-emails";
 
@@ -152,6 +153,11 @@ async function UsuarioDetail({ id }: { id: string }) {
 
   const isGoogle = user.accounts.some((a) => a.provider === "google");
   const sub = user.subscription;
+  // Lo que ya tiene y no ha vencido: «Dar acceso» se suma a eso, y el botón lo dice antes de confirmar.
+  const vigencia =
+    sub?.status === "active" && (!sub.currentPeriodEnd || sub.currentPeriodEnd > new Date())
+      ? { planId: normalizePlanId(sub.planId), hasta: sub.currentPeriodEnd?.toISOString() ?? null }
+      : null;
 
   const addonNames: Record<string, string> = {
     metra: "Metra",
@@ -174,6 +180,7 @@ async function UsuarioDetail({ id }: { id: string }) {
             banned={user.banned}
             adminId={admin?.userId ?? null}
             esPropietario={esAdminDeEntorno(admin?.email)}
+            vigencia={vigencia}
           />
         }
       />

@@ -1,7 +1,8 @@
 /** Responder o dejar una nota interna en un ticket desde el panel: texto acotado e `internal` booleano de verdad. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { admin, log, db } = vi.hoisted(() => ({
+const { admin, log, db, correo } = vi.hoisted(() => ({
+  correo: vi.fn(),
   // `current: null` simula a alguien que no es administrador (requireAdminOr401 responde 403).
   admin: { current: { userId: "adm", email: "adm@x.com" } as { userId: string; email: string } | null },
   log: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock("@/lib/admin-auth", () => ({
   logAdminAction: (...a: unknown[]) => log(...a),
 }));
 vi.mock("@/lib/db", () => ({ db }));
+vi.mock("@/lib/email", () => ({ sendTicketReplyEmail: (...a: unknown[]) => correo(...a) }));
 
 import { POST } from "./route";
 
@@ -27,7 +29,9 @@ const postCrudo = (texto: string) => new Request("http://x/api", { method: "POST
 const ctx = (id = "t1") => ({ params: Promise.resolve({ id }) });
 
 beforeEach(() => {
-  db.ticket.findUnique.mockReset().mockResolvedValue({ id: "t1", status: "open" });
+  db.ticket.findUnique.mockReset().mockResolvedValue({ id: "t1", status: "open", subject: "No carga", user: { email: "ana@x.co" } });
+  correo.mockReset().mockResolvedValue({ sent: true });
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.co");
   db.ticket.update.mockReset().mockImplementation(async (a: unknown) => a);
   db.ticketMessage.create.mockReset().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "m1", ...data }));
   db.$transaction.mockReset().mockImplementation(async (ops: Promise<unknown>[]) => Promise.all(ops));
@@ -42,6 +46,22 @@ describe("POST /api/admin/tickets/[id]/messages", () => {
     expect(db.ticketMessage.create.mock.calls[0][0].data).toEqual({ ticketId: "t1", fromAdmin: true, authorId: "adm", content: "Ya lo revisamos.", internal: false });
     expect(db.ticket.update.mock.calls[0][0].data).toMatchObject({ status: "pending" });
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ action: "ticket.reply", metadata: { internal: false, contentLength: "Ya lo revisamos.".length } }));
+  });
+
+  it("una respuesta avisa por correo a quien abrió el ticket, sin el contenido, con el enlace al ticket", async () => {
+    const r = await POST(post({ content: "La clave es 123" }), ctx());
+    expect(correo).toHaveBeenCalledExactlyOnceWith({ to: "ana@x.co", subject: "No carga", url: "https://app.co/dashboard/soporte/t1", clave: "m1" });
+    expect((await r.json()).avisado).toBe(true);
+  });
+
+  it("una nota interna NO avisa, y un correo que falla no tumba la respuesta", async () => {
+    await POST(post({ content: "Ojo con este cliente", internal: true }), ctx());
+    expect(correo).not.toHaveBeenCalled();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    correo.mockRejectedValueOnce(new Error("proveedor caído"));
+    const r = await POST(post({ content: "Listo" }), ctx());
+    expect(r.status).toBe(201);
+    expect((await r.json()).avisado).toBe(false);
   });
 
   it("una nota interna no cambia el estado del ticket", async () => {

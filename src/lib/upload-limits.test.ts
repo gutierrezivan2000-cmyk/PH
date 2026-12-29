@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   esAudio, limiteMbPara, limiteBytesPara, extensionDe,
-  ALLOWED_CONTENT_TYPES, MAX_AUDIO_MB, MAX_DOC_MB, formatoTamano,
+  ACCEPT_ARCHIVOS, ALLOWED_CONTENT_TYPES, MAX_AUDIO_MB, MAX_DOC_MB, formatoTamano, tipoDeArchivo,
   ACCEPT_REUNION, TIPOS_ARCHIVO_REUNION, esArchivoDeReunion, esTipoDeReunionPermitido, tipoDeArchivoReunion,
 } from "./upload-limits";
 
@@ -43,6 +43,17 @@ describe("topes por tipo de archivo", () => {
     for (const t of ["audio/mp4", "audio/x-m4a", "audio/3gpp", "audio/amr", "audio/opus", "audio/aac"]) {
       expect(ALLOWED_CONTENT_TYPES).toContain(t);
     }
+  });
+
+  it("una grabación en .mp4, .webm o .3gp se sube como audio aunque el navegador la llame video", () => {
+    for (const [name, type] of [["zoom.mp4", "video/mp4"], ["meet.webm", "video/webm"], ["celular.3gp", "video/3gpp"], ["nota.m4a", "audio/x-m4a"], ["sin-tipo.mp3", ""]]) {
+      expect(ALLOWED_CONTENT_TYPES, name).toContain(tipoDeArchivo({ name, type }));
+    }
+  });
+
+  it("el selector no ofrece .doc: no lo sabemos leer", () => {
+    expect(ACCEPT_ARCHIVOS.split(",")).not.toContain(".doc");
+    expect(ACCEPT_ARCHIVOS.split(",")).toContain(".docx");
   });
 
   it("el tope de audio es coherente con el tiempo de transcripción disponible", () => {

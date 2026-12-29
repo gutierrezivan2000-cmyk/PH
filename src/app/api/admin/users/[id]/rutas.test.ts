@@ -79,6 +79,14 @@ describe("dar acceso", () => {
     expect(dias).toBe(30);
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ action: "user.grant_access", metadata: { planId: "pro", dias: 30, from: null } }));
   });
+  it("a un cliente con el plan pagado se le suman los días, y la auditoría guarda hasta cuándo iba", async () => {
+    const fin = new Date(Date.now() + 25 * 86_400_000);
+    db.subscription.findUnique.mockResolvedValue({ planId: "business", status: "active", currentPeriodStart: new Date(), currentPeriodEnd: fin });
+    db.subscription.upsert.mockImplementation(async ({ update }: { update: Record<string, unknown> }) => ({ id: "s1", ...update }));
+    expect((await darAcceso(req({ planId: "business", dias: 10 }), ctx())).status).toBe(200);
+    expect(db.subscription.upsert.mock.calls[0][0].update.currentPeriodEnd).toEqual(new Date(fin.getTime() + 10 * 86_400_000));
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ from: { planId: "business", status: "active", hasta: fin.toISOString() } }) }));
+  });
   it("rechaza planes o días inválidos y usuarios que no existen", async () => {
     expect((await darAcceso(req({ planId: "gratis", dias: 30 }), ctx())).status).toBe(400);
     expect((await darAcceso(req({ planId: "pro", dias: 9999 }), ctx())).status).toBe(400);

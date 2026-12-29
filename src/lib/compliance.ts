@@ -214,10 +214,28 @@ export function monthlyReportItem(today: Date): AutoItem {
     key: `informe-${y}-${m}`,
     title: `Informe de gestión de ${monthName}`,
     description:
-      "Generar el informe de gestión del mes para la copropiedad. Se marca automáticamente al completar una generación en SOPH.IA.",
+      "Generar el informe de gestión del mes para la copropiedad. Se marca solo cuando generas ese informe en SOPH.IA.",
     category: "informe",
     dueDate: iso(y, m, lastDayOfMonth(y, m)),
   };
+}
+
+/**
+ * Los informes que le tocan a la copropiedad: el del mes y el del mes anterior. Con solo el del mes, el 1.º desaparecía de la bitácora el
+ * informe que no se había hecho, en vez de quedar vencido. El anterior no se pide si la copropiedad se agregó después de que venció.
+ */
+export function informesPorEntregar(today: Date, alta?: Date | null): AutoItem[] {
+  const actual = monthlyReportItem(today);
+  // El día 15 (mediodía de Bogotá) del mes anterior: nunca cae en otro mes por la zona horaria.
+  const [y, m] = fechaEnBogota(today).split("-").map(Number);
+  const anterior = monthlyReportItem(new Date(Date.UTC(m === 1 ? y - 1 : y, m === 1 ? 11 : m - 2, 15, 17)));
+  if (alta && anterior.dueDate < fechaEnBogota(alta)) return [actual];
+  return [anterior, actual];
+}
+
+/** ¿Esta generación trae de verdad el informe de gestión? Un acta (también la de una reunión) no lo reemplaza. */
+export function traeInforme(outputFiles: unknown): boolean {
+  return Boolean(outputFiles && typeof outputFiles === "object" && (outputFiles as { informeHtml?: unknown }).informeHtml);
 }
 
 // ── Assembly-derived deadlines (Ley 675) ────────────────────────────────────

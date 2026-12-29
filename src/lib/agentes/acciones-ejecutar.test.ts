@@ -15,7 +15,7 @@ const { db, estado } = vi.hoisted(() => {
   };
   const db = {
     agentAction: {
-      count: async ({ where }: { where: { status: string } }) => estado.acciones.filter((a) => a.status === where.status).length,
+      count: async ({ where }: { where: { status: string; createdAt: { gte: Date } } }) => estado.acciones.filter((a) => a.status === where.status && ((a.createdAt as Date) ?? new Date()) >= where.createdAt.gte).length,
       create: async ({ data }: { data: Record<string, unknown> }) => { const a = { id: `a${estado.acciones.length + 1}`, status: "pendiente", ...data }; estado.acciones.push(a); return a; },
       findFirst: async ({ where }: { where: { id: string; userId: string } }) => {
         // La lectura ocurre ahora y la respuesta llega después (como la red): lo leído es una COPIA que no cambia sola.
@@ -69,12 +69,17 @@ describe("proponer", () => {
     expect((await proponerAccion(ctx(abiertos), { ...pago, datos: { unidad: "Apto 101", monto: -5 } })).ok).toBe(false);
     expect(await proponerAccion(ctx(abiertos), { ...pago, propertyId: "ajena" })).toMatchObject({ ok: false, error: expect.stringContaining("no existe") });
     expect(await proponerAccion(ctx(abiertos), { ...pago, datos: { ...pago.datos, unidad: "Apto 999" } })).toMatchObject({ ok: false, error: expect.stringContaining("No encuentro la unidad") });
-    expect(await proponerAccion(ctx(cerrados), pago)).toMatchObject({ ok: false, error: expect.stringContaining("no está disponible") });
+    expect(await proponerAccion(ctx(cerrados), pago)).toMatchObject({ ok: false, error: expect.stringContaining("Business y Élite") });
     expect(estado.acciones).toHaveLength(0);
   });
   it("hay un tope de acciones sin decidir", async () => {
     for (let i = 0; i < 20; i++) estado.acciones.push({ id: `x${i}`, userId: "u1", status: "pendiente" });
     expect(await proponerAccion(ctx(abiertos), pago)).toMatchObject({ ok: false, error: expect.stringContaining("demasiadas") });
+  });
+  it("las tarjetas viejas que nadie decidió no bloquean para siempre", async () => {
+    const vieja = new Date(Date.now() - 10 * 86_400_000);
+    for (let i = 0; i < 40; i++) estado.acciones.push({ id: `x${i}`, userId: "u1", status: "pendiente", createdAt: vieja });
+    expect((await proponerAccion(ctx(abiertos), pago)).ok).toBe(true);
   });
 });
 
@@ -121,7 +126,7 @@ describe("decidir", () => {
     const p = await proponerAccion(ctx(abiertos), pago);
     if (!p.ok) throw new Error("no se propuso");
     const r = await decidirAccion("u1", p.id, "aprobar", cerrados);
-    expect(r).toMatchObject({ ok: false, estado: "fallida" });
+    expect(r).toMatchObject({ ok: false, estado: "fallida", mensaje: expect.stringContaining("Business y Élite") });
     expect(estado.pagos).toHaveLength(0);
     expect(estado.acciones[0].status).toBe("fallida");
   });

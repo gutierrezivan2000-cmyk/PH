@@ -126,6 +126,56 @@ describe.skipIf(!base)("recorrido del presupuesto contra un Postgres real", () =
     ]);
   });
 
+  describe("el recaudo de Cartera entra al presupuesto", () => {
+    const pagar = (amount: number, receivedAt: string) =>
+      db().unitPayment.create({ data: { userId: "u1", propertyId: "p1", unitId: "un1", amount, method: "transferencia", receivedAt: new Date(receivedAt) } });
+    const recaudoDe = async (mes: number, year = 2026) => ((await ver(year)) as unknown as { recaudo: Record<string, unknown>[] }).recaudo[mes - 1];
+    const registrar = async (clave: string, amount: number, extra: Record<string, unknown> = {}) =>
+      leer(await movimientos.POST(pet("/", { propertyId: "p1", type: "ingreso", amount, date: `${clave}-28`, itemId: "cuotas", concept: "Recaudo", recaudoDe: clave, ...extra })));
+    beforeEach(async () => {
+      await db().unit.create({ data: { id: "un1", userId: "u1", propertyId: "p1", label: "Apto 1" } });
+    });
+
+    it("suma los pagos de cada mes por la fecha de Bogotá, sin tocar la ejecución", async () => {
+      await pagar(350_000, "2026-11-05T17:00:00Z");
+      await pagar(150_000, "2026-12-01T03:00:00Z"); // 30 de noviembre, 10 p. m. en Bogotá
+      await pagar(999, "2027-01-01T03:00:00Z"); // 31 de diciembre en Bogotá: es de 2026
+      await pagar(777, "2026-01-01T03:00:00Z"); // 31 de diciembre de 2025
+      expect(await recaudoDe(11)).toEqual({ mes: 11, total: 500_000, pagos: 2, registrado: null });
+      expect(await recaudoDe(12)).toMatchObject({ total: 999 });
+      expect(await recaudoDe(1)).toMatchObject({ total: 0, pagos: 0 });
+      expect(await recaudoDe(12, 2025)).toMatchObject({ total: 777 });
+      expect((await ver()).execution.ingresos.executed).toBe(0);
+    });
+
+    it("se registra una sola vez: el segundo intento no duplica el ingreso", async () => {
+      await pagar(500_000, "2026-11-05T17:00:00Z");
+      expect((await registrar("2026-11", 500_000)).estado).toBe(201);
+      expect(await registrar("2026-11", 500_000)).toMatchObject({ estado: 409, error: expect.stringContaining("El recaudo de noviembre de 2026 ya está registrado") });
+      expect((await ver()).execution.ingresos.executed).toBe(500_000);
+      expect(await recaudoDe(11)).toMatchObject({ registrado: 500_000 });
+
+      // Llega otro pago de ese mes: se ve la diferencia; al borrar el movimiento se puede registrar de nuevo.
+      await pagar(100_000, "2026-11-20T17:00:00Z");
+      expect(await recaudoDe(11)).toMatchObject({ total: 600_000, registrado: 500_000 });
+      await movimientos.DELETE(pet(`/?id=${(await ver()).entries[0].id}`));
+      expect(await recaudoDe(11)).toMatchObject({ registrado: null });
+      expect((await registrar("2026-11", 600_000)).estado).toBe(201);
+      // Otro mes no estorba, y un ingreso corriente no cuenta como recaudo.
+      expect((await registrar("2026-10", 10_000)).estado).toBe(201);
+      await mover("ingreso", 5_000, "2026-09-10", "cuotas");
+      expect(await recaudoDe(9)).toMatchObject({ registrado: null });
+    });
+
+    it("solo es un ingreso, con fecha de su mes, y solo de quien administra la copropiedad", async () => {
+      expect((await registrar("2026-11", 1, { type: "gasto" })).estado).toBe(400);
+      expect((await registrar("2026-13", 1)).estado).toBe(400);
+      expect(await registrar("2026-11", 1, { date: "2026-12-01" })).toMatchObject({ estado: 400, error: expect.stringContaining("noviembre de 2026") });
+      sesion.userId = "u2";
+      expect((await registrar("2026-11", 1)).estado).toBe(404);
+    });
+  });
+
   it("otra cuenta no puede ver, cambiar ni exportar este presupuesto", async () => {
     await mover("gasto", 100_000, "2026-01-15", "vig");
     const [mov] = (await ver()).entries;

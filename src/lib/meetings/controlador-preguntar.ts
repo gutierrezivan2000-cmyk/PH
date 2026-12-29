@@ -6,6 +6,7 @@
  * (solo lo que se contestó completo): así una pregunta sin respuesta no se mezcla con la próxima. La conversación vive solo aquí;
  * no se guarda en ningún lado.
  */
+import { esLimiteDePlan } from "@/lib/limite-de-plan";
 import { MAX_PREGUNTA, type TurnoDePreguntar } from "./preguntar-pedido";
 import { historialParaEnviar, type TurnoDeConversacion } from "./preguntar-pantalla";
 
@@ -54,7 +55,7 @@ export function crearControladorDePreguntar({ responder }: { responder: Responde
       ponerEnTurno(idRespuesta, { estado: control.signal.aborted ? "detenida" : cortada ? "cortada" : "lista" });
     } catch (e) {
       if (control.signal.aborted) ponerEnTurno(idRespuesta, { estado: "detenida" });
-      else ponerEnTurno(idRespuesta, { estado: "error", error: mensajeDe(e) });
+      else ponerEnTurno(idRespuesta, { estado: "error", error: mensajeDe(e), ...(esLimiteDePlan(e) ? { porPlan: true } : {}) });
     } finally {
       if (actual === control) actual = null;
       cambiar({ enviando: false });

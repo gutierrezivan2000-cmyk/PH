@@ -288,6 +288,107 @@ export async function sendMeetingReadyEmail(params: {
   }
 }
 
+/** El mismo marco de los avisos de la plataforma: título, datos y un botón. */
+function correoDeAviso(p: { titulo: string; destacado: string; detalle?: string; texto: string; boton: string; url: string; pie?: string }): string {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;">
+  <div style="max-width:480px;margin:40px auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+    <div style="background:#0C1428;padding:28px 24px;text-align:center;">
+      <h1 style="color:#fff;font-size:26px;margin:0;font-weight:800;letter-spacing:-0.5px;">SOPH.IA</h1>
+    </div>
+    <div style="padding:28px 24px;">
+      <h2 style="color:#1f2937;font-size:19px;margin:0 0 8px;">${escapeHtml(p.titulo)}</h2>
+      <p style="color:#374151;font-size:15px;font-weight:600;margin:0 0 4px;">${escapeHtml(p.destacado)}</p>
+      ${p.detalle ? `<p style="color:#6b7280;font-size:13px;line-height:1.5;margin:0 0 4px;">${escapeHtml(p.detalle)}</p>` : ""}
+      <p style="color:#6b7280;font-size:14px;line-height:1.6;margin:16px 0 24px;">${escapeHtml(p.texto)}</p>
+      <div style="text-align:center;margin:0 0 20px;">
+        <a href="${escapeHtml(p.url)}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">${escapeHtml(p.boton)}</a>
+      </div>
+      ${p.pie ? `<p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">${escapeHtml(p.pie)}</p>` : ""}
+    </div>
+    <div style="border-top:1px solid #f3f4f6;padding:16px 24px;text-align:center;">
+      <p style="color:#d1d5db;font-size:11px;margin:0;">SOPH.IA &copy; ${new Date().getFullYear()}</p>
+    </div>
+  </div>
+</body></html>`;
+}
+
+/**
+ * La reunión no terminó: se quedó sin horas (`sin_cupo`) o falló (`error`). La pantalla promete «te avisamos por correo», y quien cerró la
+ * página solo se enteraba si la reunión salía bien. Dice qué pasó y qué hacer; nada del contenido. Best-effort: nunca lanza.
+ */
+export async function sendMeetingStoppedEmail(params: {
+  to: string;
+  title: string;
+  propertyName: string;
+  causa: "sin_cupo" | "error";
+  /** El motivo que ya se muestra en la reunión («Dura 3 h y te quedan 2 h…»). */
+  motivo: string;
+  /** Tener más horas no la arregla (pasa del máximo por reunión): el motivo ya dice qué hacer. */
+  sinSalida?: boolean;
+  url: string;
+  /** Una clave por transición: un reintento del mismo aviso no lo manda dos veces. */
+  clave: string;
+}): Promise<{ sent: boolean }> {
+  if (!params.to || !process.env.RESEND_API_KEY) return { sent: false };
+  const titulo = params.title.replace(/\s+/g, " ").trim().slice(0, 140) || "Reunión";
+  const sinHoras = params.causa === "sin_cupo";
+  try {
+    const res = await getResend().emails.send(
+      {
+        from: FROM_EMAIL,
+        to: params.to,
+        subject: sinHoras && !params.sinSalida ? `Tu reunión «${titulo}» necesita más horas — SOPH.IA` : `No pudimos terminar tu reunión «${titulo}» — SOPH.IA`,
+        html: correoDeAviso({
+          titulo: sinHoras && !params.sinSalida ? "Tu reunión está esperando horas" : "No pudimos terminar tu reunión",
+          destacado: titulo,
+          detalle: params.propertyName,
+          texto: params.sinSalida
+            ? `${params.motivo.trim()} El audio está guardado.`
+            : sinHoras
+            ? `${params.motivo.trim()} El audio está guardado: cuando tengas horas, ábrela y toca «Procesar de nuevo».`
+            : `${params.motivo.trim()} El audio está guardado: ábrela y toca «Reintentar». Si vuelve a pasar, escríbenos desde Configuración, en Soporte.`,
+          boton: "Abrir la reunión",
+          url: params.url,
+          pie: "Por privacidad, este correo no incluye nada del contenido de la reunión.",
+        }),
+      },
+      { idempotencyKey: params.clave }
+    );
+    return { sent: !res.error };
+  } catch (e) {
+    console.error("[email] aviso de reunión detenida:", e instanceof Error ? e.message : e);
+    return { sent: false };
+  }
+}
+
+/** Avisa a quien abrió un ticket que el equipo le respondió. Lleva el asunto, no la respuesta. Best-effort: nunca lanza. */
+export async function sendTicketReplyEmail(params: { to: string; subject: string; url: string; clave: string }): Promise<{ sent: boolean }> {
+  if (!params.to || !process.env.RESEND_API_KEY) return { sent: false };
+  const asunto = params.subject.replace(/\s+/g, " ").trim().slice(0, 140) || "Tu ticket";
+  try {
+    const res = await getResend().emails.send(
+      {
+        from: FROM_EMAIL,
+        to: params.to,
+        subject: `Respondimos tu ticket «${asunto}» — SOPH.IA`,
+        html: correoDeAviso({
+          titulo: "Respondimos tu ticket",
+          destacado: asunto,
+          texto: "Lee la respuesta y contéstanos en el mismo ticket. No respondas a este correo: no lo recibimos.",
+          boton: "Leer la respuesta",
+          url: params.url,
+        }),
+      },
+      { idempotencyKey: `ticket-respuesta/${params.clave}` }
+    );
+    return { sent: !res.error };
+  } catch (e) {
+    console.error("[email] aviso de ticket:", e instanceof Error ? e.message : e);
+    return { sent: false };
+  }
+}
+
 const TIPO_DE_PQRS: Record<string, string> = { peticion: "Petición", queja: "Queja", reclamo: "Reclamo", sugerencia: "Sugerencia" };
 
 /**

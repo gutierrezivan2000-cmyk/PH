@@ -10,6 +10,11 @@ export interface EliteSession {
   name: string | null;
   /** Canonical plan, or "beta"/"demo" for grandfathered/demo access. */
   plan: "elite" | "beta" | "demo";
+  /**
+   * El plan Élite venció o se canceló: puede consultar su portafolio, pero no lanzar trabajo nuevo. Trae el motivo, listo para mostrar.
+   * Antes solo se miraba QUÉ plan tenía y no si estaba vigente: una cuenta vencida seguía generando lotes de IA sin pagar.
+   */
+  sinVigencia?: string;
 }
 
 /**
@@ -48,7 +53,13 @@ export async function requireElite(): Promise<EliteSession | null> {
     select: { planId: true },
   });
   if (normalizePlanId(sub?.planId) === "elite") {
-    return { userId: session.user.id, email: session.user.email, name: session.user.name ?? null, plan: "elite" };
+    return {
+      userId: session.user.id,
+      email: session.user.email,
+      name: session.user.name ?? null,
+      plan: "elite",
+      ...(access.allowed ? {} : { sinVigencia: access.reason || "Tu plan no está vigente. Renuévalo en Suscripción para seguir generando." }),
+    };
   }
 
   return null;

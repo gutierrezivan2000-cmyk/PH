@@ -51,6 +51,8 @@ export type TurnoDeConversacion =
       estado: "escribiendo" | "lista" | "cortada" | "detenida" | "error";
       /** Por qué falló (solo con `estado: "error"`). */
       error?: string;
+      /** Falló por el plan (sin mensajes, sin suscripción): la pantalla ofrece «Ver planes». */
+      porPlan?: boolean;
     };
 
 /**

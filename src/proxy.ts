@@ -59,9 +59,15 @@ export function proxy(req: NextRequest) {
     return NextResponse.redirect(new URL("/dashboard", req.nextUrl));
   }
 
-  // Protect dashboard routes
+  // Protect dashboard routes. Tras entrar se vuelve a la página pedida: quien paga por PSE regresa de su banco a veces en otro
+  // navegador, sin sesión, y perder la dirección era perder la referencia de su pago. Solo viajan la ruta y la consulta de esta
+  // misma aplicación (nunca el dominio), y la pantalla de ingreso vuelve a revisarlas (lib/destino-seguro.ts).
   if (!isLoggedIn && isDashboard) {
-    return NextResponse.redirect(new URL("/login", req.nextUrl));
+    const ingreso = new URL("/login", req.nextUrl);
+    url.searchParams.delete("_rsc"); // marca interna de Next en la navegación entre pantallas
+    const destino = `${url.pathname}${url.search}`;
+    if (destino !== "/dashboard") ingreso.searchParams.set("callbackUrl", destino);
+    return NextResponse.redirect(ingreso);
   }
 
   return NextResponse.next();

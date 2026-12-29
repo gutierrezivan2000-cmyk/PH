@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { upload as blobUpload } from "@vercel/blob/client";
 import { rutaDeSubidaActual } from "@/lib/blob-owner-client";
+import { esWordAntiguo, mensajeDeWordAntiguo } from "@/lib/parsers/lectura";
+import { limiteBytesPara, mensajeDeTamano, tipoDeArchivo } from "@/lib/upload-limits";
 import {
   AGENTES,
   Aviso,
@@ -119,7 +121,9 @@ export default function OnboardingPage() {
   const [loading, setLoading] = useState(false);
 
   // Step 1: Profile
-  const [name, setName] = useState(session?.user?.name ?? "");
+  // La sesión llega un instante después de pintar: mientras la persona no escriba, el campo muestra el nombre de su cuenta.
+  const [nameEscrito, setName] = useState<string | null>(null);
+  const name = nameEscrito ?? session?.user?.name ?? "";
   const [cargo, setCargo] = useState("");
   const [company, setCompany] = useState("");
   const [phone, setPhone] = useState("");
@@ -138,10 +142,30 @@ export default function OnboardingPage() {
 
   const [error, setError] = useState("");
   const [docWarning, setDocWarning] = useState("");
+  // Por qué no se aceptó el archivo elegido en el paso 3.
+  const [errorDoc, setErrorDoc] = useState("");
   const [skipped, setSkipped] = useState(false);
   const [savedPropertyId, setSavedPropertyId] = useState<string | null>(null);
 
+  // Los que ya quedaron guardados: si falló solo uno y se cambia, al reintentar no se sube el otro dos veces.
+  const subidos = useRef(new Set<File>());
+
   const TOTAL_STEPS = 4;
+
+  /** Se rechaza al elegirlo, con lo que hay que hacer: un .doc se subía y después nadie podía leerlo. */
+  const elegirDoc = (archivo: File | undefined, guardar: (f: File) => void) => {
+    if (!archivo) return;
+    const problema = esWordAntiguo(archivo.name)
+      ? mensajeDeWordAntiguo(archivo.name)
+      : archivo.size > limiteBytesPara(archivo.name)
+        ? mensajeDeTamano(archivo)
+        : "";
+    setErrorDoc(problema);
+    if (problema) return;
+    guardar(archivo);
+    // Un archivo nuevo merece otro intento: con el aviso de la subida anterior puesto, «Ir al inicio» ya no lo subía.
+    setDocWarning("");
+  };
 
   const handleFinish = async () => {
     setLoading(true);
@@ -154,8 +178,8 @@ export default function OnboardingPage() {
       });
 
       if (!profileRes.ok) {
-        const data = await profileRes.json();
-        setError(data.error || "Error al guardar el perfil. Intenta de nuevo.");
+        const data = await profileRes.json().catch(() => null);
+        setError(data?.error || "No pudimos guardar tu perfil. Intenta de nuevo.");
         setLoading(false);
         return;
       }
@@ -177,7 +201,9 @@ export default function OnboardingPage() {
 
           if (!propRes || !propRes.ok) {
             console.error("[ONBOARDING] Property save failed");
-            setError("No pudimos guardar tu propiedad. Revisa tu conexión e intenta de nuevo.");
+            // Lo que diga el servidor (p. ej. el tope del plan) antes que culpar a la conexión.
+            const d = (await propRes?.json().catch(() => null)) as { error?: unknown } | null;
+            setError(typeof d?.error === "string" && d.error ? d.error : "No pudimos guardar tu propiedad. Revisa tu conexión e intenta de nuevo.");
             setLoading(false);
             return;
           }
@@ -195,13 +221,13 @@ export default function OnboardingPage() {
 
           const failedDocs: string[] = [];
           for (const doc of docsToUpload) {
-            if (!doc.file) continue;
+            if (!doc.file || subidos.current.has(doc.file)) continue;
             try {
               // El servidor solo autoriza rutas `subidas/<tu id>/…`.
               const result = await blobUpload(await rutaDeSubidaActual(doc.file.name, `property-docs/${propertyId}`, session?.user?.id), doc.file, {
                 access: "private",
                 handleUploadUrl: "/api/upload/token",
-                contentType: doc.file.type || "application/octet-stream",
+                contentType: tipoDeArchivo(doc.file),
               });
               const docRes = await fetch(`/api/properties/${propertyId}/documents`, {
                 method: "POST",
@@ -211,10 +237,11 @@ export default function OnboardingPage() {
                   name: doc.file.name,
                   url: result.url,
                   size: doc.file.size,
-                  mimeType: doc.file.type,
+                  mimeType: tipoDeArchivo(doc.file),
                 }),
               });
               if (!docRes.ok) throw new Error("Document registration failed");
+              subidos.current.add(doc.file);
             } catch (err) {
               console.error("[ONBOARDING] Doc upload failed:", err);
               failedDocs.push(doc.file.name);
@@ -594,7 +621,7 @@ export default function OnboardingPage() {
               {step === 3 && (
                 <>
                   <div className="onb-form">
-                    <GrupoCampos titulo="Manual de convivencia" nota="PDF o Word">
+                    <GrupoCampos titulo="Manual de convivencia" nota="PDF o Word (.docx)">
                       <div className="onb-doc">
                         {manualFile ? (
                           <ListaArchivos etiquetaAccesible="Manual de convivencia elegido">
@@ -611,15 +638,15 @@ export default function OnboardingPage() {
                             compacta
                             titulo="Suelta aquí el manual"
                             texto="o haz clic para elegirlo."
-                            accept=".pdf,.docx,.doc"
+                            accept=".pdf,.docx"
                             etiquetaAccesible="Elegir el manual de convivencia (PDF o Word)"
-                            alElegir={(archivos) => { if (archivos[0]) setManualFile(archivos[0]); }}
+                            alElegir={(archivos) => elegirDoc(archivos[0], setManualFile)}
                           />
                         )}
                       </div>
                     </GrupoCampos>
 
-                    <GrupoCampos titulo="Reglamento interno" nota="PDF o Word">
+                    <GrupoCampos titulo="Reglamento interno" nota="PDF o Word (.docx)">
                       <div className="onb-doc">
                         {reglamentoFile ? (
                           <ListaArchivos etiquetaAccesible="Reglamento interno elegido">
@@ -636,13 +663,15 @@ export default function OnboardingPage() {
                             compacta
                             titulo="Suelta aquí el reglamento"
                             texto="o haz clic para elegirlo."
-                            accept=".pdf,.docx,.doc"
+                            accept=".pdf,.docx"
                             etiquetaAccesible="Elegir el reglamento interno (PDF o Word)"
-                            alElegir={(archivos) => { if (archivos[0]) setReglamentoFile(archivos[0]); }}
+                            alElegir={(archivos) => elegirDoc(archivos[0], setReglamentoFile)}
                           />
                         )}
                       </div>
                     </GrupoCampos>
+
+                    {errorDoc && <Aviso enLinea tipo="error" titulo="No agregamos el archivo." texto={errorDoc} />}
 
                     <NavPasos>
                       <Boton variante="secundario" flecha="vuelve" onClick={() => setStep(2)}>

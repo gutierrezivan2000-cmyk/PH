@@ -2,6 +2,7 @@
 
 import { ArrowUpRight, CircleAlert, CircleCheck, Clock, FileText, Gavel, ListChecks, ListOrdered, Sparkles, Users, Vote } from "lucide-react";
 import { Aviso, Boton, Etiqueta, Kpi, Kpis, Panel, Tabla, Vacio } from "@/components/kit";
+import { CompromisosDeReunion } from "@/components/reuniones/CompromisosDeReunion";
 import type { Ficha, HablanteDTO, ReunionDetalle } from "@/lib/meetings/dto";
 import {
   cifrasDeResumen, enOrdenDeMinuto, estadoDelResumen, minutoDeHallazgo, ordenDelDiaEnOrden, parrafosDeResumen, sePuedeReintentarElResumen,
@@ -52,8 +53,6 @@ function Minuto({ segundos, alIr }: { segundos: number; alIr: (ms: number) => vo
     </button>
   );
 }
-
-const SinDefinir = ({ texto }: { texto: string }) => <span className="re-res-nada">{texto}</span>;
 
 /**
  * El resumen de la reunión, a partir de la ficha que armó la IA: cifras, el resumen, y cada decisión, compromiso y
@@ -164,20 +163,7 @@ export function TabResumen({
       )}
 
       {compromisos.length > 0 && (
-        <Panel titulo="Compromisos" icono={ListChecks} tono="slate" nota={`${compromisos.length}`}>
-          <Tabla
-            etiquetaAccesible="Compromisos de la reunión"
-            filas={compromisos}
-            claveFila={(c) => c.id}
-            columnas={[
-              { id: "id", titulo: "N.º", ancho: "52px", principal: true, claseCelda: "k-c-id", celda: (c) => c.id },
-              { id: "texto", titulo: "Compromiso", ancho: "minmax(0, 4fr)", celda: (c) => c.texto },
-              { id: "responsable", titulo: "Responsable", ancho: "minmax(0, 1.5fr)", celda: (c) => c.responsable || <SinDefinir texto="Sin definir" /> },
-              { id: "fecha", titulo: "Fecha", ancho: "minmax(0, 1.3fr)", celda: (c) => c.fecha || <SinDefinir texto="Sin fecha" /> },
-              { id: "minuto", titulo: "Minuto", ancho: "auto", alinear: "fin", celda: (c) => <Minuto segundos={c.t} alIr={alIrAlMinuto} /> },
-            ]}
-          />
-        </Panel>
+        <CompromisosDeReunion meeting={meeting} compromisos={compromisos} minuto={(t) => <Minuto segundos={t} alIr={alIrAlMinuto} />} />
       )}
 
       {votaciones.length > 0 && (

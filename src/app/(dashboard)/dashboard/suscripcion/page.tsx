@@ -1,37 +1,28 @@
 "use client";
 
-import { Building2, CreditCard, Crown, Rocket, type LucideIcon } from "lucide-react";
+import { Building2, CreditCard, Crown, Rocket, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useState, useCallback, useEffect, type ReactNode } from "react";
 import { Header } from "@/components/dashboard/Header";
+import { avisarUno } from "@/components/dashboard/avisarUno";
 import { UsageCard, estadoDelPlan, type UsageData } from "@/components/dashboard/UsageCard";
 import { puedeRenovar } from "@/lib/plan";
-import { PLANES_PUBLICOS, enPesos, type PlanPublicoId } from "@/lib/planes-publicos";
+import { AVISO_EPAYCO_BLOQUEADO, cargarEpayco } from "@/lib/epayco-cliente";
+import { PLANES_PUBLICOS, enPesos, loQuePierdes, type PlanPublicoId } from "@/lib/planes-publicos";
+import type { PagoEnCurso } from "@/lib/pagos-suscripcion";
 import {
   Aviso,
   Boton,
   CabeceraPieza,
   Estado,
+  Modal,
   Pagina,
   Pieza,
   Reticula,
   TarjetaPlan,
   type Tono,
 } from "@/components/kit";
-import Script from "next/script";
 
 const IS_DEMO = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-
-declare global {
-  interface Window {
-    ePayco?: {
-      checkout: {
-        configure: (config: { key: string; test: boolean }) => {
-          open: (data: Record<string, string>) => void;
-        };
-      };
-    };
-  }
-}
 
 type PlanId = PlanPublicoId;
 
@@ -67,58 +58,51 @@ const CSS_SUSCRIPCION = `
   .k-planes .k-plan > ul { grid-row: 6; }
   .k-planes .k-plan > .pie { grid-row: 7; align-self: end; }
 }
+.k-susc-pierde { margin: 10px 0; padding-left: 20px; list-style: disc; }
+.k-susc-pierde li { margin: 4px 0; }
 .k-susc-nota { margin: 14px 0 0; font-size: 14px; line-height: 1.4; color: var(--ink-2); max-width: 78ch; }
 `;
 
 export default function SuscripcionPage() {
   const [loadingPlan, setLoadingPlan] = useState<PlanId | null>(null);
-  // Track ePayco readiness, but never let it permanently disable the buttons:
-  // on SPA re-mount next/script's onLoad won't fire again, so we also seed the
-  // state from window on mount and fall back to a click-time check.
-  const [, setEpaycoReady] = useState(false);
-  const [error, setError] = useState("");
   // Uso y estado del plan: la misma respuesta de /api/usage que pinta UsageCard.
   const [datos, setDatos] = useState<(UsageData & { leidoEn: number }) | null>(null);
+  // Un pago de PSE o efectivo que ePayco todavía no confirma: sin decirlo, la persona cree que no pagó y paga dos veces.
+  const [enCurso, setEnCurso] = useState<PagoEnCurso | null>(null);
+  // Plan que se eligió y que pide una confirmación antes de cobrar (se pierde algo, o ya hay un pago en camino).
+  const [porConfirmar, setPorConfirmar] = useState<PlanId | null>(null);
 
   useEffect(() => {
-    if (typeof window !== "undefined" && window.ePayco) setEpaycoReady(true);
+    if (IS_DEMO) return;
+    // Se adelanta la descarga para que el pago abra al primer clic. Si falla, se reintenta (y se avisa) al elegir un plan.
+    cargarEpayco().catch(() => {});
+    fetch("/api/epayco/verificar")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setEnCurso(d?.pago ?? null))
+      .catch(() => {});
   }, []);
 
-  const handleSubscribe = useCallback(async (planType: PlanId) => {
+  const pagar = useCallback(async (planType: PlanId) => {
+    // El aviso flota: las tarjetas se apilan en el celular y un error encima de la primera no se veía al pulsar la última.
+    const fallo = (texto: string) => avisarUno({ tipo: "error", titulo: "No se pudo iniciar el pago.", texto });
     setLoadingPlan(planType);
-    setError("");
     try {
+      // Primero la ventana de pago: si no puede abrir, no se deja una orden pendiente en cada intento.
+      const ePayco = await cargarEpayco().catch(() => null);
+      if (!ePayco) return void fallo(AVISO_EPAYCO_BLOQUEADO);
+
       const res = await fetch("/api/epayco/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: planType }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) return void fallo(data.error || "Intenta de nuevo en un momento.");
+      if (!data.checkoutConfig || !data.publicKey) return void fallo("El pago en línea aún no está disponible. Escríbenos a soporte@sophiagrouph.com.");
 
-      if (data.url) {
-        window.location.href = data.url;
-        return;
-      }
-      if (data.error) {
-        setError(data.error);
-        return;
-      }
-      if (!data.checkoutConfig || !data.publicKey) {
-        setError("Error de configuración. Intenta de nuevo.");
-        return;
-      }
-      if (!window.ePayco) {
-        setError("El módulo de pago aún no ha cargado. Espera unos segundos e intenta de nuevo.");
-        return;
-      }
-
-      const handler = window.ePayco.checkout.configure({
-        key: data.publicKey,
-        test: data.isTest,
-      });
-      handler.open(data.checkoutConfig);
+      ePayco.checkout.configure({ key: data.publicKey, test: data.isTest }).open(data.checkoutConfig);
     } catch {
-      setError("Error de conexión. Intenta de nuevo.");
+      fallo("No hay conexión. Revisa tu internet e intenta de nuevo.");
     } finally {
       setLoadingPlan(null);
     }
@@ -128,6 +112,17 @@ export default function SuscripcionPage() {
   const vigente = datos?.planStatus === "active" || datos?.planStatus === "grace";
   const planActual: PlanId | null = vigente && datos?.planName ? datos.planName : null;
   const estado = datos ? estadoDelPlan(datos, datos.leidoEn) : null;
+
+  // Lo que se deja de tener al pagar un plan menor. La prueba gratis también abre los módulos de Business.
+  const pierdeCon = (plan: PlanId) => {
+    const actual = planActual ?? (datos?.planStatus === "trialing" ? "prueba" : null);
+    return actual ? loQuePierdes(actual, plan) : [];
+  };
+  const elegir = (plan: PlanId) => {
+    if (enCurso || pierdeCon(plan).length > 0) setPorConfirmar(plan);
+    else void pagar(plan);
+  };
+  const pierde = porConfirmar ? pierdeCon(porConfirmar) : [];
 
   let subtitulo: ReactNode = "Tu plan, tu uso y tus pagos";
   if (datos?.planStatus === "active" && planActual) {
@@ -141,14 +136,6 @@ export default function SuscripcionPage() {
 
   return (
     <div>
-      {!IS_DEMO && (
-        <Script
-          src="https://checkout.epayco.co/checkout.js"
-          onReady={() => setEpaycoReady(true)}
-          onLoad={() => setEpaycoReady(true)}
-          strategy="afterInteractive"
-        />
-      )}
       <style href="k-suscripcion-local" precedence="default">
         {CSS_SUSCRIPCION}
       </style>
@@ -171,15 +158,31 @@ export default function SuscripcionPage() {
             </div>
           )}
 
+          {enCurso && (
+            <div style={{ marginBottom: 24 }}>
+              {enCurso.estado === "en_proceso" ? (
+                <Aviso
+                  enLinea
+                  tipo="info"
+                  titulo={`Tienes un pago en proceso (ref. ${enCurso.ref}).`}
+                  texto={`Plan ${NOMBRE_PLAN[enCurso.plan]}, ${enPesos(enCurso.monto)}. Con PSE o efectivo puede tardar; tu plan se activa solo cuando el banco lo apruebe. No pagues otra vez.`}
+                  // Enlace a la pantalla del resultado: vuelve a preguntarle a ePayco y, si ya se aprobó, activa el plan.
+                  accion={{ etiqueta: "Comprobar ahora", href: `/dashboard/epayco/response?ref_payco=${encodeURIComponent(enCurso.ref)}` }}
+                />
+              ) : (
+                <Aviso
+                  enLinea
+                  tipo="aviso"
+                  titulo={`Estamos revisando tu pago (ref. ${enCurso.ref}).`}
+                  texto="El valor que cobró ePayco no es el del plan. Escríbenos a soporte@sophiagrouph.com con esa referencia y lo resolvemos."
+                />
+              )}
+            </div>
+          )}
+
           <UsageCard alCargar={(d) => setDatos({ ...d, leidoEn: Date.now() })} />
 
           <h2 className="k-sr">Planes</h2>
-
-          {error && (
-            <div style={{ marginTop: 16 }}>
-              <Aviso enLinea tipo="error" titulo="No se pudo iniciar el pago." texto={error} />
-            </div>
-          )}
 
           {/* ── Planes ────────────────────────────────────────────────── */}
           <Reticula className="k-planes">
@@ -192,7 +195,7 @@ export default function SuscripcionPage() {
                 <Boton
                   variante={plan.recomendado ? "primario" : "secundario"}
                   icono={CreditCard}
-                  onClick={() => handleSubscribe(plan.id)}
+                  onClick={() => elegir(plan.id)}
                   disabled={IS_DEMO || aunNo || (loadingPlan !== null && !isLoading)}
                   cargando={isLoading}
                   textoCargando="Abriendo ePayco…"
@@ -227,6 +230,49 @@ export default function SuscripcionPage() {
           </p>
         </Pieza>
       </Pagina>
+
+      {/* Antes de cobrar: qué se pierde con un plan menor y si ya hay otro pago en camino */}
+      <Modal
+        abierto={porConfirmar !== null}
+        alCerrar={() => setPorConfirmar(null)}
+        titulo={porConfirmar ? (planActual && pierde.length > 0 ? `¿Cambiar a ${NOMBRE_PLAN[porConfirmar]}?` : `¿Pagar ${NOMBRE_PLAN[porConfirmar]}?`) : ""}
+        icono={TriangleAlert}
+        tono="amber"
+        acciones={
+          <>
+            <Boton variante="secundario" onClick={() => setPorConfirmar(null)}>Cancelar</Boton>
+            <Boton
+              icono={CreditCard}
+              onClick={() => {
+                const plan = porConfirmar;
+                setPorConfirmar(null);
+                if (plan) void pagar(plan);
+              }}
+            >
+              Continuar al pago
+            </Boton>
+          </>
+        }
+      >
+        {enCurso && (
+          <p>
+            Ya tienes un pago {enCurso.estado === "en_proceso" ? "en proceso" : "en revisión"} (ref. {enCurso.ref}) por el plan {NOMBRE_PLAN[enCurso.plan]}. Si
+            pagas otra vez y los dos se aprueban, se te cobrarán los dos.
+          </p>
+        )}
+        {porConfirmar && pierde.length > 0 && (
+          <>
+            <p>
+              {planActual ? "El cambio es inmediato: al pagar dejas de tener" : `Tu prueba incluye funciones que ${NOMBRE_PLAN[porConfirmar]} no tiene. Al pagar dejas de tener`}
+              :
+            </p>
+            <ul className="k-susc-pierde">
+              {pierde.map((x) => <li key={x}>{x}</li>)}
+            </ul>
+            <p>Lo que ya registraste no se borra: vuelve a aparecer si tomas de nuevo un plan que lo incluya.</p>
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { CircleDot, CircleStop, Flag, Handshake, LoaderCircle, Mic, MicOff, Note
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Header } from "@/components/dashboard/Header";
+import { HorasDisponibles } from "@/components/reuniones/HorasDisponibles";
 import {
   AreaTexto, Aviso, Boton, CabeceraPieza, Campo, Casilla, ErrorCarga, Esqueleto, Etiqueta, MenuMas, Modal, Pagina, Panel, Pieza,
   Selector, Vacio, avisar, type ItemMenu,
@@ -479,6 +480,7 @@ export function Grabadora({ id }: { id: string }) {
                 {/* ── Antes de empezar ── */}
                 {antes && abiertaALaCaptura && soporte.ok && (
                   <>
+                    <HorasDisponibles />
                     {fase === "error" && estado.mensaje && <Aviso enLinea rol={null} tipo="error" titulo="No pudimos empezar a grabar." texto={estado.mensaje} />}
                     {preparada && guardadoSoloEnMemoria && (
                       <Aviso

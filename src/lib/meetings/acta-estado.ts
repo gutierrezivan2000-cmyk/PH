@@ -101,9 +101,11 @@ export async function leerActa(meetingId: string, opciones: { conTexto?: boolean
 
   let texto: string | null = null;
   const salida = esObjeto(fila.outputFiles) ? fila.outputFiles : {};
-  if (opciones.conTexto && estado === "lista" && opciones.almacen && typeof salida.actaReferencias === "string") {
+  // Un acta muy larga se corrige sin sus minutos y queda solo el documento: se lee ese, que es el que vale.
+  const fuente = typeof salida.actaReferencias === "string" ? salida.actaReferencias : salida.actaMarkdown;
+  if (opciones.conTexto && estado === "lista" && opciones.almacen && typeof fuente === "string") {
     try {
-      texto = new TextDecoder().decode(await leerTodo(opciones.almacen, salida.actaReferencias));
+      texto = new TextDecoder().decode(await leerTodo(opciones.almacen, fuente));
     } catch (e) {
       console.error("[meetings/acta-estado] no se pudo leer el texto del acta", fila.id, e instanceof Error ? e.message : e);
     }

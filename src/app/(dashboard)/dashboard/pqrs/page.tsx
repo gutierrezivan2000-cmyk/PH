@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlarmClock, Building2, ChevronDown, CircleCheck, Files, Home, Inbox, LoaderCircle, Lock, MessageSquareText, RotateCcw, User,
   type LucideIcon,
@@ -8,6 +8,11 @@ import {
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { accionDe, pedirDatos } from "@/components/dashboard/carga";
+import { PARAMETRO_PROPIEDAD, recordarPropiedad } from "@/components/dashboard/propiedadElegida";
+import { useCopropiedades } from "@/components/dashboard/useCopropiedades";
+import { useDatos } from "@/components/dashboard/useDatos";
 import { correoEnTexto } from "@/lib/correos";
 import { NOTA_DEL_PLAZO, textoDelPlazo, type PlazoDePqrs } from "@/lib/pqrs";
 import {
@@ -23,8 +28,10 @@ import {
   Pieza,
   Redactor,
   Segmentos,
+  Selector,
   Vacio,
   unir,
+  type AccionAviso,
   type Tono,
 } from "@/components/kit";
 
@@ -62,11 +69,12 @@ const TYPE_META: Record<string, { label: string; tono: Tono }> = {
 };
 
 /** Cada estado con su icono y color: radicado 📥 azul · en proceso ◌ ámbar · resuelto ✓ verde · cerrado 🔒 gris. */
-const STATUS_META: Record<string, { label: string; icono: LucideIcon; tono: Tono; accion: string }> = {
-  radicado: { label: "Radicado", icono: Inbox, tono: "blue", accion: "Marcar radicado" },
-  en_proceso: { label: "En proceso", icono: LoaderCircle, tono: "amber", accion: "Marcar en proceso" },
-  resuelto: { label: "Resuelto", icono: CircleCheck, tono: "green", accion: "Marcar resuelto" },
-  cerrado: { label: "Cerrado", icono: Lock, tono: "slate", accion: "Cerrar solicitud" },
+// `conRespuesta`: lo que dice el botón cuando hay una respuesta escrita, porque entonces envía las dos cosas.
+const STATUS_META: Record<string, { label: string; icono: LucideIcon; tono: Tono; accion: string; conRespuesta: string }> = {
+  radicado: { label: "Radicado", icono: Inbox, tono: "blue", accion: "Marcar radicado", conRespuesta: "Responder y marcar radicado" },
+  en_proceso: { label: "En proceso", icono: LoaderCircle, tono: "amber", accion: "Marcar en proceso", conRespuesta: "Responder y marcar en proceso" },
+  resuelto: { label: "Resuelto", icono: CircleCheck, tono: "green", accion: "Marcar resuelto", conRespuesta: "Responder y marcar resuelto" },
+  cerrado: { label: "Cerrado", icono: Lock, tono: "slate", accion: "Cerrar solicitud", conRespuesta: "Responder y cerrar" },
 };
 
 function fecha(d: string) {
@@ -84,6 +92,7 @@ const FILTERS: Array<{ key: string; label: string; icono: LucideIcon; tono: Tono
 /* Estilos locales: la bandeja es una lista de tarjetas que se abren para ver el hilo y responder. */
 const CSS_PQRS = `
 .pq-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 0 0 20px; }
+.pq-cual { flex: 0 1 280px; min-width: 200px; }
 .pq-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .pq-item { overflow: hidden; border-radius: 26px; background: var(--surface-1); border: 1px solid var(--line); box-shadow: var(--sh-1); }
 .pq-item.abierta { border-color: var(--h-line); }
@@ -116,78 +125,77 @@ const CSS_PQRS = `
 }
 `;
 
+/** La copropiedad que pide la dirección (`?propiedad=`). Sin ella se ven todas: filtrar solo podría esconder una que está por vencer. */
+const pedidaEnLaDireccion = () => (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get(PARAMETRO_PROPIEDAD) ?? "");
+
 function PqrsInboxPage() {
-  const [list, setList] = useState<Pqrs[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
-  const [upgrade, setUpgrade] = useState(false);
-  const [canAct, setCanAct] = useState(true);
   const [filter, setFilter] = useState("");
+  const { propiedades } = useCopropiedades();
+  const [elegida, setElegida] = useState(pedidaEnLaDireccion);
+  // Un enlace viejo puede pedir una copropiedad que ya no está: se ven todas.
+  const propiedadId = propiedades.length === 0 || propiedades.some((p) => p.id === elegida) ? elegida : "";
+  const consulta = new URLSearchParams({ ...(filter && { status: filter }), ...(propiedadId && { propertyId: propiedadId }) }).toString();
+  const { datos, fallo, cargando, recargar, reintentar } = useDatos<{ pqrs?: Pqrs[]; counts?: Record<string, number>; canAct?: boolean }>(`/api/pqrs${consulta ? `?${consulta}` : ""}`);
+  const list = datos?.pqrs ?? [];
+  const counts = datos?.counts ?? {};
+  const canAct = datos?.canAct !== false;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [reply, setReply] = useState("");
   const [notify, setNotify] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; accion?: AccionAviso } | null>(null);
 
-  const load = useCallback(async (status: string) => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/pqrs${status ? `?status=${status}` : ""}`);
-      const data = await res.json();
-      if (res.status === 403 && data.code === "plan_upgrade") {
-        setUpgrade(true);
-        return;
-      }
-      if (res.ok) {
-        // Reading is always allowed: a resident's request must never be
-        // invisible. Only answering needs the plan (canAct === false).
-        setUpgrade(false);
-        setCanAct(data.canAct !== false);
-        setList(data.pqrs || []);
-        setCounts(data.counts || {});
-      }
-    } catch {
-      /* keep */
-    } finally {
-      setLoading(false);
+  function cerrarLaAbierta() {
+    setExpanded(null);
+    setReply("");
+    setMsg(null);
+  }
+  function elegirPropiedad(id: string) {
+    cerrarLaAbierta();
+    setElegida(id);
+    if (id) {
+      recordarPropiedad(id);
+      return;
     }
-  }, []);
-
-  useEffect(() => {
-    load(filter);
-  }, [filter, load]);
+    // «Todas»: si la dirección pedía una, recargar no debe devolverla.
+    const url = new URL(window.location.href);
+    url.searchParams.delete(PARAMETRO_PROPIEDAD);
+    window.history.replaceState(null, "", url);
+  }
 
   async function act(id: string, opts: { reply?: string; status?: string; notify?: boolean }) {
+    if (busy) return;
     setBusy(true);
     setMsg(null);
-    try {
-      const res = await fetch("/api/pqrs", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, ...opts }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setMsg({ ok: false, text: data.error || "No se pudo actualizar." });
-        return;
-      }
+    const r = await pedirDatos<{ notified?: boolean; repetida?: boolean; motivoSinAviso?: string }>("/api/pqrs", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, ...opts }),
+    });
+    setBusy(false);
+    if (!r.ok) {
+      // Sin respuesta del servidor no se sabe si alcanzó a guardarse; con un error suyo, sí: no quedó.
+      const sinRespuesta = !r.datos.error && r.fallo.salida === "reintentar";
       setMsg({
-        ok: true,
-        text: data.repetida
-          ? "Esa misma respuesta ya había quedado guardada: no se envió dos veces."
-          : data.notified
-            ? "Respuesta enviada y notificada por correo."
-            : opts.reply
-              ? `Respuesta guardada. ${data.motivoSinAviso || "El residente la verá en su portal (no se le envió correo)."}`
-              : "Estado actualizado.",
+        ok: false,
+        text: sinRespuesta ? "Se perdió la conexión. Recarga la página y revisa si tu respuesta quedó guardada antes de repetirla." : r.fallo.texto,
+        accion: accionDe(r.fallo),
       });
-      setReply("");
-      await load(filter);
-    } catch {
-      setMsg({ ok: false, text: "Se perdió la conexión. Recarga la página y revisa si tu respuesta quedó guardada antes de repetirla." });
-    } finally {
-      setBusy(false);
+      return;
     }
+    const { repetida, notified, motivoSinAviso } = r.datos;
+    setMsg({
+      ok: true,
+      text: repetida
+        ? "Esa misma respuesta ya había quedado guardada: no se envió dos veces."
+        : notified
+          ? "Respuesta enviada y notificada por correo."
+          : opts.reply
+            ? `Respuesta guardada. ${motivoSinAviso || "El residente la verá en su portal (no se le envió correo)."}`
+            : "Estado actualizado.",
+    });
+    if (opts.reply) setReply("");
+    recargar();
   }
 
   const pending = (counts.radicado || 0) + (counts.en_proceso || 0);
@@ -203,22 +211,22 @@ function PqrsInboxPage() {
         <Pieza>
           <CabeceraPieza titulo="PQRS" subtitulo="Peticiones, quejas y reclamos de los residentes" />
 
-          {loading && list.length === 0 && !upgrade && (
+          {cargando && (
             <Esqueleto variante="tabla" filas={4} etiquetaAccesible="Cargando las solicitudes…" />
           )}
 
-          {upgrade && (
-            <Vacio
-              icono={Lock}
-              tono="violet"
-              titulo="Las PQRS de residentes son parte de los planes Business y Élite"
-              texto="Los residentes radican peticiones, quejas y reclamos desde su portal (sin cuenta) y tú respondes desde aquí."
-              acciones={<Boton href="/dashboard/suscripcion">Ver planes</Boton>}
+          {fallo && (!datos || fallo.salida === "planes") && (
+            <FalloDeCarga
+              fallo={fallo}
+              titulo="No pudimos cargar las solicitudes."
+              sobreElPlan="Los residentes radican peticiones, quejas y reclamos desde su portal (sin cuenta) y tú respondes desde aquí."
+              alReintentar={reintentar}
             />
           )}
 
-          {!upgrade && (
+          {fallo?.salida !== "planes" && (
             <>
+              {fallo && datos && <FalloDeCarga enLinea fallo={fallo} titulo="No pudimos actualizar la lista." alReintentar={reintentar} />}
               {!canAct && (
                 <div style={{ marginBottom: 20 }}>
                   <Aviso
@@ -233,10 +241,18 @@ function PqrsInboxPage() {
               )}
 
               <div className="pq-filtros">
+                {propiedades.length > 1 && (
+                  <div className="pq-cual">
+                    <Selector aria-label="Copropiedad" value={propiedadId} onChange={(e) => elegirPropiedad(e.target.value)}>
+                      <option value="">Todas las copropiedades</option>
+                      {propiedades.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </Selector>
+                  </div>
+                )}
                 <Segmentos
                   etiquetaAccesible="Filtrar por estado"
                   valor={filter}
-                  alCambiar={setFilter}
+                  alCambiar={(id) => { if (id !== filter) cerrarLaAbierta(); setFilter(id); }}
                   items={FILTERS.map((f) => ({
                     id: f.key,
                     etiqueta: f.label,
@@ -262,11 +278,11 @@ function PqrsInboxPage() {
 
               {msg && (
                 <div style={{ marginBottom: 16 }}>
-                  <Aviso enLinea tipo={msg.ok ? "ok" : "error"} titulo={msg.text} />
+                  <Aviso enLinea tipo={msg.ok ? "ok" : "error"} titulo={msg.text} accion={msg.accion} />
                 </div>
               )}
 
-              {!loading && list.length === 0 ? (
+              {datos && list.length === 0 ? (
                 <Vacio
                   icono={MessageSquareText}
                   tono="pink"
@@ -370,9 +386,11 @@ function PqrsInboxPage() {
                                       icono={STATUS_META[s].icono}
                                       tono={STATUS_META[s].tono}
                                       disabled={busy}
-                                      onClick={() => act(p.id, { status: s })}
+                                      // Con una respuesta escrita se envían las dos cosas (y el botón lo dice): antes solo cambiaba
+                                      // el estado y el texto se perdía.
+                                      onClick={() => act(p.id, reply.trim() ? { reply, notify, status: s } : { status: s })}
                                     >
-                                      {STATUS_META[s].accion}
+                                      {reply.trim() ? STATUS_META[s].conRespuesta : STATUS_META[s].accion}
                                     </Boton>
                                   ))}
                                 </div>

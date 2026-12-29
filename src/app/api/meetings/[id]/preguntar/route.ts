@@ -12,6 +12,7 @@ import { leerPedido } from "@/lib/meetings/preguntar-pedido";
 import { responderPregunta } from "@/lib/meetings/preguntar-servidor";
 import { crearFlujoSSE } from "@/lib/meetings/sse";
 import { registrarConsumo } from "@/lib/consumo/registrar";
+import { CODIGO_LIMITE_DE_PLAN } from "@/lib/limite-de-plan";
 import { rateLimit } from "@/lib/rate-limit";
 
 type Contexto = { params: Promise<{ id: string }> };
@@ -100,7 +101,7 @@ export async function POST(req: NextRequest, { params }: Contexto) {
     }
 
     const cupo = await comprobarCupoDePreguntas(ctx.userId);
-    if (!cupo.permitido) return NextResponse.json({ error: cupo.mensaje ?? "Llegaste al límite de mensajes de tu plan." }, { status: 429 });
+    if (!cupo.permitido) return NextResponse.json({ error: cupo.mensaje ?? "Llegaste al límite de mensajes de tu plan.", code: CODIGO_LIMITE_DE_PLAN }, { status: 429 });
 
     if (!process.env.ANTHROPIC_API_KEY) {
       console.error("[api/meetings/[id]/preguntar] ANTHROPIC_API_KEY no está definida");

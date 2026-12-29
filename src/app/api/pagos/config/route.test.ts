@@ -165,6 +165,7 @@ describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
   it.each([[undefined], [""], ["   "], ["••••7731"]])(
     "si no llega una llave nueva (%j) se conserva la guardada: no se toca la columna",
     async (pKey) => {
+      db.user.findUnique.mockResolvedValue({ epaycoPKey: encryptSecret(P_KEY) });
       const r = await post({ publicKey: "pub", pCustId: "1", pKey });
       expect(r.status).toBe(200);
       expect(db.user.update.mock.calls[0][0].data).not.toHaveProperty("epaycoPKey");
@@ -189,5 +190,42 @@ describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
     const r = await post({ publicKey: "pub", pCustId: "1", pKey: P_KEY });
     expect(r.status).toBe(500);
     expect(db.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/pagos/config solo guarda una configuración completa", () => {
+  it.each([
+    [{ publicKey: "", pCustId: "", pKey: "" }, "la Public Key, el P_CUST_ID_CLIENTE y la P_KEY"],
+    [{ publicKey: "pub", pCustId: "1", pKey: "" }, "la P_KEY"],
+    [{ publicKey: "  ", pCustId: "1", pKey: P_KEY }, "la Public Key"],
+    [{ pKey: P_KEY }, "la Public Key y el P_CUST_ID_CLIENTE"],
+  ])("%j: 400 que dice qué falta, y no se escribe nada", async (cuerpo, falta) => {
+    db.user.findUnique.mockResolvedValue({ epaycoPKey: null });
+    const r = await post(cuerpo);
+    expect(r.status).toBe(400);
+    expect((await r.json()).error).toMatch(new RegExp(`^Faltan? ${falta}\\. No se cambió nada`));
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("un formulario que llegó en blanco no borra las llaves que ya funcionaban", async () => {
+    db.user.findUnique.mockResolvedValue({ epaycoPKey: encryptSecret(P_KEY) });
+    expect((await post({ publicKey: "", pCustId: "", pKey: "" })).status).toBe(400);
+    expect((await post({ publicKey: "", pCustId: "", pKey: "otra-llave" })).status).toBe(400);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("si la P_KEY guardada ya no se puede leer, hay que volver a ingresarla", async () => {
+    const guardada = encryptSecret(P_KEY);
+    vi.stubEnv("AUTH_SECRET", "otro-secreto-de-auth-completamente-distinto");
+    db.user.findUnique.mockResolvedValue({ epaycoPKey: guardada });
+    const r = await post({ publicKey: "pub", pCustId: "1", pKey: "" });
+    expect(r.status).toBe(400);
+    expect((await r.json()).error).toContain("la P_KEY");
+  });
+
+  it("desconectar deja de abrir pagos nuevos, pero conserva con qué abonar los que ya están en camino", async () => {
+    const r = await post({ desconectar: true });
+    expect(await r.json()).toEqual({ ok: true, configured: false });
+    expect(db.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { epaycoPublicKey: null } });
   });
 });

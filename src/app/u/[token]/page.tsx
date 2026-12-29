@@ -11,6 +11,7 @@ import { PortalAssistant } from "./PortalAssistant";
 import { PortalPay } from "./PortalPay";
 import { moduloAbiertoParaPropietario } from "@/lib/modulos-acceso";
 import { blobEsDeLaCopropiedad } from "@/lib/documento-propiedad";
+import { leerPKey } from "@/lib/epayco-llaves";
 
 // El enlace ES la credencial de la unidad: nunca en un buscador (la política de referencia del sitio ya no manda la ruta a terceros).
 export const metadata: Metadata = { title: "Portal de tu unidad", robots: { index: false, follow: false } };
@@ -75,7 +76,7 @@ export default async function ResidentPortalPage({
     epaycoPublicKey: string | null;
     epaycoPCustId?: string | null;
     epaycoTest?: boolean;
-    /** Solo si hay P_KEY guardada: la llave no se lleva a la página. */
+    /** Solo si hay una P_KEY guardada que se pueda leer: la llave no se lleva a la página. */
     tienePKey?: boolean;
   }
   interface AnnouncementView {
@@ -96,6 +97,7 @@ export default async function ResidentPortalPage({
   let carteraAbierta = false;
   let pqrsAbierta = false;
   let pqrsRecibe = false;
+  let carteraEnElPlan = false;
   let admin: AdminView | null = null;
   let announcements: AnnouncementView[] = [];
   let documents: DocumentView[] = [];
@@ -192,14 +194,15 @@ export default async function ResidentPortalPage({
     ]);
     // Cartera y PQRS están en lanzamiento gradual: el portal los muestra solo si el módulo está abierto para el administrador.
     const { ownerHasCarteraPlan } = await import("@/lib/cartera-server");
-    [carteraAbierta, pqrsAbierta, pqrsRecibe] = await Promise.all([
+    [carteraAbierta, pqrsAbierta, pqrsRecibe, carteraEnElPlan] = await Promise.all([
       moduloAbiertoParaPropietario("cartera", dbUnit.property.userId),
       moduloAbiertoParaPropietario("pqrs", dbUnit.property.userId),
       ownerHasCarteraPlan(dbUnit.property.userId, "pqrs"),
+      ownerHasCarteraPlan(dbUnit.property.userId, "cartera"),
     ]);
     if (dbAdmin) {
       const { epaycoPKey, ...resto } = dbAdmin;
-      admin = { ...resto, tienePKey: Boolean(epaycoPKey) };
+      admin = { ...resto, tienePKey: leerPKey(epaycoPKey, "portal").estado === "ok" };
     }
     announcements = dbAnnouncements;
     // Solo se listan los documentos que el portal sabe servir: el enlace de uno cuyo archivo no es de esta copropiedad daría 404.
@@ -220,8 +223,9 @@ export default async function ResidentPortalPage({
     admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor) ? admin.brandColor : "#2F45E0";
   const issuer = admin?.company || admin?.name || "Administración";
   const owes = summary.balance > 0;
-  // Con las llaves a medias la API rechaza el cobro: el botón solo llevaría al residente a un error.
-  const payEnabled = owes && !!admin?.epaycoPublicKey && !!admin.epaycoPCustId && !!admin.tienePKey;
+  // Con las llaves a medias, o si el plan de la administración ya no cubre Cartera, la API rechaza el cobro: el botón solo llevaría al
+  // residente a un error.
+  const payEnabled = owes && carteraEnElPlan && !!admin?.epaycoPublicKey && !!admin.epaycoPCustId && !!admin.tienePKey;
   // Host shown in the footer so the resident knows where to recover the link.
   const issuerHost = (process.env.NEXT_PUBLIC_APP_URL || "")
     .replace(/^https?:\/\//, "")
@@ -229,18 +233,15 @@ export default async function ResidentPortalPage({
   const waHref = waLink(unit.property.whatsapp, residentToAdminMessage(unit.property.name, unit.label));
 
   const cardStyle: React.CSSProperties = {
-    background: "#fff",
-    borderRadius: 18,
-    boxShadow: "0 1px 2px rgba(16,24,40,0.04), 0 10px 28px -14px rgba(16,24,40,0.18)",
-    border: "1px solid #ededf1",
+    background: "rgb(255 255 255 / .78)",
+    borderRadius: 26,
+    boxShadow: "inset 0 1px 0 #fff, 0 0 0 1px rgb(20 34 80 / .05), 0 18px 38px -28px rgb(24 40 96 / .4)",
     overflow: "hidden",
   };
   const sectionTitle: React.CSSProperties = {
-    fontSize: 12,
-    fontWeight: 700,
-    textTransform: "uppercase",
-    letterSpacing: "0.08em",
-    color: "#6b7280",
+    fontSize: 15,
+    fontWeight: 650,
+    color: "#4A5672",
     display: "flex",
     alignItems: "center",
     gap: 8,
@@ -248,27 +249,27 @@ export default async function ResidentPortalPage({
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f4f4f5", fontFamily: "var(--f-texto)", color: "#1f2937" }}>
+    <div className="portal" style={{ "--marca": accent } as React.CSSProperties}>
       {/* Header */}
-      <div style={{ background: `linear-gradient(160deg, ${accent} 0%, ${accent}e0 55%, ${accent}bb 100%)`, padding: "30px 20px 26px", color: "#fff", boxShadow: "0 12px 32px -18px rgba(16,24,40,0.5)" }}>
-        <div style={{ maxWidth: 640, margin: "0 auto" }}>
+      <div className="p-cab">
+        <div>
           {admin?.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={admin.logoUrl} alt={issuer} style={{ maxHeight: 40, maxWidth: 180, marginBottom: 12 }} />
           ) : (
             <p style={{ fontSize: 16, fontWeight: 800, margin: "0 0 4px" }}>{issuer}</p>
           )}
-          <p style={{ fontSize: 13, opacity: 0.9, margin: 0 }}>
+          <p style={{ fontSize: 15, opacity: 0.9, margin: 0 }}>
             {unit.property.name}
             {unit.property.city ? ` · ${unit.property.city}` : ""}
           </p>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14 }}>
-            <div style={{ width: 42, height: 42, borderRadius: 13, background: "rgba(255,255,255,0.22)", border: "1px solid rgba(255,255,255,0.28)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <div style={{ width: 42, height: 42, borderRadius: 999, background: "rgba(255,255,255,0.22)", border: "1px solid rgba(255,255,255,0.28)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <Home style={{ width: 20, height: 20 }} />
             </div>
             <div>
               <p style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>{unit.label}</p>
-              {unit.residentName && <p style={{ fontSize: 13, opacity: 0.9, margin: 0 }}>{unit.residentName}</p>}
+              {unit.residentName && <p style={{ fontSize: 15, opacity: 0.9, margin: 0 }}>{unit.residentName}</p>}
             </div>
           </div>
         </div>
@@ -285,11 +286,11 @@ export default async function ResidentPortalPage({
                 <Wallet style={{ width: 14, height: 14 }} />
                 Estado de cuenta
               </p>
-              <p style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "#4b5563", display: "flex", alignItems: "center", gap: 6 }}>
+              <p style={{ fontSize: 16, fontWeight: 600, margin: 0, color: "#4b5563", display: "flex", alignItems: "center", gap: 6 }}>
                 <Sparkles style={{ width: 14, height: 14, color: accent }} />
                 Muy pronto
               </p>
-              <p style={{ fontSize: 12.5, color: "#9ca3af", margin: "4px 0 0", lineHeight: 1.5 }}>
+              <p style={{ fontSize: 15, color: "#55607A", margin: "4px 0 0", lineHeight: 1.5 }}>
                 La consulta de saldo y el pago en línea estarán disponibles aquí próximamente.
               </p>
             </div>
@@ -301,7 +302,7 @@ export default async function ResidentPortalPage({
                 <Wallet style={{ width: 14, height: 14 }} />
                 Estado de cuenta
               </p>
-              <p style={{ fontSize: 13, color: "#4b5563", margin: 0, lineHeight: 1.5 }}>
+              <p style={{ fontSize: 15, color: "#4b5563", margin: 0, lineHeight: 1.5 }}>
                 Tu unidad todavía no tiene cobros ni pagos registrados aquí. Consulta tu estado de cuenta con la administración.
               </p>
             </div>
@@ -317,12 +318,12 @@ export default async function ResidentPortalPage({
                 {summary.balance === 0 ? "Al día" : summary.balance < 0 ? `${fmtCOP(-summary.balance)} a favor` : fmtCOP(summary.balance)}
               </p>
               {owes ? (
-                <p style={{ fontSize: 13, color: "#b91c1c", margin: "4px 0 0" }}>
+                <p style={{ fontSize: 15, color: "#b91c1c", margin: "4px 0 0" }}>
                   Saldo pendiente
                   {summary.overdueAmount > 0 ? ` · ${fmtCOP(summary.overdueAmount)} en mora (${summary.overdueDays} días)` : ""}
                 </p>
               ) : (
-                <p style={{ fontSize: 13, color: "#15803d", margin: "4px 0 0", display: "flex", alignItems: "center", gap: 4 }}>
+                <p style={{ fontSize: 15, color: "#15803d", margin: "4px 0 0", display: "flex", alignItems: "center", gap: 4 }}>
                   <CheckCircle2 style={{ width: 14, height: 14 }} /> No tienes saldos pendientes
                 </p>
               )}
@@ -336,9 +337,9 @@ export default async function ResidentPortalPage({
               <div>
                 {movements.map((m, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 20px", borderBottom: i < movements.length - 1 ? "1px solid #f3f4f6" : "none" }}>
-                    <span style={{ fontSize: 11, color: "#9ca3af", minWidth: 54, fontVariantNumeric: "tabular-nums" }}>{fecha(m.date)}</span>
-                    <span style={{ flex: 1, fontSize: 13.5 }}>{m.concept}</span>
-                    <span style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: "nowrap", color: m.payment ? "#15803d" : "#b45309" }}>
+                    <span style={{ fontSize: 13.5, color: "#55607A", minWidth: 78, fontVariantNumeric: "tabular-nums" }}>{fecha(m.date)}</span>
+                    <span style={{ flex: 1, fontSize: 15.5 }}>{m.concept}</span>
+                    <span style={{ fontSize: 15.5, fontWeight: 600, whiteSpace: "nowrap", color: m.payment ? "#15803d" : "#b45309" }}>
                       {m.payment ? `− ${fmtCOP(m.payment)}` : `+ ${fmtCOP(m.charge || 0)}`}
                     </span>
                   </div>
@@ -362,8 +363,8 @@ export default async function ResidentPortalPage({
               gap: 10,
               background: "#25D366",
               color: "#fff",
-              borderRadius: 14,
-              padding: "14px 20px",
+              borderRadius: 999,
+              padding: "15px 20px",
               textDecoration: "none",
               fontWeight: 700,
               fontSize: 15,
@@ -388,10 +389,10 @@ export default async function ResidentPortalPage({
               {announcements.map((a) => (
                 <div key={a.id} style={{ ...cardStyle, padding: "14px 18px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
-                    <p style={{ fontSize: 14, fontWeight: 600, margin: 0 }}>{a.subject}</p>
-                    <span style={{ fontSize: 11, color: "#9ca3af", whiteSpace: "nowrap" }}>{fecha(a.sentAt || a.createdAt)}</span>
+                    <p style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>{a.subject}</p>
+                    <span style={{ fontSize: 13.5, color: "#55607A", whiteSpace: "nowrap" }}>{fecha(a.sentAt || a.createdAt)}</span>
                   </div>
-                  <p style={{ fontSize: 13, color: "#4b5563", lineHeight: 1.6, margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{a.content}</p>
+                  <p style={{ fontSize: 15, color: "#4b5563", lineHeight: 1.6, margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{a.content}</p>
                 </div>
               ))}
             </div>
@@ -409,10 +410,10 @@ export default async function ResidentPortalPage({
             <div style={{ padding: "18px 20px", display: "flex", alignItems: "center", gap: 10 }}>
               <Sparkles style={{ width: 16, height: 16, color: accent, flexShrink: 0 }} />
               <div>
-                <p style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "#1f2937" }}>
+                <p style={{ fontSize: 16, fontWeight: 600, margin: 0, color: "#1f2937" }}>
                   Peticiones, quejas y reclamos — muy pronto
                 </p>
-                <p style={{ fontSize: 12.5, color: "#9ca3af", margin: "2px 0 0" }}>
+                <p style={{ fontSize: 15, color: "#55607A", margin: "2px 0 0" }}>
                   {waHref ? "Mientras tanto, escríbenos por WhatsApp." : "Mientras tanto, comunícate directamente con la administración."}
                 </p>
               </div>
@@ -444,10 +445,10 @@ export default async function ResidentPortalPage({
                 >
                   <FileText style={{ width: 16, height: 16, color: accent, flexShrink: 0 }} />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ fontSize: 13.5, fontWeight: 500, margin: 0 }}>{d.name}</p>
-                    <p style={{ fontSize: 11, color: "#9ca3af", margin: 0 }}>{DOC_LABELS[d.type] || "Documento"}</p>
+                    <p style={{ fontSize: 15.5, fontWeight: 500, margin: 0 }}>{d.name}</p>
+                    <p style={{ fontSize: 13.5, color: "#55607A", margin: 0 }}>{DOC_LABELS[d.type] || "Documento"}</p>
                   </div>
-                  <span style={{ fontSize: 12, color: accent, fontWeight: 600 }}>Abrir</span>
+                  <span style={{ fontSize: 14.5, color: accent, fontWeight: 600 }}>Abrir</span>
                 </a>
               ))}
             </div>
@@ -455,12 +456,12 @@ export default async function ResidentPortalPage({
         )}
 
         {/* Footer */}
-        <p style={{ fontSize: 11, color: "#9ca3af", textAlign: "center", margin: "8px 0 0", lineHeight: 1.6 }}>
+        <p style={{ fontSize: 13.5, color: "#55607A", textAlign: "center", margin: "8px 0 0", lineHeight: 1.6 }}>
           Portal de {unit.property.name} · administrado por {issuer}.<br />
           Este enlace es personal de tu unidad — no lo compartas. Guárdalo en tus favoritos.<br />
           ¿Lo pierdes? Recupéralo en <strong>{`${issuerHost}/portal`}</strong>
         </p>
-        <p style={{ fontSize: 10, color: "#c4c4c8", textAlign: "center", margin: 0, letterSpacing: "0.08em", textTransform: "uppercase" }}>
+        <p style={{ fontSize: 13, color: "#5F6A84", textAlign: "center", margin: 0 }}>
           Con tecnología SOPH.IA
         </p>
       </div>

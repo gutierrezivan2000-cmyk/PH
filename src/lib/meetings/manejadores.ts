@@ -11,6 +11,7 @@ import { prefijoDeReunion } from "./almacen";
 import {
   armarAudio, ensamblarSesion, leerSegmentos, normalizadoMs, rutaDeSegmento, siguienteSegmento, type SegmentoGuardado,
 } from "./audio";
+import { avisarReunionDetenida } from "./aviso-detenida";
 import { ErrorTarea, type Manejador } from "./contratos";
 import { normalizarFuente } from "./ffmpeg";
 import { detectarHuecos, extensionDeGrabacion, mimeBase } from "./grabadora-partes";
@@ -140,7 +141,7 @@ export const armarAudioTarea: Manejador = async ({ tarea, senal, deps }) => {
 
   // El cupo de horas del plan: con la duración ya conocida. Si no alcanza, el audio se conserva y la reunión espera en
   // «sin_cupo» (con el motivo) en vez de gastar la transcripción.
-  const dueno = await db.meeting.findFirst({ where: { id: tarea.meetingId }, select: { userId: true } });
+  const dueno = await db.meeting.findFirst({ where: { id: tarea.meetingId }, select: { userId: true, status: true } });
   const cupo = dueno ? await comprobarCupoDeReuniones(dueno.userId, duracionMs, tarea.meetingId) : null;
   // Además del cupo del plan hay un máximo por reunión que vale para todos: más de 12 h no se transcribe.
   const demasiadoLarga = duracionMs > MAX_DURACION_DE_REUNION_MS;
@@ -152,6 +153,10 @@ export const armarAudioTarea: Manejador = async ({ tarea, senal, deps }) => {
     where: { id: tarea.meetingId },
     data: { audioUrl: armado.url, durationMs: duracionMs, ...(sinCupo ? { status: "sin_cupo", stage: null, progress: 0, errorMessage: motivo } : {}) },
   });
+  // Si la tarea se repite (murió después de guardar) la reunión ya estaba en «sin_cupo» y ya se avisó.
+  if (sinCupo && dueno?.status !== "sin_cupo") {
+    await avisarReunionDetenida(tarea.meetingId, { causa: "sin_cupo", motivo, clave: tarea.id, sinSalida: demasiadoLarga });
+  }
   return { resultado: { durationMs: armado.durationMs, bytes: armado.bytes, ...(sinCupo ? { sinCupo: true } : {}) } };
 };
 

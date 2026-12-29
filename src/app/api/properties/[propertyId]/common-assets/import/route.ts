@@ -6,6 +6,8 @@ import { conConsumo } from "@/lib/consumo/registrar";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { normalizeAssetKind } from "@/lib/common-assets";
+import { CODIGO_LIMITE_DE_PLAN } from "@/lib/limite-de-plan";
+import { motivoDeNoLectura, sinContenidoLegible } from "@/lib/parsers/lectura";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 // Vercel corta el cuerpo de una función serverless en 4,5 MB — ver la misma
@@ -81,7 +83,7 @@ export async function POST(
     const access = await checkSubscriptionAccess(session.user.id);
     if (!access.allowed) {
       return NextResponse.json(
-        { error: "Tu prueba o plan no está activo. Activa tu suscripción para usar la importación con IA." },
+        { error: "Tu prueba o plan no está activo. Activa tu suscripción para usar la importación con IA.", code: CODIGO_LIMITE_DE_PLAN },
         { status: 403 }
       );
     }
@@ -96,8 +98,8 @@ export async function POST(
     const { parseFile } = await import("@/lib/parsers");
     const { text } = await conConsumo({ userId: session.user.id, tipos: { imagen: TIPOS.importarBitacora } }, () => parseFile(file));
     const content = (text || "").slice(0, 60000);
-    if (content.trim().length < 5) {
-      return NextResponse.json({ error: "No se pudo leer contenido del archivo." }, { status: 400 });
+    if (sinContenidoLegible(content)) {
+      return NextResponse.json({ error: `No pudimos leer «${file.name}»: ${motivoDeNoLectura(file.name, content)}.` }, { status: 400 });
     }
 
     const { generateWithClaude } = await import("@/lib/ai-client");

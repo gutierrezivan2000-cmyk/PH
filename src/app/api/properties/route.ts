@@ -18,7 +18,7 @@ async function getDb() {
 async function ensureUserExists(session: { user: { id: string; email?: string | null; name?: string | null; image?: string | null } }) {
   try {
     const db = await getDb();
-    const existing = await db.user.findUnique({ where: { email: session.user.email! } });
+    const existing = await db.user.findUnique({ where: { email: session.user.email! }, select: { id: true } });
     if (existing) return existing.id;
     const created = await db.user.create({
       data: {
@@ -26,6 +26,7 @@ async function ensureUserExists(session: { user: { id: string; email?: string | 
         name: session.user.name,
         image: session.user.image,
       },
+      select: { id: true },
     });
     return created.id;
   } catch {

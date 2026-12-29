@@ -23,6 +23,7 @@ import {
 } from "@/lib/meetings/cliente";
 import { marcaDePestanaDeActa, sePuedePedirActa } from "@/lib/meetings/acta-pantalla";
 import type { ReunionDetalle } from "@/lib/meetings/dto";
+import { VER_PLANES } from "@/lib/limite-de-plan";
 import { aValorLocal, deValorLocal, fechaLarga, haceCuanto } from "@/lib/meetings/formato";
 import { estadoDelResumen, sePuedeReintentarElResumen } from "@/lib/meetings/resumen-pantalla";
 import {
@@ -69,12 +70,18 @@ const CSS = `
 .re-modal-texto { margin: 0 0 12px; font-size: 15.5px; line-height: 1.5; color: var(--ink-2); }
 `;
 
-export function DetalleReunion({ id }: { id: string }) {
+export function DetalleReunion({ id, pestanaInicial }: { id: string; /** La que pide el enlace («Reintentar en la reunión» abre el acta). */ pestanaInicial?: string }) {
   const router = useRouter();
   const [datos, setDatos] = useState<ReunionDetalle | null>(null);
   const [error, setError] = useState<{ mensaje: string; noExiste: boolean } | null>(null);
   const [version, setVersion] = useState(0);
-  const [elegida, setPestana] = useState<Pestana | null>(null);
+  const [elegida, setPestana] = useState<Pestana | null>(() => PESTANAS.find((p) => p.id === pestanaInicial)?.id ?? null);
+  // «Hablantes» no se desmonta al cambiar de pestaña: los nombres a medio poner se perdían al ir a escuchar la transcripción.
+  const [hablantesAbierto, setHablantesAbierto] = useState(pestanaInicial === "hablantes");
+  const abrirPestana = (p: Pestana) => {
+    if (p === "hablantes") setHablantesAbierto(true);
+    setPestana(p);
+  };
   /** Una orden de «ir a este minuto de la transcripción» (desde el resumen); `n` cambia con cada una. */
   const [saltoA, setSaltoA] = useState<{ ms: number; n: number } | null>(null);
   const [reanalizando, setReanalizando] = useState(false);
@@ -82,6 +89,7 @@ export function DetalleReunion({ id }: { id: string }) {
   const [modal, setModal] = useState<"editar" | "eliminar" | "terminar" | "acta" | null>(null);
   const [trabajando, setTrabajando] = useState(false);
   const [errorModal, setErrorModal] = useState("");
+  const [errorPorPlan, setErrorPorPlan] = useState(false);
   const [edit, setEdit] = useState({ title: "", type: "consejo", fecha: "" });
 
   useEffect(() => {
@@ -270,7 +278,10 @@ export function DetalleReunion({ id }: { id: string }) {
     const r = await acta.pedir();
     setTrabajando(false);
     if (r.ok) setModal(null);
-    else setErrorModal(r.mensaje);
+    else {
+      setErrorModal(r.mensaje);
+      setErrorPorPlan(Boolean(r.porPlan));
+    }
   };
   const menu: ItemMenu[] = [
     ...(m?.status === "lista" || (m && verContenido) ? [{ etiqueta: "Descargar transcripción", icono: Download, tono: "blue" as const, alElegir: () => descargar(urlDeTranscripcion(id)) }] : []),
@@ -405,7 +416,7 @@ export function DetalleReunion({ id }: { id: string }) {
                     <p className="re-nota">
                       {m.readyAt
                         ? "Solo se vuelve a analizar lo que faltó. Mientras tanto puedes leer la transcripción completa."
-                        : "Puedes cerrar esta página: te avisamos por correo cuando esté lista."}
+                        : "Puedes cerrar esta página: te avisamos por correo cuando esté lista, o si algo la detiene."}
                     </p>
                   </div>
                 </Panel>
@@ -445,13 +456,28 @@ export function DetalleReunion({ id }: { id: string }) {
                       modo="pestanas"
                       etiquetaAccesible="Secciones de la reunión"
                       valor={pestana}
-                      alCambiar={(v) => setPestana(v as Pestana)}
+                      alCambiar={(v) => abrirPestana(v as Pestana)}
                       panelId={(p) => `re-panel-${p}`}
                       items={PESTANAS.map((p) =>
                         p.id === "acta" && marcaDelActa ? { id: p.id, etiqueta: p.etiqueta, conteo: marcaDelActa.conteo, titulo: marcaDelActa.titulo } : { id: p.id, etiqueta: p.etiqueta },
                       )}
                     />
                   </div>
+                  {(hablantesAbierto || pestana === "hablantes") && (
+                    <div id="re-panel-hablantes" role="tabpanel" hidden={pestana !== "hablantes"}>
+                      <Panel titulo="Hablantes" nivel={2}>
+                        <TabHablantes
+                          key={id}
+                          meetingId={id}
+                          propertyId={m.propertyId}
+                          hablantes={datos?.speakers ?? []}
+                          alGuardar={(speakers) => setDatos((prev) => (prev ? { ...prev, speakers } : prev))}
+                          motor={motor}
+                        />
+                      </Panel>
+                    </div>
+                  )}
+                  {pestana !== "hablantes" && (
                   <div id={`re-panel-${pestana}`} role="tabpanel">
                     {pestana === "resumen" ? (
                       <>
@@ -472,11 +498,14 @@ export function DetalleReunion({ id }: { id: string }) {
                           acta={acta}
                           estadoDeLaReunion={m.status}
                           alIrAlMinuto={irAlMinuto}
+                          vocesSinNombre={(datos?.speakers ?? []).filter((s) => !s.name).length}
+                          alNombrarVoces={() => abrirPestana("hablantes")}
                           alRedactarOtraVez={() => {
                             setErrorModal("");
+                            setErrorPorPlan(false);
                             setModal("acta");
                           }}
-                          alAvisar={(tipo, titulo) => avisar({ tipo, titulo })}
+                          alAvisar={(tipo, titulo, porPlan) => avisar({ tipo, titulo, accion: porPlan ? VER_PLANES : undefined })}
                         />
                       </>
                     ) : pestana === "preguntar" ? (
@@ -502,21 +531,13 @@ export function DetalleReunion({ id }: { id: string }) {
                             motor={motor}
                             saltoA={saltoA}
                           />
-                        ) : pestana === "hablantes" ? (
-                          <TabHablantes
-                            key={id}
-                            meetingId={id}
-                            propertyId={m.propertyId}
-                            hablantes={datos?.speakers ?? []}
-                            alGuardar={(speakers) => setDatos((prev) => (prev ? { ...prev, speakers } : prev))}
-                            motor={motor}
-                          />
                         ) : (
                           <p className="re-nota">{PESTANAS.find((p) => p.id === pestana)?.texto}</p>
                         )}
                       </Panel>
                     )}
                   </div>
+                  )}
                 </>
               )}
 
@@ -605,8 +626,9 @@ export function DetalleReunion({ id }: { id: string }) {
               >
                 <p className="re-modal-texto">
                   Se redacta un acta nueva con la transcripción y los nombres de ahora. La anterior se conserva en el Historial. Cuenta como una generación de tu plan.
+                  Si solo falta un dato, usa «Corregir»: no gasta otra generación.
                 </p>
-                {errorModal && <Aviso enLinea tipo="error" titulo={errorModal} />}
+                {errorModal && <Aviso enLinea tipo="error" titulo={errorModal} accion={errorPorPlan ? VER_PLANES : undefined} />}
               </Modal>
 
               <Modal

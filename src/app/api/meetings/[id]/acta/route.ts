@@ -5,6 +5,7 @@ export const maxDuration = 300;
 import { NextRequest, NextResponse } from "next/server";
 import { ensureMeetingsSchema } from "@/lib/ensure-meetings-schema";
 import { checkUsageLimits } from "@/lib/usage";
+import { CODIGO_LIMITE_DE_PLAN } from "@/lib/limite-de-plan";
 import { rateLimit } from "@/lib/rate-limit";
 import { MAX_ACTAS_EN_CURSO, contarSinCambios, reservarConCupo, type TransaccionConCandado } from "@/lib/meetings/candado-generacion";
 import {
@@ -21,6 +22,9 @@ import { empujar } from "@/lib/meetings/empujon";
 type Contexto = { params: Promise<{ id: string }> };
 
 const NO_ENCONTRADA = () => NextResponse.json({ error: "Reunión no encontrada" }, { status: 404 });
+
+/** Sin cupo se arregla cambiando de plan: la respuesta lo marca para que la pantalla lo ofrezca. */
+const conCodigo = (codigo: keyof typeof CODIGOS) => (codigo === "sin_cupo" ? { code: CODIGO_LIMITE_DE_PLAN } : {});
 
 /** El código HTTP de cada motivo por el que no se puede pedir el acta. */
 const CODIGOS = { no_existe: 404, no_lista: 409, sin_transcripcion: 409, no_en_error: 409, sin_cupo: 429 } as const;
@@ -108,10 +112,10 @@ export async function POST(req: NextRequest, { params }: Contexto) {
     let contexto: ContextoParaCrearActa | null = null;
     if (reanudar) {
       const prep = await prepararReanudacion(id, reanudar);
-      if (!prep.ok) return NextResponse.json({ error: prep.error }, { status: CODIGOS[prep.codigo] });
+      if (!prep.ok) return NextResponse.json({ error: prep.error, ...conCodigo(prep.codigo) }, { status: CODIGOS[prep.codigo] });
     } else {
       const prep = await prepararInicioActa({ meetingId: id, userId: ctx.userId });
-      if (!prep.ok) return NextResponse.json({ error: prep.error }, { status: CODIGOS[prep.codigo] });
+      if (!prep.ok) return NextResponse.json({ error: prep.error, ...conCodigo(prep.codigo) }, { status: CODIGOS[prep.codigo] });
       // Ya hay una en curso (doble clic): no gasta cupo ni necesita candado.
       if (prep.modo === "en_curso") {
         empujar();
@@ -161,7 +165,7 @@ export async function POST(req: NextRequest, { params }: Contexto) {
         { status: 429, headers: { "Retry-After": "2" } },
       );
     }
-    if ("rechazo" in reserva) return NextResponse.json({ error: reserva.rechazo.error }, { status: reserva.rechazo.status });
+    if ("rechazo" in reserva) return NextResponse.json({ error: reserva.rechazo.error, ...conCodigo("sin_cupo") }, { status: reserva.rechazo.status });
     const resultado = reserva.valor;
     if (!resultado.ok) return NextResponse.json({ error: resultado.error }, { status: resultado.status });
     const { creada, yaEnCurso } = resultado;

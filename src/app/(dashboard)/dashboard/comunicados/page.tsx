@@ -1,11 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Building2, ChevronDown, Clock, Mail, Megaphone, Send, Sparkles, Trash2, Users, Check, MessageCircle, History } from "lucide-react";
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
 import { UnitImport } from "@/components/dashboard/UnitImport";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { accionDe, falloDe } from "@/components/dashboard/carga";
+import { useCopropiedades } from "@/components/dashboard/useCopropiedades";
+import { useDatos } from "@/components/dashboard/useDatos";
 import { separarCorreos } from "@/lib/correos";
 import {
   AreaTexto,
@@ -25,12 +29,8 @@ import {
   Pieza,
   Seccion,
   Vacio,
+  type AccionAviso,
 } from "@/components/kit";
-
-interface Property {
-  id: string;
-  name: string;
-}
 
 interface Unit {
   id: string;
@@ -100,12 +100,12 @@ const CSS_COMUNICADOS = `
 `;
 
 function ComunicadosPage() {
-  const [properties, setProperties] = useState<Property[]>([]);
-  const [propertyId, setPropertyId] = useState<string>("");
-  const [units, setUnits] = useState<Unit[]>([]);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [quota, setQuota] = useState<{ used: number; limit: number }>({ used: 0, limit: 500 });
-  const [loading, setLoading] = useState(true);
+  const { propiedades: properties, cargando: loading, fallo: falloPropiedades, propiedadId: propertyId, elegir, reintentar } = useCopropiedades();
+  const directorio = useDatos<Unit[]>(propertyId ? `/api/properties/${propertyId}/units` : null);
+  const enviados = useDatos<{ announcements?: Announcement[]; quota?: { used: number; limit: number } }>(propertyId ? `/api/announcements?propertyId=${propertyId}` : null);
+  const units = Array.isArray(directorio.datos) ? directorio.datos : [];
+  const announcements = enviados.datos?.announcements ?? [];
+  const quota = enviados.datos?.quota;
 
   // Recipients editor
   const [showRecipients, setShowRecipients] = useState(false);
@@ -122,7 +122,7 @@ function ComunicadosPage() {
   const [content, setContent] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
-  const [sendMsg, setSendMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sendMsg, setSendMsg] = useState<{ ok: boolean; text: string; accion?: AccionAviso } | null>(null);
   const [waCopied, setWaCopied] = useState(false);
 
   // A cuántas direcciones se le va a escribir DE VERDAD: sin repetir y sin contar las mal escritas (el servidor hace la misma cuenta).
@@ -130,51 +130,12 @@ function ComunicadosPage() {
   const emailCount = enviables.length;
   const armadoEn = useRef(0);
 
-  const loadUnits = useCallback(async (pid: string) => {
-    if (!pid) return;
-    try {
-      const res = await fetch(`/api/properties/${pid}/units`);
-      const data = await res.json();
-      setUnits(Array.isArray(data) ? data : []);
-    } catch {
-      setUnits([]);
-    }
-  }, []);
-
-  const loadAnnouncements = useCallback(async (pid: string) => {
-    try {
-      const res = await fetch(`/api/announcements${pid ? `?propertyId=${pid}` : ""}`);
-      const data = await res.json();
-      if (res.ok) {
-        setAnnouncements(data.announcements || []);
-        if (data.quota) setQuota(data.quota);
-      }
-    } catch {
-      // keep
-    }
-  }, []);
-
-  useEffect(() => {
-    fetch("/api/properties")
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
-          setPropertyId(data[0].id);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (propertyId) {
-      loadUnits(propertyId);
-      loadAnnouncements(propertyId);
-      setConfirming(false);
-      setSendMsg(null);
-    }
-  }, [propertyId, loadUnits, loadAnnouncements]);
+  function elegirPropiedad(id: string) {
+    elegir(id);
+    setConfirming(false);
+    setSendMsg(null);
+    setBulkMsg("");
+  }
 
   async function addRecipients() {
     if (!bulkText.trim() || !propertyId) return;
@@ -194,7 +155,7 @@ function ComunicadosPage() {
           `${data.created} agregadas${data.skipped ? ` · ${data.skipped} omitidas (duplicadas)` : ""}`
         );
         setBulkText("");
-        await loadUnits(propertyId);
+        directorio.recargar();
       }
     } catch {
       setBulkMsg("Error de red.");
@@ -212,7 +173,7 @@ function ComunicadosPage() {
       return;
     }
     setBulkMsg("");
-    await loadUnits(propertyId);
+    directorio.recargar();
   }
 
   async function draftWithAI() {
@@ -228,7 +189,7 @@ function ComunicadosPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setSendMsg({ ok: false, text: data.error || "No se pudo generar el borrador." });
+        setSendMsg({ ok: false, text: data.error || "No se pudo generar el borrador.", accion: accionDe(falloDe(res.status, data)) });
       } else {
         setSubject(data.subject || "");
         setContent(data.content || "");
@@ -258,7 +219,7 @@ function ComunicadosPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setSendMsg({ ok: false, text: data.error || "No se pudo enviar." });
+        setSendMsg({ ok: false, text: data.error || "No se pudo enviar.", accion: accionDe(falloDe(res.status, data)) });
       } else {
         const partes = [`Comunicado enviado a ${data.sent} ${data.sent === 1 ? "correo" : "correos"}.`];
         if (data.totalSinSalir > 0) {
@@ -269,18 +230,18 @@ function ComunicadosPage() {
         setSubject("");
         setContent("");
         setBrief("");
-        await loadAnnouncements(propertyId);
+        enviados.recargar();
       }
     } catch {
       setSendMsg({ ok: false, text: "Se perdió la conexión mientras se enviaba. Puede que sí haya salido: revisa «Enviados» antes de repetirlo." });
-      await loadAnnouncements(propertyId);
+      enviados.recargar();
     } finally {
       setSending(false);
       setConfirming(false);
     }
   }
 
-  const quotaPct = quota.limit > 0 ? Math.min(100, (quota.used / quota.limit) * 100) : 0;
+  const quotaPct = quota && quota.limit > 0 ? Math.min(100, (quota.used / quota.limit) * 100) : 0;
 
   return (
     <div>
@@ -297,7 +258,9 @@ function ComunicadosPage() {
 
           {loading && <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando comunicados…" />}
 
-          {!loading && properties.length === 0 && (
+          {falloPropiedades && <FalloDeCarga fallo={falloPropiedades} titulo="No pudimos cargar tus copropiedades." alReintentar={reintentar} />}
+
+          {!loading && !falloPropiedades && properties.length === 0 && (
             <Vacio
               icono={Mail}
               titulo="Crea una propiedad primero para enviar comunicados."
@@ -313,17 +276,21 @@ function ComunicadosPage() {
                 <PestanasUnidas
                   etiquetaAccesible="Copropiedad"
                   valor={propertyId}
-                  alCambiar={setPropertyId}
+                  alCambiar={elegirPropiedad}
                   items={properties.map((p) => ({ id: p.id, etiqueta: p.name }))}
                 />
-                <div className="co-cuota">
-                  <Loseta icono={Mail} tono={quotaPct > 90 ? "red" : quotaPct > 70 ? "amber" : "teal"} tam={36} />
-                  <BarraProgreso valor={quotaPct} excede={quotaPct > 90} decorativa />
-                  <span className="t">
-                    <b>{quota.used.toLocaleString("es-CO")}</b> de {quota.limit.toLocaleString("es-CO")} correos este mes
-                  </span>
-                </div>
+                {quota && (
+                  <div className="co-cuota">
+                    <Loseta icono={Mail} tono={quotaPct > 90 ? "red" : quotaPct > 70 ? "amber" : "teal"} tam={36} />
+                    <BarraProgreso valor={quotaPct} excede={quotaPct > 90} decorativa />
+                    <span className="t">
+                      <b>{quota.used.toLocaleString("es-CO")}</b> de {quota.limit.toLocaleString("es-CO")} correos este mes
+                    </span>
+                  </div>
+                )}
               </div>
+
+              {directorio.fallo && <FalloDeCarga enLinea fallo={directorio.fallo} titulo="No pudimos cargar los destinatarios." alReintentar={directorio.reintentar} />}
 
               {/* Destinatarios */}
               <div className="co-dest" data-h="green">
@@ -337,7 +304,9 @@ function ComunicadosPage() {
                   <span>
                     <b>Destinatarios</b>
                     <small>
-                      {units.length === 0
+                      {!directorio.datos
+                        ? directorio.cargando ? "Cargando las unidades…" : "Sin cargar"
+                        : units.length === 0
                         ? "Sin unidades registradas — agrégalas para poder enviar"
                         : `${units.length} unidades · ${emailCount} ${emailCount === 1 ? "correo" : "correos"}${malEscritos.length ? ` · ${malEscritos.length} mal ${malEscritos.length === 1 ? "escrito" : "escritos"}: ${malEscritos.slice(0, 3).join(", ")}` : ""}`}
                     </small>
@@ -370,7 +339,7 @@ function ComunicadosPage() {
                       propertyId={propertyId}
                       onImported={(n) => {
                         setBulkMsg(`${n} ${n === 1 ? "unidad importada" : "unidades importadas"} desde el archivo.`);
-                        loadUnits(propertyId);
+                        directorio.recargar();
                       }}
                     />
 
@@ -457,7 +426,7 @@ function ComunicadosPage() {
 
                 {sendMsg && (
                   <div style={{ marginBottom: 16 }}>
-                    <Aviso enLinea tipo={sendMsg.ok ? "ok" : "error"} titulo={sendMsg.text} />
+                    <Aviso enLinea tipo={sendMsg.ok ? "ok" : "error"} titulo={sendMsg.text} accion={sendMsg.accion} />
                   </div>
                 )}
 
@@ -501,7 +470,7 @@ function ComunicadosPage() {
                       {waCopied ? "Copiado" : "Copiar para WhatsApp"}
                     </Boton>
                   )}
-                  {emailCount === 0 && (
+                  {directorio.datos && emailCount === 0 && (
                     <span className="msg" style={{ fontSize: 14.5, color: "var(--ink-2)" }}>
                       Agrega destinatarios con correo para habilitar el envío.
                     </span>
@@ -510,6 +479,11 @@ function ComunicadosPage() {
               </Panel>
 
               {/* Enviados */}
+              {enviados.fallo && (
+                <div style={{ marginTop: 32 }}>
+                  <FalloDeCarga enLinea fallo={enviados.fallo} titulo="No pudimos cargar los comunicados enviados." alReintentar={enviados.reintentar} />
+                </div>
+              )}
               {announcements.length > 0 && (
                 <div style={{ marginTop: 32 }}>
                   <Seccion id="co-enviados" titulo="Enviados" nota="lo más reciente primero · «enviado» es que el correo salió, no que se haya leído" icono={History} tono="slate">

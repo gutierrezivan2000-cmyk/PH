@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Ban, CalendarDays, CircleCheck, Clock, FileCheck2, Gavel, Landmark, MailCheck, Printer, RotateCcw, Send, X, Zap,
   Check, type LucideIcon,
@@ -8,6 +8,10 @@ import {
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { accionDe, falloDe } from "@/components/dashboard/carga";
+import { useCopropiedades } from "@/components/dashboard/useCopropiedades";
+import { useDatos } from "@/components/dashboard/useDatos";
 import { evaluarAntelacion, terminosDeLaAsamblea } from "@/lib/compliance";
 import { correoDeConvocatoria, instanteDeFormulario } from "@/lib/convocatoria";
 import { fechaEnBogota } from "@/lib/dias-habiles";
@@ -33,16 +37,14 @@ import {
   Selector,
   Vacio,
   unir,
+  type AccionAviso,
   type Tono,
 } from "@/components/kit";
 
-interface Property {
-  id: string;
-  name: string;
-}
-
 interface Assembly {
   id: string;
+  /** De qué copropiedad es: a esa se le envía la convocatoria, sin importar cuál esté elegida arriba. */
+  propertyId: string;
   type: string;
   date: string;
   modality: string;
@@ -122,12 +124,12 @@ const CSS_ASAMBLEAS = `
 `;
 
 function AsambleasPage() {
-  const [properties, setProperties] = useState<Property[]>([]);
-  const [propertyId, setPropertyId] = useState("");
-  const [assemblies, setAssemblies] = useState<Assembly[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { propiedades: properties, cargando: loading, fallo: falloPropiedades, propiedadId: propertyId, elegir, reintentar } = useCopropiedades();
+  const asambleas = useDatos<{ assemblies?: Assembly[] }>(propertyId ? `/api/assemblies?propertyId=${propertyId}` : null);
+  const assemblies = asambleas.datos?.assemblies ?? [];
+  const nombreDe = (id: string) => properties.find((p) => p.id === id)?.name ?? "la copropiedad";
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState("");
+  const [actionError, setActionError] = useState<{ texto: string; accion?: AccionAviso } | null>(null);
   const [sentOkId, setSentOkId] = useState<string | null>(null);
   const [sentOkText, setSentOkText] = useState("");
   const [notice, setNotice] = useState("");
@@ -144,40 +146,16 @@ function AsambleasPage() {
   const [agendaText, setAgendaText] = useState(DEFAULT_AGENDA_ORD.join("\n"));
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState("");
+  const [formAccion, setFormAccion] = useState<AccionAviso | undefined>();
   const [createdId, setCreatedId] = useState<string | null>(null);
 
-  const load = useCallback(async (pid: string) => {
-    try {
-      const res = await fetch(`/api/assemblies${pid ? `?propertyId=${pid}` : ""}`);
-      const data = await res.json();
-      if (res.ok) setAssemblies(data.assemblies || []);
-    } catch {
-      // keep
-    }
-  }, []);
-
-  useEffect(() => {
-    fetch("/api/properties")
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
-          setPropertyId(data[0].id);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (propertyId) {
-      setActionError("");
-      setSentOkId(null);
-      setNotice("");
-      setCreatedId(null);
-      load(propertyId);
-    }
-  }, [propertyId, load]);
+  function elegirPropiedad(id: string) {
+    elegir(id);
+    setActionError(null);
+    setSentOkId(null);
+    setNotice("");
+    setCreatedId(null);
+  }
 
   const cuando = instanteDeFormulario(dateStr);
   const antelacion = cuando ? evaluarAntelacion(type, fechaEnBogota(cuando), fechaEnBogota(new Date())) : null;
@@ -185,6 +163,7 @@ function AsambleasPage() {
   async function createAssembly(e: React.FormEvent) {
     e.preventDefault();
     setFormError("");
+    setFormAccion(undefined);
     setNotice("");
     setCreatedId(null);
     const agenda = agendaText
@@ -216,6 +195,7 @@ function AsambleasPage() {
       const data = await res.json();
       if (!res.ok) {
         setFormError(data.error || "No se pudo crear la convocatoria.");
+        setFormAccion(accionDe(falloDe(res.status, data)));
         return;
       }
       let opened = false;
@@ -230,7 +210,7 @@ function AsambleasPage() {
       } else if (data.id && !opened) {
         setCreatedId(data.id);
       }
-      await load(propertyId);
+      asambleas.recargar();
     } catch {
       setFormError("Error de red. Intenta de nuevo.");
     } finally {
@@ -239,7 +219,7 @@ function AsambleasPage() {
   }
 
   async function patch(id: string, action: string) {
-    setActionError("");
+    setActionError(null);
     setBusyId(id);
     try {
       const res = await fetch("/api/assemblies", {
@@ -248,13 +228,13 @@ function AsambleasPage() {
         body: JSON.stringify({ id, action }),
       });
       if (res.ok) {
-        await load(propertyId);
+        asambleas.recargar();
       } else {
         const d = await res.json().catch(() => ({}));
-        setActionError(d.error || "No se pudo actualizar. Intenta de nuevo.");
+        setActionError({ texto: d.error || "No se pudo actualizar. Intenta de nuevo.", accion: accionDe(falloDe(res.status, d)) });
       }
     } catch {
-      setActionError("Error de red. Intenta de nuevo.");
+      setActionError({ texto: "Error de red. Intenta de nuevo." });
     } finally {
       setBusyId(null);
     }
@@ -262,7 +242,7 @@ function AsambleasPage() {
 
   // La confirmación («consumirá parte de tu cuota mensual de correos») la pide el <Modal> (porEnviar).
   async function sendByEmail(a: Assembly) {
-    setActionError("");
+    setActionError(null);
     setSentOkId(null);
     setBusyId(a.id);
     try {
@@ -272,7 +252,7 @@ function AsambleasPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          propertyId,
+          propertyId: a.propertyId,
           subject: asunto,
           content: contenido,
         }),
@@ -281,8 +261,8 @@ function AsambleasPage() {
       if (!res.ok) {
         setActionError(
           res.status === 404 && !data.code
-            ? "El envío por correo usa el módulo Comunicados, que no está abierto para tu cuenta. Imprime la convocatoria y entrégala por otro medio."
-            : data.error || "No se pudo enviar la convocatoria."
+            ? { texto: "El envío por correo usa el módulo Comunicados, que no está abierto para tu cuenta. Imprime la convocatoria y entrégala por otro medio." }
+            : { texto: data.error || "No se pudo enviar la convocatoria.", accion: accionDe(falloDe(res.status, data)) }
         );
         return;
       }
@@ -299,10 +279,10 @@ function AsambleasPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: a.id, action: "mark_convoked" }),
       }).catch(() => null);
-      if (!marca?.ok) setActionError("La convocatoria salió por correo, pero no quedó marcada. Usa «Marcar enviada»; no la envíes otra vez.");
-      await load(propertyId);
+      if (!marca?.ok) setActionError({ texto: "La convocatoria salió por correo, pero no quedó marcada. Usa «Marcar enviada»; no la envíes otra vez." });
+      asambleas.recargar();
     } catch {
-      setActionError("Se perdió la conexión mientras se enviaba. Puede que sí haya salido: revisa «Enviados» en Comunicados antes de repetirla.");
+      setActionError({ texto: "Se perdió la conexión mientras se enviaba. Puede que sí haya salido: revisa «Enviados» en Comunicados antes de repetirla." });
     } finally {
       setBusyId(null);
     }
@@ -333,7 +313,9 @@ function AsambleasPage() {
 
           {loading && <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando asambleas…" />}
 
-          {!loading && properties.length === 0 && (
+          {falloPropiedades && <FalloDeCarga fallo={falloPropiedades} titulo="No pudimos cargar tus copropiedades." alReintentar={reintentar} />}
+
+          {!loading && !falloPropiedades && properties.length === 0 && (
             <Vacio
               icono={Gavel}
               titulo="Crea una propiedad primero para convocar asambleas."
@@ -348,7 +330,7 @@ function AsambleasPage() {
                 className="as-pest"
                 etiquetaAccesible="Copropiedad"
                 valor={propertyId}
-                alCambiar={setPropertyId}
+                alCambiar={elegirPropiedad}
                 items={properties.map((p) => ({ id: p.id, etiqueta: p.name }))}
               />
 
@@ -418,7 +400,12 @@ function AsambleasPage() {
                       </div>
                     )}
 
-                    {formError && <p className="k-err" role="alert" style={{ margin: "0 0 14px" }}>{formError}</p>}
+                    {formError && !formAccion && <p className="k-err" role="alert" style={{ margin: "0 0 14px" }}>{formError}</p>}
+                    {formError && formAccion && (
+                      <div style={{ marginBottom: 14 }}>
+                        <Aviso enLinea tipo="error" titulo={formError} accion={formAccion} />
+                      </div>
+                    )}
 
                     <Boton type="submit" icono={Gavel} tono="fuchsia" cargando={creating} textoCargando="Creando…">
                       Crear y abrir convocatoria
@@ -444,12 +431,14 @@ function AsambleasPage() {
               )}
               {actionError && (
                 <div style={{ marginBottom: 16 }}>
-                  <Aviso enLinea tipo="error" titulo={actionError} />
+                  <Aviso enLinea tipo="error" titulo={actionError.texto} accion={actionError.accion} />
                 </div>
               )}
 
               {/* Lista */}
-              {assemblies.length === 0 ? (
+              {asambleas.cargando && <Esqueleto variante="tabla" filas={3} etiquetaAccesible="Cargando asambleas…" />}
+              {asambleas.fallo && <FalloDeCarga enLinea={Boolean(asambleas.datos)} fallo={asambleas.fallo} titulo="No pudimos cargar las asambleas." alReintentar={asambleas.reintentar} />}
+              {!asambleas.datos ? null : assemblies.length === 0 ? (
                 <Vacio
                   icono={Landmark}
                   titulo="Sin asambleas convocadas en esta propiedad"
@@ -555,7 +544,7 @@ function AsambleasPage() {
       <Modal
         abierto={!!porEnviar}
         alCerrar={() => setPorEnviar(null)}
-        titulo="¿Enviar la convocatoria por correo a todas las unidades con correo de esta propiedad?"
+        titulo={`¿Enviar la convocatoria a las unidades con correo de ${porEnviar ? nombreDe(porEnviar.propertyId) : "la copropiedad"}?`}
         acciones={
           <>
             <Boton variante="secundario" onClick={() => setPorEnviar(null)}>Cancelar</Boton>

@@ -6,6 +6,7 @@ import { Aviso, Boton, Etiqueta, MensajeUsuario, Redactor, Vacio } from "@/compo
 import type { ConversacionEnPantalla } from "@/components/reuniones/usePreguntar";
 import { TextoConMarcadores } from "@/components/reuniones/VistaDeTexto";
 import { leerActa } from "@/lib/meetings/acta-vista";
+import { VER_PLANES } from "@/lib/limite-de-plan";
 import type { Ficha } from "@/lib/meetings/dto";
 import { MAX_PREGUNTA } from "@/lib/meetings/preguntar-pedido";
 import { subioAReleer, sugerenciasDePregunta, textoEnCurso, type TurnoDeConversacion } from "@/lib/meetings/preguntar-pantalla";
@@ -104,7 +105,7 @@ function Respuesta({
           tipo="error"
           titulo={visible ? "La respuesta se interrumpió." : "No pudimos responder tu pregunta."}
           texto={turno.error}
-          accion={puedeReintentar ? { etiqueta: "Intentar de nuevo", alElegir: alReintentar } : undefined}
+          accion={turno.porPlan ? VER_PLANES : puedeReintentar ? { etiqueta: "Intentar de nuevo", alElegir: alReintentar } : undefined}
         />
       )}
     </article>

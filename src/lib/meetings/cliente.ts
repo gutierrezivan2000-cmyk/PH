@@ -14,10 +14,13 @@ import { leerEventosSSE } from "./sse";
 
 export class ErrorApi extends Error {
   readonly status: number;
-  constructor(mensaje: string, status: number) {
+  /** El código del servidor, si lo mandó (lib/limite-de-plan reconoce los que se arreglan cambiando de plan). */
+  readonly code?: string;
+  constructor(mensaje: string, status: number, code?: unknown) {
     super(mensaje);
     this.name = "ErrorApi";
     this.status = status;
+    if (typeof code === "string") this.code = code;
   }
 }
 
@@ -44,7 +47,7 @@ async function pedir<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const mensaje = (cuerpo as { error?: unknown } | null)?.error;
-    throw new ErrorApi(typeof mensaje === "string" && mensaje ? mensaje : mensajePorEstado(res.status), res.status);
+    throw new ErrorApi(typeof mensaje === "string" && mensaje ? mensaje : mensajePorEstado(res.status), res.status, (cuerpo as { code?: unknown } | null)?.code);
   }
   return cuerpo as T;
 }
@@ -189,6 +192,19 @@ export const clienteDeActa = (meetingId: string): ClienteDeActa => ({
   reanudar: (actaId) => reanudarActa(meetingId, actaId),
 });
 
+/* ── Compromisos → Bitácora ──────────────────────────────────────────── */
+
+/** Lleva un compromiso de la reunión a la Bitácora como recordatorio. 409 (`ErrorApi`) si ese compromiso ya se había llevado. */
+export async function llevarCompromiso(datos: {
+  propertyId: string;
+  title: string;
+  description?: string;
+  dueDate: string;
+  compromiso: { meetingId: string; texto: string };
+}): Promise<void> {
+  await pedir<{ ok: true }>("/api/calendar", enJson("POST", datos));
+}
+
 /* ── Preguntar ───────────────────────────────────────────────────────── */
 
 /**
@@ -217,7 +233,7 @@ export const preguntarALaReunion = (meetingId: string): Respondedor => async (pe
       /* sin cuerpo JSON */
     }
     const mensaje = (cuerpo as { error?: unknown } | null)?.error;
-    throw new ErrorApi(typeof mensaje === "string" && mensaje ? mensaje : mensajePorEstado(res.status), res.status);
+    throw new ErrorApi(typeof mensaje === "string" && mensaje ? mensaje : mensajePorEstado(res.status), res.status, (cuerpo as { code?: unknown } | null)?.code);
   }
 
   let cortada = false;

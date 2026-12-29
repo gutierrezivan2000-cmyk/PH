@@ -10,6 +10,9 @@ import { Header } from "@/components/dashboard/Header";
 import { Pedir } from "@/components/dashboard/Pedir";
 import { useModulos } from "@/components/dashboard/useModulos";
 import { pedirJSON, URL_CALENDARIO, URL_GENERACIONES } from "@/components/dashboard/datosIndice";
+import { conPropiedad } from "@/components/dashboard/propiedadElegida";
+import { destinoDeObligacion } from "@/lib/destino-de-obligacion";
+import type { MesConDocumentos } from "@/lib/historial";
 import { abrirSoporte, useSoporteDisponible } from "@/components/dashboard/soporte";
 import { AGENT_IDS } from "@/lib/agents";
 import {
@@ -68,6 +71,7 @@ interface Generacion {
   year: number;
   createdAt: string;
   outputFiles?: Record<string, string> | null;
+  propertyId?: string;
   property?: { name: string } | null;
 }
 
@@ -148,7 +152,7 @@ function tipoDe(it: ItemCalendario): TipoObligacion {
       return { clave: "convocatoria", verbo: "enviar", accion: "Convocar", singular: "convocatoria", plural: "convocatorias", articulo: "la", href: THEMIS };
     }
     if (/^publicar acta/i.test(t)) {
-      return { clave: "acta", verbo: "publicar", accion: "Generar", singular: "acta", plural: "actas", articulo: "el", href: "/dashboard/generar" };
+      return { clave: "acta", verbo: "publicar", accion: "Publicar", singular: "acta", plural: "actas", articulo: "el", href: THEMIS };
     }
     return { clave: "asamblea-otro", verbo: "revisar", accion: "Revisar", singular: "plazo de asamblea", plural: "plazos de asamblea", articulo: "el", href: BITACORA };
   }
@@ -342,13 +346,19 @@ export default function DashboardPage() {
   const [generaciones, setGeneraciones] = useState<Generacion[] | null>(null);
   const [errorGeneraciones, setErrorGeneraciones] = useState(false);
   const [intentoGeneraciones, setIntentoGeneraciones] = useState(0);
+  const [meses, setMeses] = useState<MesConDocumentos[]>([]);
   const [fichas, setFichas] = useState<Record<string, FichaPropiedad>>({});
   // Alcance de la cornisa: filtra en el cliente lo ya cargado.
   const [alcance, setAlcance] = useState("todas");
 
   const relojMs = useSyncExternalStore(suscribirReloj, leerReloj, relojServidor);
   const { visible, exigePlan } = useModulos();
-  const moduloAbierto = (m: "cartera" | "comunicados") => visible(m) && !exigePlan(m);
+  const moduloAbierto = (m: Parameters<typeof visible>[0]) => visible(m) && !exigePlan(m);
+  /** La pantalla donde se cierra esa obligación, con su copropiedad ya elegida; si la cuenta no tiene ese módulo, la alternativa de `tipoDe`. */
+  const irA = (it: ItemCalendario) => {
+    const d = destinoDeObligacion(it);
+    return d && (!d.modulo || moduloAbierto(d.modulo)) ? { href: conPropiedad(d.ruta, it.propertyId), accion: d.accion } : tipoDe(it);
+  };
   const soporteDisponible = useSoporteDisponible();
 
   // Los mismos GET de siempre, a través de la caché de 2 s que comparte el índice
@@ -386,6 +396,15 @@ export default function DashboardPage() {
       vivo = false;
     };
   }, [intentoCalendario]);
+
+  // Qué meses del año ya tienen informe y acta: encienden las ventanas de cada fachada (la lista de arriba solo trae las 100 últimas).
+  useEffect(() => {
+    let vivo = true;
+    pedirJSON<{ meses?: unknown }>(`${URL_GENERACIONES}?vista=meses&anio=${new Date().getFullYear()}`, { fresco: intentoGeneraciones > 0 }).then((d) => {
+      if (vivo && Array.isArray(d?.meses)) setMeses(d.meses as MesConDocumentos[]);
+    });
+    return () => { vivo = false; };
+  }, [intentoGeneraciones]);
 
   useEffect(() => {
     fetch("/api/properties")
@@ -519,17 +538,14 @@ export default function DashboardPage() {
   const anio = ahora?.getFullYear() ?? 0;
   const mesNum = ahora ? ahora.getMonth() + 1 : 0;
   const filasMatriz = propiedades.filter((p) => enAlcance(p.id)).map((p) => {
-    // /api/generations no trae el id de la propiedad: se cruza por su nombre.
-    const delMes = (generaciones ?? []).filter(
-      (g) => g.property?.name === p.name && g.month === mesNum && g.year === anio,
-    );
+    const delMes = (generaciones ?? []).filter((g) => g.propertyId === p.id && g.month === mesNum && g.year === anio);
     const informeGen = delMes.find((g) => g.status === "completed" && g.outputFiles?.informeHtml);
     const actaGen = delMes.find((g) => g.status === "completed" && g.outputFiles?.actaHtml);
     const enCurso = delMes.find((g) => g.status === "pending" || g.status === "processing");
     const fallida = delMes.find((g) => g.status === "failed");
     // El ítem «Informe de gestión de {mes}» de la bitácora: se marca solo al
     // completar una generación, o a mano.
-    const itemInforme = calendario?.items.find((it) => it.propertyId === p.id && it.category === "informe");
+    const itemInforme = calendario?.items.find((it) => it.propertyId === p.id && it.key === `informe-${anio}-${mesNum}`);
     const marcadoAMano = itemInforme?.status === "done" && !informeGen && !actaGen;
 
     let informe: Celda;
@@ -565,7 +581,7 @@ export default function DashboardPage() {
       const vence = itemInforme && hoy ? `Vence el ${fechaCorta(aFecha(itemInforme.dueDate), hoy)}` : "Sin generar";
       informe = { tipo: "pendiente", palabra: "Pendiente", detalle: vence };
       accion = (
-        <Boton variante="secundario" tam={40} href="/dashboard/generar" ancho="movil" aria-label={`Generar el informe de ${mes} de ${p.name}`}>
+        <Boton variante="secundario" tam={40} href={conPropiedad("/dashboard/generar", p.id)} ancho="movil" aria-label={`Generar el informe de ${mes} de ${p.name}`}>
           Generar
         </Boton>
       );
@@ -574,9 +590,9 @@ export default function DashboardPage() {
     const apoyo = ficha?.units ? plural(ficha.units, "unidad", "unidades") : ficha?.city || "";
 
     /* La fachada: pisos = informe, acta y obligaciones; ventanas = los meses del año. */
-    const delAnio = (generaciones ?? []).filter((g) => g.status === "completed" && g.property?.name === p.name && g.year === anio);
-    const conInforme = new Set(delAnio.filter((g) => g.outputFiles?.informeHtml).map((g) => g.month));
-    const conActa = new Set(delAnio.filter((g) => g.outputFiles?.actaHtml).map((g) => g.month));
+    const delAnio = meses.filter((m) => m.propertyId === p.id);
+    const conInforme = new Set(delAnio.filter((m) => m.informe).map((m) => m.month));
+    const conActa = new Set(delAnio.filter((m) => m.acta).map((m) => m.month));
     // Antes de estar en SOPH.IA no había nada que hacer aquí: esos meses no cuentan como pendientes.
     const alta = ficha?.createdAt ? new Date(ficha.createdAt) : null;
     const desde = alta && alta.getFullYear() === anio ? alta.getMonth() + 1 : alta && alta.getFullYear() > anio ? 13 : 1;
@@ -672,7 +688,7 @@ export default function DashboardPage() {
                       <h3>{g.titulo} ({g.items.length})</h3>
                       <ul>
                         {g.items.slice(0, 4).map(({ it, d }) => {
-                          const tipo = tipoDe(it);
+                          const tipo = irA(it);
                           const titulo = tituloDe(it);
                           const f = aFecha(it.dueDate);
                           return (

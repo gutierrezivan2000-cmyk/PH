@@ -16,6 +16,7 @@ function toProxyUrls(generationId: string, outputFiles: Record<string, string> |
   if (outputFiles.actaMarkdown) proxy.actaMarkdown = "available";
   if (outputFiles.actaRequirements) proxy.actaRequirements = outputFiles.actaRequirements;
   if (outputFiles.pptxRequested) proxy.pptxRequested = outputFiles.pptxRequested;
+  if (outputFiles.archivosNoLeidos) proxy.archivosNoLeidos = outputFiles.archivosNoLeidos;
   return Object.keys(proxy).length > 0 ? proxy : null;
 }
 

@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { registrarEvento } from "@/lib/agentes/eventos";
 import { MENSAJE_BLOB_AJENO, blobPerteneceA } from "@/lib/blob-owner";
+import { esWordAntiguo, mensajeDeWordAntiguo } from "@/lib/parsers/lectura";
 
 export async function GET(
   _req: NextRequest,
@@ -72,6 +73,10 @@ export async function POST(
 
     if (!type || !name || !url) {
       return NextResponse.json({ error: "Datos incompletos" }, { status: 400 });
+    }
+    // Un reglamento en .doc quedaba «Subido» y el asistente de los residentes respondía sin haberlo leído.
+    if (esWordAntiguo(String(name))) {
+      return NextResponse.json({ error: mensajeDeWordAntiguo(String(name).slice(0, 120)) }, { status: 400 });
     }
 
     // La `url` llega del cuerpo de la petición y después se usa para descargar

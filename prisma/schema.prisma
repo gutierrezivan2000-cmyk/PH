@@ -37,8 +37,11 @@ model User {
   city          String?
   onboarded     Boolean   @default(false)
 
-  // Document branding (shown on generated informes/actas)
+  // Document branding (shown on generated informes/actas).
+  // `logoUrl` es la dirección PÚBLICA que usan correos, PDF, portal e impresiones (/api/marca/logo/<id>, ver lib/logo.ts);
+  // `logoBlobUrl`, el archivo privado que esa ruta sirve. Los logos de antes de la ruta solo tienen `logoUrl`.
   logoUrl       String?
+  logoBlobUrl   String?
   brandColor    String?
 
   // F3.3: the admin's OWN ePayco merchant credentials, so resident payments go
@@ -153,7 +156,10 @@ model PendingOrder {
   planType    String    // "pro" | "business" | "elite"
   amount      Int       // expected charge amount (COP)
   currency    String    @default("cop")
-  status      String    @default("pending") // "pending" | "completed" | "rejected"
+  status      String    @default("pending") // "pending" | "completed" | "rejected" | "needs_review" (ePayco cobró otro valor)
+  // La última transacción de ePayco que se supo de esta orden y que aún no la cierra (PSE o efectivo en proceso). No es única ni
+  // activa nada: sirve para volver a preguntar por ella y para mostrarle a la persona que su pago está en camino.
+  callbackRef String?
   // Único: una misma transacción de ePayco no puede cerrar dos órdenes. Sin
   // esta restricción, una tupla firmada reutilizada renovaba la suscripción
   // gratis (la firma de ePayco no cubre x_id_invoice).
@@ -750,6 +756,8 @@ model Ticket {
   priority    String   @default("normal")  // "low" | "normal" | "high" | "urgent"
   status      String   @default("open")    // "open" | "pending" | "resolved" | "closed"
   assignedTo  String?  // Admin userId who picked it up
+  // Cuándo abrió el ticket por última vez quien lo creó: una respuesta del equipo posterior a esto cuenta como «nueva».
+  userSeenAt  DateTime?
 
   user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages TicketMessage[]

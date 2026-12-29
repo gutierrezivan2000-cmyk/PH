@@ -42,6 +42,8 @@ beforeEach(() => {
   vi.stubEnv("DEMO_MODE", "false");
   vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.ejemplo.co");
   vi.stubEnv("EPAYCO_PUBLIC_KEY", "llave-publica-de-prueba");
+  vi.stubEnv("EPAYCO_P_CUST_ID", "11111");
+  vi.stubEnv("EPAYCO_P_KEY", "llave-secreta-de-prueba");
   errores = vi.spyOn(console, "error").mockImplementation(() => {});
 
   sesion.auth.mockResolvedValue({ user: { id: "u1", email: "ana@x.co", name: "Ana" } });
@@ -111,6 +113,22 @@ describe("POST /api/epayco/checkout — direcciones de retorno y confirmación (
     expect(r.status).toBe(500);
     expect(db.pendingOrder.create).not.toHaveBeenCalled();
   });
+});
+
+describe("POST /api/epayco/checkout — ePayco sin configurar", () => {
+  it.each(["EPAYCO_PUBLIC_KEY", "EPAYCO_P_CUST_ID", "EPAYCO_P_KEY"])(
+    "sin %s no abre el cobro: 503 con a quién escribir, sin orden y sin nombrar la llave en la respuesta",
+    async (llave) => {
+      vi.stubEnv(llave, " ");
+      const POST = await cargarRuta();
+      const r = await POST(peticion({ plan: "business" }));
+      expect(r.status).toBe(503);
+      expect(await r.json()).toEqual({ error: "El pago en línea aún no está disponible. Escríbenos a soporte@sophiagrouph.com." });
+      expect(db.pendingOrder.create).not.toHaveBeenCalled();
+      expect(errores.mock.calls.flat().join(" ")).toContain(llave);
+      expect(errores.mock.calls.flat().join(" ")).not.toContain("llave-secreta-de-prueba");
+    },
+  );
 });
 
 describe("POST /api/epayco/checkout — lo demás sigue igual", () => {

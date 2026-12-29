@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HorasDeReunionesDTO } from "./dto";
-import { horasEnPantalla } from "./horas-pantalla";
+import { avisoDeHoras, horasEnPantalla } from "./horas-pantalla";
 
 const H = 3_600_000;
 const horas = (extra: Partial<HorasDeReunionesDTO>): HorasDeReunionesDTO => ({ ilimitado: false, periodo: "mes", usadoMs: 3.5 * H, limiteMs: 10 * H, restanMs: 6.5 * H, ...extra });
@@ -41,5 +41,29 @@ describe("horasEnPantalla", () => {
 
   it("un tope que falta se trata como sin tope en vez de romper la pantalla", () => {
     expect(horasEnPantalla(horas({ ilimitado: false, limiteMs: null, restanMs: null }))).toMatchObject({ ilimitado: true });
+  });
+});
+
+describe("avisoDeHoras: se dice antes de grabar o subir", () => {
+  const uso = (extra: Partial<HorasDeReunionesDTO>, planStatus = "active") => ({ planStatus, reuniones: horas(extra) });
+
+  it("con horas de sobra solo informa; con menos de una reunión, avisa", () => {
+    expect(avisoDeHoras(uso({}))).toEqual({ tipo: "info", texto: "Te quedan 6 h 30 min de reuniones este mes." });
+    expect(avisoDeHoras(uso({ usadoMs: 9 * H, restanMs: H }))).toMatchObject({ tipo: "poco", texto: expect.stringMatching(/^Te quedan 1 h/) });
+  });
+
+  it("agotadas: dice que la reunión se guarda pero no se transcribe todavía", () => {
+    expect(avisoDeHoras(uso({ usadoMs: 10 * H, restanMs: 0 }))).toMatchObject({ tipo: "bloqueo", texto: expect.stringMatching(/Ya usaste las 10 h.*este mes.*guardamos/) });
+    expect(avisoDeHoras(uso({ periodo: "prueba", usadoMs: 2 * H, limiteMs: 2 * H, restanMs: 0 }, "trialing"))).toMatchObject({ tipo: "bloqueo", texto: expect.stringContaining("de tu prueba gratis") });
+  });
+
+  it("sin plan vigente también se avisa, aunque no haya cifras", () => {
+    expect(avisoDeHoras({ planStatus: "trial_expired", reuniones: null })?.tipo).toBe("bloqueo");
+  });
+
+  it("sin tope o sin datos no dice nada", () => {
+    expect(avisoDeHoras(uso({ ilimitado: true, limiteMs: null, restanMs: null }, "beta"))).toBeNull();
+    expect(avisoDeHoras({ planStatus: "active", reuniones: null })).toBeNull();
+    expect(avisoDeHoras(null)).toBeNull();
   });
 });

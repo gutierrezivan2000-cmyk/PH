@@ -267,6 +267,7 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
             >
               <Loseta icono={soporte.icono} tono={soporte.tono} />
               <span className="l">Ayuda y soporte</span>
+              {datos?.respuestasDeSoporte ? <span className="c pend">{datos.respuestasDeSoporte} {datos.respuestasDeSoporte === 1 ? "respuesta" : "respuestas"}</span> : null}
             </button>
           </div>
         )}

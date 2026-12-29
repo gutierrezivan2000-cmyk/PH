@@ -121,6 +121,17 @@ describe("POST /api/empresa/batch — tope mensual", () => {
     expect(creadas.current).toHaveLength(0);
   });
 
+  it("con el plan vencido responde 402 con el motivo y no crea nada, aunque quede cupo", async () => {
+    vi.setSystemTime(new Date("2026-09-15T15:00:00Z"));
+    elite.current = { userId: "u1", email: "ana@x.co", name: null, plan: "elite", sinVigencia: "Tu plan venció." } as typeof elite.current;
+
+    const r = await POST(post(["p1"]));
+
+    expect(r.status).toBe(402);
+    expect(await r.json()).toMatchObject({ error: "Tu plan venció.", code: "sin_suscripcion" });
+    expect(creadas.current).toHaveLength(0);
+  });
+
   it("las fallidas no gastan cupo (igual que en el reintento)", async () => {
     vi.setSystemTime(new Date("2026-09-15T15:00:00Z"));
     filas.current = [...gastadas(TOPE - 1, "2026-09-02T15:00:00Z"), ...gastadas(40, "2026-09-03T15:00:00Z").map((f) => ({ ...f, status: "failed" }))];

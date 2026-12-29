@@ -203,6 +203,75 @@
 :root[data-paleta] .pedir-ir:not(:disabled) { background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 86%, #fff), var(--accent)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .45), 0 8px 18px -8px rgb(var(--accent-rgb) / .9); }
 :root[data-paleta] .tk-respuesta { background: transparent; box-shadow: none; }
 
+/* ── pasos, calendario y medidores ────────────────────────────────── */
+:root[data-paleta] .k-paso { border: 0; border-radius: 22px; background: var(--v-capa); box-shadow: var(--v-filo-suave), var(--v-sombra-suave); min-width: 0; }
+:root[data-paleta] .k-paso.futuro { background: var(--v-hueco); box-shadow: none; }
+:root[data-paleta] .k-paso span { min-width: 0; overflow-wrap: anywhere; }
+:root[data-paleta] .k-paso.futuro span > svg { display: none; }
+:root[data-paleta] .k-paso[aria-current="step"] b { color: #0C1428; }
+:root[data-paleta] .k-semana > span { border-radius: 18px; background: var(--v-hueco); }
+:root[data-paleta] .k-semana > .con { background: var(--v-capa-alta); box-shadow: inset 0 0 0 1.5px var(--c-amber-line), var(--v-sombra-suave); }
+:root[data-paleta] :is(.k-semana > .hoy, .k-mes:has(> :checked)) { background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 86%, #fff), var(--accent)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .42), 0 10px 20px -12px rgb(var(--accent-rgb) / .9); border-color: transparent; }
+:root[data-paleta] .k-mes { border-radius: 16px; border-color: transparent; background-color: var(--v-capa); box-shadow: var(--v-filo-suave); }
+:root[data-paleta] .k-celdas > i { border-radius: 999px; }
+:root[data-paleta] .k-celdas > i.v { background: var(--v-hueco); }
+:root[data-paleta] .k-barra { border-radius: 999px; background: var(--v-hueco); overflow: hidden; }
+:root[data-paleta] :is(.k-seg, .k-pest) { width: fit-content; max-width: 100%; }
+:root[data-paleta] .k-pag > [aria-current="page"] { background: var(--v-elegido); color: var(--ink); box-shadow: var(--v-filo); }
+:root[data-paleta] .k-plan > .pie .actual { border-radius: 999px; }
+:root[data-paleta] .k-plan > .tag { border-radius: 999px; }
+
+/* ── página de ventas ─────────────────────────────────────────────── */
+.lp { --surface-1: var(--v-capa-alta); background: var(--v-base); isolation: isolate; }
+.lp::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--v-luces); pointer-events: none; }
+.lp .lp-clara { background: transparent; }
+.lp .lp-btn { border-radius: 999px; }
+.lp .lp-luz { background: linear-gradient(180deg, #FFD978, #FFC02E 70%); box-shadow: inset 0 1px 0 rgb(255 255 255 / .75), 0 14px 28px -14px rgb(255 178 30 / .8); }
+.lp .lp-luz:hover { background: linear-gradient(180deg, #FFE08F, #FFC73F 70%); }
+.lp .lp-borde { border-color: transparent; background: rgb(237 241 250 / .16); box-shadow: inset 0 1px 0 rgb(255 255 255 / .34), inset 0 0 0 1px rgb(255 255 255 / .16); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5); }
+.lp .lp-borde:hover { background: rgb(237 241 250 / .26); }
+.lp .lp-nav { position: fixed; inset: 12px 0 auto; width: min(var(--ancho), 100% - 24px); min-height: 60px; margin-inline: auto; padding: 0 8px 0 20px; border-radius: 999px; background: rgb(16 28 60 / .58);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 0 0 1px rgb(255 255 255 / .09), 0 22px 46px -22px rgb(6 12 34 / .8); -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7); }
+.lp .lp-nav :is(nav a, .lp-entrar) { border-radius: 999px; }
+.lp .lp-hero { min-height: min(790px, 100svh); padding-top: 132px; }
+.lp :is(.lp-sec, .lp-noche) { scroll-margin-top: 84px; }
+.lp .lp-pedir { border: 0; border-radius: 34px; background: var(--v-flota); box-shadow: var(--v-filo), var(--v-sombra); -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7); }
+.lp .lp-caja { border-radius: 24px; border-width: 1px; background: var(--v-capa); }
+.lp .lp-caja-pie button { border-radius: 50%; }
+.lp .lp-ideas button { border-radius: 999px; border-color: transparent; background: var(--v-control); box-shadow: var(--v-filo-suave); }
+.lp .lp-ideas button[aria-pressed="true"] { background: linear-gradient(170deg, #1F3160, #0C1428 78%); color: var(--luz); }
+.lp .lp-noche { background: linear-gradient(180deg, #0C1631, #0A1226); }
+.lp .lp-foto { border-radius: 28px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12), 0 40px 80px -40px #000; }
+.lp .lp-lista button { border-radius: 999px; border-color: transparent; background: rgb(237 241 250 / .10); box-shadow: inset 0 1px 0 rgb(255 255 255 / .16); }
+.lp .lp-lista button[aria-pressed="true"] { background: linear-gradient(180deg, #FFD978, #FFC02E); }
+.lp .lp-agentes { gap: 16px; }
+.lp .lp-agentes li { padding: 24px 26px; border: 0; border-radius: 28px; background: var(--v-capa); box-shadow: var(--v-filo-suave), var(--v-sombra-suave); }
+.lp .lp-agentes .k-sg.k-tile { border-radius: 50%; background: linear-gradient(160deg, #1F3160, #0C1428 72%); box-shadow: inset 0 1px 0 rgb(255 255 255 / .28); }
+.lp .lp-reu li::before { border-radius: 50%; }
+.lp .lp-planes article { border: 0; border-radius: 30px; background: var(--v-capa); box-shadow: var(--v-filo-suave), var(--v-sombra-suave); }
+.lp .lp-planes article[data-rec], :root:not([data-theme="light"]) .lp .lp-planes article[data-rec] { background: linear-gradient(170deg, #1C2D5C, #0C1428 78%); box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), 0 34px 60px -30px rgb(8 16 48 / .8); }
+.lp .lp-faq details, .lp .lp-faq details:last-child { margin-bottom: 10px; padding: 0 22px; border: 0; border-radius: 24px; background: var(--v-capa); box-shadow: var(--v-filo-suave); }
+.lp .lp-faq details p { padding-right: 24px; }
+@media (max-width: 640px) { .lp .lp-nav { padding: 0 6px 0 14px; } .lp .lp-hero { padding-top: 112px; } .lp .lp-foto { border-radius: 0; } .lp .lp-agentes li { padding: 20px; } }
+
+/* ── entrar y crear cuenta ────────────────────────────────────────── */
+.ac { background: var(--v-base); isolation: isolate; }
+.ac::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--v-luces); }
+.ac .ac-foto { margin: 12px 0 12px 12px; border-radius: 34px; overflow: hidden; }
+.ac .ac-form > div { max-width: 440px; padding: 32px; border-radius: 34px; background: var(--v-capa); box-shadow: var(--v-filo), var(--v-sombra); }
+.ac input:is([type="text"], [type="email"], [type="password"]) { border-radius: 16px; border-width: 1px; background: var(--v-capa); }
+.ac .ac-btn { border-radius: 999px; }
+.ac .ac-btn:not(.ac-sec) { background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 86%, #fff), var(--accent) 66%); box-shadow: inset 0 1px 0 rgb(255 255 255 / .42), 0 12px 24px -12px rgb(var(--accent-rgb) / .9); }
+.ac .ac-btn.ac-sec { border-color: transparent; background: var(--v-control); box-shadow: var(--v-filo), 0 6px 14px -10px rgb(10 20 60 / .45); }
+.ac .ac-btn.ac-sec:hover { background: var(--v-control-hi); }
+.ac .ac-aviso { border-radius: 18px; }
+@media (max-width: 1000px) { .ac .ac-foto { margin: 10px 10px 0; border-radius: 28px; } .ac .ac-form > div { padding: 26px 20px; border-radius: 28px; } }
+
+/* ── portal del residente: vidrio claro con el color de la administración ── */
+.portal { position: relative; isolation: isolate; min-height: 100vh; font-family: var(--f-texto); color: #18233D; background: #EAEFF8; --v-capa: rgb(255 255 255 / .74); }
+.portal::before { content: ""; position: fixed; inset: 0; z-index: -1; background: radial-gradient(70vmax 50vmax at 100% 0%, color-mix(in srgb, var(--marca) 30%, transparent), transparent 66%), radial-gradient(60vmax 50vmax at 0% 100%, rgb(255 196 92 / .26), transparent 64%); }
+.portal .p-cab { margin: 12px auto 0; width: min(640px, 100% - 24px); padding: 24px 24px 22px; border-radius: 30px; color: #fff; background: linear-gradient(165deg, color-mix(in srgb, var(--marca) 84%, #fff), var(--marca) 62%); box-shadow: inset 0 1px 0 rgb(255 255 255 / .45), inset 0 0 0 1px rgb(255 255 255 / .14), 0 28px 50px -28px color-mix(in srgb, var(--marca) 80%, #000); }
+
 /* ── quien pide menos transparencia o más contraste recibe superficies firmes ── */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root { --v-luces: none; --v-capa: #131D36; --v-capa-alta: #17223F; --v-flota: #131D36; --v-firme: #131D36; --v-control: #22315A; --v-control-hi: #2C3E70; --v-elegido: #2C3E70; --v-borroso: none; }

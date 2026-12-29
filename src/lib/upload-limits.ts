@@ -109,12 +109,15 @@ export function tipoDeArchivo(file: { name: string; type?: string }): string {
   const porExtension = TIPOS_POR_EXTENSION[extensionDe(file.name)];
   // La extensión manda sobre un `type` genérico.
   if (porExtension && (!file.type || file.type === "application/octet-stream")) return porExtension;
+  // El navegador llama «video/…» a un .mp4, .webm o .3gp aunque aquí se use por su audio (la grabación de Zoom de un acta): con ese
+  // tipo el almacenamiento lo rechazaba después de haberlo ofrecido en el selector.
+  if (porExtension?.startsWith("audio/") && file.type?.startsWith("video/")) return porExtension;
   return file.type || porExtension || "application/octet-stream";
 }
 
-/** Extensiones que ofrece el selector de archivos, alineadas con lo que se sabe leer. */
+/** Extensiones que ofrece el selector de archivos, alineadas con lo que se sabe leer (un Word .doc no se puede: ver parsers/lectura). */
 export const ACCEPT_ARCHIVOS =
-  ".pdf,.doc,.docx,.xlsx,.xls,.csv,.txt,.jpg,.jpeg,.png,.webp," +
+  ".pdf,.docx,.xlsx,.xls,.csv,.txt,.jpg,.jpeg,.png,.webp," +
   ".mp3,.wav,.ogg,.oga,.opus,.m4a,.mp4,.aac,.webm,.amr,.3gp,.flac";
 
 /** Explica el tope del archivo concreto, no un número genérico. */

@@ -51,5 +51,11 @@ export async function GET(
     return NextResponse.json({ error: "Ticket no encontrado" }, { status: 404 });
   }
 
+  // Abrirlo es leerlo: deja de contar como respuesta nueva en el menú. `updateMany` no toca `updatedAt` (el orden del listado) porque
+  // se manda el que ya tenía. Si falla, el ticket se muestra igual.
+  await db.ticket
+    .updateMany({ where: { id, userId: session.user.id }, data: { userSeenAt: new Date(), updatedAt: ticket.updatedAt } })
+    .catch((e: unknown) => console.error("[api/tickets/[id]] no se pudo marcar como leído", e));
+
   return NextResponse.json({ ticket });
 }

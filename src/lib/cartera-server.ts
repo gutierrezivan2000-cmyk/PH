@@ -74,7 +74,7 @@ export async function requireCartera(modulo?: ComingSoonKey): Promise<
   if (!access.allowed) {
     return {
       error: NextResponse.json(
-        { error: access.reason || "Necesitas una suscripción activa." },
+        { error: access.reason || "Necesitas una suscripción activa.", code: "sin_suscripcion" },
         { status: 403 }
       ),
     };

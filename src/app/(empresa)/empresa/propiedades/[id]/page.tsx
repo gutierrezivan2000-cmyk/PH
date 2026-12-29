@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { conPropiedad } from "@/components/dashboard/propiedadElegida";
 import { eliteGate } from "@/components/empresa/EmpresaGate";
 import { EmpresaShell } from "@/components/empresa/EmpresaShell";
 import { MonthlyDataCard } from "@/components/empresa/MonthlyDataCard";
@@ -65,7 +66,7 @@ export default async function PropertyDetailPage({
             nn="03"
             titulo={property.name}
             subtitulo={[property.address, property.city].filter(Boolean).join(" · ") || undefined}
-            acciones={<Boton href="/dashboard/generar" flecha="avanza">Generar informe</Boton>}
+            acciones={<Boton href={conPropiedad("/dashboard/generar", property.id)} flecha="avanza">Generar informe</Boton>}
           />
 
           <div className="emp-ficha">
@@ -101,7 +102,8 @@ export default async function PropertyDetailPage({
                           <b>{doc.name}</b>
                           <span>{DOC_TYPE_LABELS[doc.type] || doc.type}</span>
                         </span>
-                        <BotonFila href={doc.url} nuevaPestana aria-label={`Abrir ${doc.name}`}>
+                        {/* La URL guardada es del almacenamiento privado y no abre sola: el documento lo entrega el servidor. */}
+                        <BotonFila href={`/api/properties/${property.id}/documents/${doc.id}`} nuevaPestana aria-label={`Abrir ${doc.name}`}>
                           Abrir
                         </BotonFila>
                       </li>
