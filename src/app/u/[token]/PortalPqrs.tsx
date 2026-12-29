@@ -29,7 +29,7 @@ const STATUS: Record<string, { label: string; bg: string; color: string }> = {
   radicado: { label: "Radicado", bg: "#eff6ff", color: "#2563eb" },
   en_proceso: { label: "En proceso", bg: "#fffbeb", color: "#b45309" },
   resuelto: { label: "Resuelto", bg: "#f0fdf4", color: "#15803d" },
-  cerrado: { label: "Cerrado", bg: "#f3f4f6", color: "#6b7280" },
+  cerrado: { label: "Cerrado", bg: "#f3f4f6", color: "#4A5672" },
 };
 
 function fecha(d: string) {
@@ -97,31 +97,31 @@ export function PortalPqrs({ token, accent, recibe = true }: { token: string; ac
     }
   }
 
-  const label: React.CSSProperties = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#6b7280", display: "block", marginBottom: 4 };
-  const input: React.CSSProperties = { width: "100%", border: "1px solid #e5e7eb", borderRadius: 10, padding: "10px 12px", fontSize: 14, outline: "none", fontFamily: "inherit", background: "#fff", color: "#1f2937" };
+  const label: React.CSSProperties = { fontSize: 13.5, fontWeight: 700, color: "#4A5672", display: "block", marginBottom: 4 };
+  const input: React.CSSProperties = { width: "100%", border: "1px solid #e5e7eb", borderRadius: 16, padding: "10px 12px", fontSize: 16, outline: "none", fontFamily: "inherit", background: "#fff", color: "#1f2937" };
 
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-        <p style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#6b7280", margin: 0 }}>
+        <p style={{ fontSize: 14.5, fontWeight: 700, color: "#4A5672", margin: 0 }}>
           Peticiones, quejas y reclamos
         </p>
         {recibe && <button
           onClick={() => { setOpen((v) => !v); setResult(null); }}
-          style={{ background: open ? "#f3f4f6" : accent, color: open ? "#374151" : "#fff", border: "none", borderRadius: 999, padding: "7px 16px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+          style={{ background: open ? "#f3f4f6" : accent, color: open ? "#374151" : "#fff", border: "none", borderRadius: 999, padding: "7px 16px", fontSize: 15, fontWeight: 600, cursor: "pointer" }}
         >
           {open ? "Cancelar" : "Nueva solicitud"}
         </button>}
       </div>
 
       {!recibe && (
-        <p style={{ fontSize: 13, color: "#6b7280", lineHeight: 1.6, margin: "0 0 12px" }}>
+        <p style={{ fontSize: 15, color: "#4A5672", lineHeight: 1.6, margin: "0 0 12px" }}>
           La administración no está recibiendo solicitudes nuevas por este medio. Comunícate directamente con ella.
         </p>
       )}
 
       {result && (
-        <div style={{ borderRadius: 10, padding: "10px 14px", fontSize: 13, marginBottom: 12, background: result.ok ? "#f0fdf4" : "#fef2f2", color: result.ok ? "#15803d" : "#b91c1c", border: `1px solid ${result.ok ? "#bbf7d0" : "#fecaca"}` }}>
+        <div style={{ borderRadius: 16, padding: "10px 14px", fontSize: 15, marginBottom: 12, background: result.ok ? "#f0fdf4" : "#fef2f2", color: result.ok ? "#15803d" : "#b91c1c", border: `1px solid ${result.ok ? "#bbf7d0" : "#fecaca"}` }}>
           {result.text}
         </div>
       )}
@@ -156,12 +156,12 @@ export function PortalPqrs({ token, accent, recibe = true }: { token: string; ac
               <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Para avisarte la respuesta" style={input} maxLength={120} />
             </div>
           </div>
-          <p style={{ fontSize: 12, color: "#6b7280", lineHeight: 1.5, margin: 0 }}>
+          <p style={{ fontSize: 14.5, color: "#4A5672", lineHeight: 1.5, margin: 0 }}>
             La administración de tu copropiedad recibe estos datos para atender tu solicitud. La respuesta siempre queda aquí, en tu
             portal. Conoce la{" "}
             <a href="/legal/habeas-data" target="_blank" rel="noopener noreferrer" style={{ color: accent }}>política de datos personales</a>.
           </p>
-          <button type="submit" disabled={busy} style={{ background: accent, color: "#fff", border: "none", borderRadius: 999, padding: "11px 20px", fontSize: 14, fontWeight: 700, cursor: "pointer", opacity: busy ? 0.6 : 1, alignSelf: "flex-start" }}>
+          <button type="submit" disabled={busy} style={{ background: accent, color: "#fff", border: "none", borderRadius: 999, padding: "11px 20px", fontSize: 16, fontWeight: 700, cursor: "pointer", opacity: busy ? 0.6 : 1, alignSelf: "flex-start" }}>
             {busy ? "Enviando…" : "Radicar solicitud"}
           </button>
         </form>
@@ -173,28 +173,28 @@ export function PortalPqrs({ token, accent, recibe = true }: { token: string; ac
             const st = STATUS[p.status] || STATUS.radicado;
             const isOpen = expanded === p.id;
             return (
-              <div key={p.id} style={{ background: "#fff", border: "1px solid #ececef", borderRadius: 12, overflow: "hidden" }}>
+              <div key={p.id} style={{ background: "#fff", border: "1px solid #ececef", borderRadius: 16, overflow: "hidden" }}>
                 <button onClick={() => setExpanded(isOpen ? null : p.id)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", background: "none", border: "none", cursor: "pointer", textAlign: "left" }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "#1f2937" }}>{p.subject}</p>
-                    <p style={{ fontSize: 11.5, color: "#9ca3af", margin: "2px 0 0" }}>
+                    <p style={{ fontSize: 16, fontWeight: 600, margin: 0, color: "#1f2937" }}>{p.subject}</p>
+                    <p style={{ fontSize: 14, color: "#55607A", margin: "2px 0 0" }}>
                       {TYPE_LABELS[p.type] || p.type} · {p.code} · {fecha(p.createdAt)}
                     </p>
                   </div>
-                  <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: st.bg, color: st.color, whiteSpace: "nowrap" }}>{st.label}</span>
+                  <span style={{ fontSize: 13.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: st.bg, color: st.color, whiteSpace: "nowrap" }}>{st.label}</span>
                 </button>
                 {isOpen && (
                   <div style={{ padding: "0 16px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
                     {p.messages.map((m) => (
-                      <div key={m.id} style={{ background: m.fromAdmin ? "#eef2ff" : "#f9fafb", borderRadius: 10, padding: "10px 12px" }}>
-                        <p style={{ fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: m.fromAdmin ? "#4f46e5" : "#6b7280", margin: "0 0 4px" }}>
+                      <div key={m.id} style={{ background: m.fromAdmin ? "#eef2ff" : "#f9fafb", borderRadius: 16, padding: "10px 12px" }}>
+                        <p style={{ fontSize: 13.5, fontWeight: 700, color: m.fromAdmin ? "#4f46e5" : "#4A5672", margin: "0 0 4px" }}>
                           {m.fromAdmin ? "Administración" : "Tú"} · {fecha(m.createdAt)}
                         </p>
-                        <p style={{ fontSize: 13.5, color: "#374151", margin: 0, whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{m.content}</p>
+                        <p style={{ fontSize: 15.5, color: "#374151", margin: 0, whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{m.content}</p>
                       </div>
                     ))}
                     {recibe && p.messages.some((m) => m.fromAdmin) && (
-                      <p style={{ fontSize: 12, color: "#6b7280", lineHeight: 1.5, margin: 0 }}>
+                      <p style={{ fontSize: 14.5, color: "#4A5672", lineHeight: 1.5, margin: 0 }}>
                         ¿Necesitas agregar algo? Radica una nueva solicitud y menciona el número {p.code}.
                       </p>
                     )}

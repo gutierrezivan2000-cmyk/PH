@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { AGENTS, isValidAgentId } from "@/lib/agents";
 import { ensureAgentTables } from "@/lib/ensure-agent-tables";
 import { textoParaPdf } from "@/lib/pdf-texto";
+import { bloquesATexto, markdownABloques } from "@/lib/markdown-a-bloques";
 import React from "react";
 import {
   Document,
@@ -92,7 +93,8 @@ function ChatPdf({
               textoParaPdf(horaDelMensaje(msg.createdAt))
             )
           ),
-          React.createElement(Text, { style: styles.content }, textoParaPdf(msg.content))
+          // Lo que escribió la persona va tal cual; lo del agente trae formato.
+          ...(msg.role === "user" ? [React.createElement(Text, { style: styles.content, key: "u" }, textoParaPdf(msg.content))] : piezas(msg.content))
         )
       ),
       React.createElement(
@@ -102,6 +104,22 @@ function ChatPdf({
       )
     )
   );
+}
+
+/** La respuesta del agente con sus títulos, puntos y tablas. */
+function piezas(contenido: string) {
+  return markdownABloques(contenido).map((b, i) => {
+    if (b.tipo === "tabla") {
+      return React.createElement(View, { key: i, style: { marginVertical: 6 } }, ...b.filas.map((fila, f) =>
+        React.createElement(View, { key: f, wrap: false, style: { flexDirection: "row", paddingVertical: 4, borderBottomWidth: 0.5, borderBottomColor: "#d5dae6" } }, ...fila.map((c, k) =>
+          React.createElement(Text, { key: k, style: [styles.content, { flex: 1, paddingRight: 8 }, f === 0 ? { fontFamily: "Helvetica-Bold" } : {}] }, textoParaPdf(c))))));
+    }
+    if (b.tipo === "punto") {
+      return React.createElement(View, { key: i, style: { flexDirection: "row", marginBottom: 2 } },
+        React.createElement(Text, { style: [styles.content, { width: 18 }] }, b.marca), React.createElement(Text, { style: [styles.content, { flex: 1 }] }, textoParaPdf(b.texto)));
+    }
+    return React.createElement(Text, { key: i, minPresenceAhead: b.tipo === "titulo" ? 40 : undefined, style: [styles.content, b.tipo === "titulo" ? { fontFamily: "Helvetica-Bold", marginTop: 6, marginBottom: 3 } : { marginBottom: 5 }] }, textoParaPdf(b.texto));
+  });
 }
 
 function formatTxt(
@@ -123,7 +141,7 @@ function formatTxt(
     const ts = horaDelMensaje(msg.createdAt);
     const role = msg.role === "user" ? "USUARIO" : agentName.toUpperCase();
     lines.push(`[${ts}] ${role}:`);
-    lines.push(msg.content);
+    lines.push(msg.role === "user" ? msg.content : bloquesATexto(markdownABloques(msg.content)));
     lines.push("");
   }
 

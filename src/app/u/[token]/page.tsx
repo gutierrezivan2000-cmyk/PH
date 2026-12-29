@@ -337,8 +337,10 @@ export default async function ResidentPortalPage({
               <div>
                 {movements.map((m, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 20px", borderBottom: i < movements.length - 1 ? "1px solid #f3f4f6" : "none" }}>
-                    <span style={{ fontSize: 13.5, color: "#55607A", minWidth: 78, fontVariantNumeric: "tabular-nums" }}>{fecha(m.date)}</span>
-                    <span style={{ flex: 1, fontSize: 15.5 }}>{m.concept}</span>
+                    <span style={{ flex: 1, minWidth: 0, fontSize: 15.5, lineHeight: 1.3 }}>
+                      {m.concept}
+                      <small style={{ display: "block", marginTop: 2, fontSize: 13.5, color: "#55607A" }}>{fecha(m.date)}</small>
+                    </span>
                     <span style={{ fontSize: 15.5, fontWeight: 600, whiteSpace: "nowrap", color: m.payment ? "#15803d" : "#b45309" }}>
                       {m.payment ? `− ${fmtCOP(m.payment)}` : `+ ${fmtCOP(m.charge || 0)}`}
                     </span>

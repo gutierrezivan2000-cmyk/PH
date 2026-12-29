@@ -79,13 +79,13 @@ export function PortalPay({ token, balanceText, pruebas = false }: { token: stri
       >
         {busy ? "Abriendo pasarela…" : `Pagar ${balanceText} en línea`}
       </button>
-      {error && <p role="alert" style={{ fontSize: 12.5, color: "#b91c1c", margin: "8px 0 0", textAlign: "center" }}>{error}</p>}
+      {error && <p role="alert" style={{ fontSize: 15, color: "#b91c1c", margin: "8px 0 0", textAlign: "center" }}>{error}</p>}
       {testMode && (
-        <p style={{ fontSize: 12, color: "#b45309", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10, padding: "8px 12px", margin: "8px 0 0", textAlign: "center" }}>
+        <p style={{ fontSize: 14.5, color: "#b45309", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 16, padding: "8px 12px", margin: "8px 0 0", textAlign: "center" }}>
           <strong>Modo de pruebas:</strong> esta transacción es de prueba y <strong>no</strong> abonará a tu saldo.
         </p>
       )}
-      <p style={{ fontSize: 10.5, color: "#9ca3af", margin: "8px 0 0", textAlign: "center" }}>
+      <p style={{ fontSize: 13.5, color: "#55607A", margin: "8px 0 0", textAlign: "center" }}>
         Pago seguro procesado por ePayco directamente a la administración. El saldo se actualiza al confirmarse.
       </p>
     </div>

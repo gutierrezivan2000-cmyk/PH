@@ -226,6 +226,6 @@ describe("POST /api/pagos/config solo guarda una configuración completa", () =>
   it("desconectar deja de abrir pagos nuevos, pero conserva con qué abonar los que ya están en camino", async () => {
     const r = await post({ desconectar: true });
     expect(await r.json()).toEqual({ ok: true, configured: false });
-    expect(db.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { epaycoPublicKey: null } });
+    expect(db.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { epaycoPublicKey: null }, select: { id: true } });
   });
 });
