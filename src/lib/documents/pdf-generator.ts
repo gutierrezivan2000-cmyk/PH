@@ -1,5 +1,27 @@
-// PDF-quality HTML generator for informes and actas
-// Converts markdown content to styled HTML documents ready for print-to-PDF
+import { seLeeEnBlanco } from "./marca";
+
+// El acta y el informe: del formato con que escribe la IA a un documento HTML listo para imprimir o guardar en PDF.
+
+const ES_CIFRA = /^[-+(]?\s*\$?\s*-?\d[\d.,]*\s*%?\)?$/;
+const enLinea = (t: string) =>
+  t.replace(/\*\*\*(.*?)\*\*\*/g, "<strong><em>$1</em></strong>").replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1<em>$2</em>");
+
+/**
+ * Deja una línea en blanco alrededor de cada título y de cada tabla. La conversión va por bloques separados por líneas en blanco, y la IA
+ * suele escribir la tabla o la lista pegada al título: entonces todo el bloque salía crudo, con las barras y los asteriscos a la vista.
+ */
+function separarBloques(md: string): string {
+  const L = md.replace(/\r\n?/g, "\n").split("\n");
+  const salida: string[] = [];
+  const esFila = (l: string | undefined) => Boolean(l && /^\s*\|/.test(l));
+  L.forEach((l, i) => {
+    const titulo = /^#{1,6}\s/.test(l);
+    if ((titulo || (esFila(l) && !esFila(L[i - 1]))) && salida.length > 0) salida.push("");
+    salida.push(l);
+    if (titulo || (esFila(l) && !esFila(L[i + 1]))) salida.push("");
+  });
+  return salida.join("\n");
+}
 
 function parseMarkdownTable(tableBlock: string): string {
   const lines = tableBlock.trim().split("\n");
@@ -23,9 +45,17 @@ function parseMarkdownTable(tableBlock: string): string {
   // Skip separator line (line[1] is |---|---|)
   const bodyLines = lines.slice(2);
 
+  // Las columnas de cifras se alinean a la derecha, con su encabezado: así se comparan de un vistazo.
+  const filas = bodyLines.map(parseRow);
+  const deCifras = headers.map((_, i) => {
+    const conValor = filas.map((f) => (f[i] ?? "").replace(/\*\*/g, "").trim()).filter(Boolean);
+    return i > 0 && conValor.length > 0 && conValor.every((c) => ES_CIFRA.test(c));
+  });
+  const clase = (i: number) => (deCifras[i] ? ' class="n"' : "");
+
   let html = '<table><thead><tr>';
-  headers.forEach((h) => {
-    html += `<th>${h.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")}</th>`;
+  headers.forEach((h, i) => {
+    html += `<th${clase(i)}>${enLinea(h)}</th>`;
   });
   html += '</tr></thead><tbody>';
 
@@ -37,7 +67,7 @@ function parseMarkdownTable(tableBlock: string): string {
     // desalinee la tabla, y se recorta si trae de más.
     for (let i = 0; i < headers.length; i++) {
       const c = cells[i] ?? "";
-      html += `<td>${c.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")}</td>`;
+      html += `<td${clase(i)}>${enLinea(c)}</td>`;
     }
     html += '</tr>';
   });
@@ -52,7 +82,7 @@ export function markdownToSimpleHtml(markdown: string, opciones: { textoYaEscapa
   // El acta ya escapa su propio texto (acta.ts): para ese caso se pasa `textoYaEscapado`.
   const fuente = opciones.textoYaEscapado ? markdown : esc(markdown);
   // Split into blocks by double newline
-  const blocks = fuente.split(/\n\n+/);
+  const blocks = separarBloques(fuente).split(/\n\s*\n+/);
   const htmlBlocks: string[] = [];
 
   for (let i = 0; i < blocks.length; i++) {
@@ -72,22 +102,14 @@ export function markdownToSimpleHtml(markdown: string, opciones: { textoYaEscapa
     }
 
     // Headers
-    block = block
-      .replace(/^### (.*$)/gm, "<h3>$1</h3>")
-      .replace(/^## (.*$)/gm, "<h2>$1</h2>")
-      .replace(/^# (.*$)/gm, "<h1>$1</h1>");
-
-    // If this block is purely a heading, push as-is
-    if (/^<h[123]>/.test(block)) {
-      htmlBlocks.push(block);
+    const titulo = /^(#{1,6})\s+(.+?)\s*#*$/.exec(block);
+    if (titulo) {
+      const n = Math.min(3, titulo[1].length);
+      htmlBlocks.push(`<h${n}>${enLinea(titulo[2])}</h${n}>`);
       continue;
     }
 
-    // Bold and italic
-    block = block
-      .replace(/\*\*\*(.*?)\*\*\*/g, "<strong><em>$1</em></strong>")
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\*(.*?)\*/g, "<em>$1</em>");
+    block = enLinea(block);
 
     // Listas. Se recorre el bloque EN ORDEN en vez de filtrar solo las líneas
     // de viñeta: al filtrar, todo lo demás del bloque se perdía sin dejar
@@ -189,6 +211,9 @@ function esc(v: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/** Sin color propio, el documento sale en el azul de SOPH.IA. */
+const AZUL_NOCHE = "#1C3160";
+
 export function generatePdfHtml(data: PdfDocumentData): string {
   const { content, type } = data;
   const title = esc(data.title);
@@ -196,213 +221,113 @@ export function generatePdfHtml(data: PdfDocumentData): string {
   const period = esc(data.period);
   const contentHtml = markdownToSimpleHtml(content, { textoYaEscapado: data.textoYaEscapado });
 
-  const brand = safeHex(data.brandColor);
-  const accentColor = brand || (type === "informe" ? "#4338ca" : "#166534");
-  const accentLight = type === "informe" ? "#eef2ff" : "#f0fdf4";
+  const marca = safeHex(data.brandColor) ?? AZUL_NOCHE;
+  // El color de la empresa puede ser muy claro: para textos se usa solo si se lee sobre blanco; si no, el azul noche.
+  const tinta = seLeeEnBlanco(marca) ? marca : AZUL_NOCHE;
   const logo = data.logoUrl && /^https:\/\//.test(data.logoUrl) ? encodeURI(data.logoUrl) : null;
   const company = esc((data.companyName || "").trim());
+  const fecha = new Date().toLocaleDateString("es-CO", { year: "numeric", month: "long", day: "numeric", timeZone: "America/Bogota" });
+  // El contenido suele empezar repitiendo el título: con el membrete, sobraba.
+  const cuerpo = sinTituloRepetido(contentHtml, title);
 
   return `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title} — ${propertyName}</title>
+  <title>${title}, ${propertyName}</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    /* Un documento formal: letra de lectura para el texto; la de los títulos y las cifras, para lo que se busca de un vistazo. */
+    @import url('https://fonts.googleapis.com/css2?family=Sofia+Sans+Semi+Condensed:wght@600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap');
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --tinta: ${tinta}; --marca: ${marca}; --titulos: 'Sofia Sans Semi Condensed', 'Arial Narrow', Arial, sans-serif; --texto: 'Source Serif 4', Georgia, 'Times New Roman', serif; }
+    body { font-family: var(--texto); font-size: 16px; line-height: 1.58; color: #1C2333; background: #E9ECF2; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .page { max-width: 816px; margin: 28px auto 56px; padding: 72px 80px 64px; background: #fff; }
 
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      margin: 0;
-      padding: 0;
-      color: #1a1a2e;
-      line-height: 1.7;
-      background: #fff;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
+    /* membrete */
+    .membrete { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-bottom: 18px; border-bottom: 2px solid var(--marca); }
+    .membrete img { display: block; max-width: 220px; max-height: 56px; object-fit: contain; }
+    .membrete p { font: 600 16px/1.3 var(--titulos); color: #1C2333; }
+    .membrete p:only-child { font-size: 19px; }
+    .portada { margin: 36px 0 32px; }
+    .portada h1 { font: 700 38px/1.06 var(--titulos); letter-spacing: -.01em; color: var(--tinta); text-wrap: balance; }
+    .portada dl { display: flex; flex-wrap: wrap; gap: 6px 36px; margin-top: 18px; }
+    .portada dt { font: 600 13.5px/1.4 var(--titulos); color: #5A6478; }
+    .portada dd { font-size: 16px; line-height: 1.35; }
 
-    .page {
-      max-width: 820px;
-      margin: 0 auto;
-      padding: 50px 60px;
-    }
+    /* texto */
+    h1, h2, h3, h4 { font-family: var(--titulos); color: var(--tinta); text-wrap: balance; break-after: avoid; }
+    h1 { margin: 36px 0 10px; font-size: 27px; font-weight: 700; line-height: 1.15; }
+    h2 { margin: 34px 0 8px; font-size: 23px; font-weight: 700; line-height: 1.2; }
+    h3 { margin: 24px 0 4px; font-size: 18.5px; font-weight: 700; line-height: 1.25; color: #1C2333; }
+    p { margin: 0 0 12px; text-wrap: pretty; orphans: 3; widows: 3; }
+    ul, ol { margin: 4px 0 14px 24px; }
+    li { margin-bottom: 6px; padding-left: 4px; }
+    li::marker { font-family: var(--titulos); font-weight: 700; color: var(--tinta); }
+    strong { font-weight: 700; }
+    hr { margin: 26px 0; border: 0; border-top: 1px solid #CDD3DF; }
 
-    /* Header */
-    .doc-header {
-      text-align: center;
-      padding-bottom: 28px;
-      margin-bottom: 36px;
-      border-bottom: 3px solid ${accentColor};
-      position: relative;
-    }
-    .doc-header::after {
-      content: '';
-      position: absolute;
-      bottom: -3px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 60px;
-      height: 3px;
-      background: ${accentColor};
-      opacity: 0.4;
-    }
-    .doc-header h1 {
-      font-size: 26px;
-      font-weight: 700;
-      color: ${accentColor};
-      letter-spacing: -0.02em;
-      margin-bottom: 6px;
-    }
-    .doc-header .meta {
-      font-size: 14px;
-      color: #64748b;
-      font-weight: 500;
-    }
-    .doc-header .meta strong {
-      color: #334155;
-    }
+    /* tablas: reglas horizontales y cifras alineadas */
+    table { width: 100%; margin: 14px 0 22px; border-collapse: collapse; font-size: 14.5px; line-height: 1.4; font-variant-numeric: tabular-nums lining-nums; }
+    thead { display: table-header-group; }
+    thead th { padding: 8px 12px 8px 0; border-bottom: 1.5px solid var(--tinta); font: 700 14.5px/1.3 var(--titulos); text-align: left; vertical-align: bottom; color: var(--tinta); }
+    tbody td { padding: 8px 12px 8px 0; border-bottom: 1px solid #DDE1EA; vertical-align: top; }
+    tr { break-inside: avoid; }
+    th:last-child, td:last-child { padding-right: 0; }
+    th.n, td.n { text-align: right; white-space: nowrap; }
 
-    /* Content */
-    h1 { font-size: 22px; color: ${accentColor}; margin: 32px 0 12px; font-weight: 700; letter-spacing: -0.01em; }
-    h2 {
-      font-size: 18px;
-      color: ${accentColor};
-      margin: 28px 0 12px;
-      padding-bottom: 8px;
-      border-bottom: 2px solid ${accentLight};
-      font-weight: 700;
-    }
-    h3 { font-size: 15px; color: #334155; margin: 20px 0 8px; font-weight: 600; }
-    p { margin: 10px 0; font-size: 14px; color: #374151; }
+    .cierre { margin-top: 48px; padding-top: 14px; border-top: 1px solid #CDD3DF; font-size: 13px; line-height: 1.45; color: #5A6478; }
 
-    hr {
-      border: none;
-      height: 1px;
-      background: linear-gradient(to right, transparent, #d1d5db, transparent);
-      margin: 28px 0;
-    }
+    /* barra para descargar: solo en pantalla */
+    .download-bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 24px; background: #0C1428; color: #F0F3FA; font: 600 16px/1.3 var(--titulos); }
+    .download-bar button { flex: none; min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: #FFC53D; color: #241700; font: 700 16px/1 var(--titulos); cursor: pointer; }
+    .download-bar button:hover { background: #FFD05F; }
+    .download-bar button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 
-    /* Lists */
-    ul, ol { margin: 10px 0 10px 24px; font-size: 14px; color: #374151; }
-    li { margin-bottom: 4px; padding-left: 4px; }
-    li::marker { color: ${accentColor}; }
-
-    /* Tables */
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 16px 0;
-      font-size: 13px;
-      border-radius: 8px;
-      overflow: hidden;
-      border: 1px solid #e5e7eb;
+    @media (max-width: 700px) {
+      .page { margin: 0; padding: 28px 20px 40px; }
+      .portada h1 { font-size: 30px; }
+      .download-bar { padding: 10px 16px; }
+      table { display: block; overflow-x: auto; }
     }
-    thead th {
-      background: ${accentLight};
-      color: ${accentColor};
-      font-weight: 600;
-      text-align: left;
-      padding: 10px 14px;
-      border-bottom: 2px solid ${accentColor}20;
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    tbody td {
-      padding: 9px 14px;
-      border-bottom: 1px solid #f3f4f6;
-      color: #374151;
-    }
-    tbody tr:last-child td { border-bottom: none; }
-    tbody tr:nth-child(even) { background: #fafbfc; }
-    tbody tr:hover { background: ${accentLight}; }
-
-    strong { color: #1e293b; }
-
-    /* Footer */
-    .doc-footer {
-      margin-top: 48px;
-      padding-top: 20px;
-      border-top: 2px solid #f1f5f9;
-      font-size: 11px;
-      color: #94a3b8;
-      text-align: center;
-      letter-spacing: 0.02em;
-    }
-
-    /* Download bar */
-    .download-bar {
-      position: sticky;
-      top: 0;
-      z-index: 100;
-      background: linear-gradient(135deg, ${accentColor}, ${accentColor}dd);
-      color: #fff;
-      padding: 12px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.15);
-    }
-    .download-bar .info {
-      font-size: 14px;
-      font-weight: 500;
-    }
-    .download-bar .info small {
-      opacity: 0.8;
-      font-weight: 400;
-      font-size: 12px;
-    }
-    .download-bar button {
-      background: #fff;
-      color: ${accentColor};
-      border: none;
-      padding: 10px 24px;
-      border-radius: 8px;
-      font-weight: 600;
-      font-size: 14px;
-      cursor: pointer;
-      transition: all 0.2s;
-      font-family: inherit;
-    }
-    .download-bar button:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-    }
-
-    /* Print styles */
+    @page { size: letter; margin: 20mm 20mm 22mm; @bottom-left { content: "${paraCss(data.propertyName)}"; font: 9pt Georgia, serif; color: #5A6478; } @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 9pt Georgia, serif; color: #5A6478; } }
     @media print {
-      body { padding: 0; }
-      .page { padding: 30px 40px; max-width: none; }
+      body { font-size: 11pt; background: #fff; }
+      .page { max-width: none; margin: 0; padding: 0; }
       .download-bar { display: none !important; }
-      h2 { page-break-after: avoid; }
-      table { page-break-inside: avoid; }
-      .doc-footer { position: fixed; bottom: 20px; left: 0; right: 0; }
+      .portada { margin-top: 24px; }
     }
   </style>
 </head>
 <body>
   <div class="download-bar">
-    <div class="info">
-      ${title} &mdash; ${propertyName}<br/>
-      <small>Generado por SOPH.IA &bull; ${period}</small>
-    </div>
+    <span>${title}, ${propertyName}</span>
     <button onclick="window.print()">Descargar PDF</button>
   </div>
   <div class="page">
-    <div class="doc-header">
-      ${logo ? `<img src="${logo}" alt="${company || "Logo"}" style="max-height:56px;max-width:220px;object-fit:contain;margin:0 auto 14px;display:block;" />` : ""}
-      ${company ? `<div style="font-size:13px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:${accentColor};margin-bottom:8px;">${company}</div>` : ""}
-      <h1>${title.toUpperCase()}</h1>
-      <div class="meta"><strong>${propertyName}</strong> &mdash; ${period}</div>
-    </div>
-    ${contentHtml}
-    <div class="doc-footer">
-      ${company ? `${company} &bull; ` : ""}Documento generado el ${new Date().toLocaleDateString("es-CO", { year: "numeric", month: "long", day: "numeric" })} &bull; SOPH.IA
-    </div>
+    ${logo || company ? `<div class="membrete">${logo ? `<img src="${logo}" alt="${company || "Logo de la administración"}" />` : ""}${company ? `<p>${company}</p>` : ""}</div>` : ""}
+    <header class="portada">
+      <h1>${title}</h1>
+      <dl>
+        <div><dt>Copropiedad</dt><dd>${propertyName}</dd></div>
+        <div><dt>Periodo</dt><dd>${period}</dd></div>
+        <div><dt>Fecha del documento</dt><dd>${fecha}</dd></div>
+      </dl>
+    </header>
+    ${cuerpo}
+    <p class="cierre">${company ? `Preparado por ${company} con SOPH.IA.` : "Preparado con SOPH.IA."} Revisa el contenido antes de firmarlo o enviarlo.</p>
   </div>
 </body>
 </html>`;
 }
+
+/** Quita el primer encabezado del contenido cuando solo repite el título del documento («ACTA DE REUNIÓN…»). */
+export function sinTituloRepetido(html: string, titulo: string): string {
+  const plano = (t: string) => t.replace(/<[^>]+>/g, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const m = /^\s*<h[12][^>]*>([\s\S]*?)<\/h[12]>/.exec(html);
+  return m && plano(m[1]) === plano(titulo) ? html.slice(m[0].length) : html;
+}
+
+/** Un nombre dentro de `content: "…"`: ni comillas, ni barras, ni saltos, ni nada que pueda cerrar la hoja de estilos. */
+const paraCss = (t: string) => t.replace(/["\\<>\r\n]/g, " ").slice(0, 90);

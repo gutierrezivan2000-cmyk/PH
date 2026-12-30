@@ -1,6 +1,6 @@
 import { NotaAutoconcesion } from "@/components/admin/NotaAutoconcesion";
 import { autoconcesionBloqueada } from "@/lib/admin/autoconcesion";
-import { AccesoButton } from "./AccesoButton";
+import { AccesoButton, type VigenciaDeLaCuenta } from "./AccesoButton";
 import { BanButton } from "./BanButton";
 import { RoleButton } from "./RoleButton";
 
@@ -16,6 +16,7 @@ export function AccionesDeUsuario({
   banned,
   adminId,
   esPropietario,
+  vigencia,
 }: {
   userId: string;
   role: string;
@@ -24,12 +25,14 @@ export function AccionesDeUsuario({
   adminId: string | null;
   /** Si quien mira es propietario de la plataforma (esAdminDeEntorno). */
   esPropietario: boolean;
+  /** El plan que tiene hoy, para decir qué pasa con él antes de dar otro. */
+  vigencia?: VigenciaDeLaCuenta | null;
 }) {
   const isSelf = adminId === userId;
   const sinAutoconcesion = autoconcesionBloqueada(adminId ?? "", userId, esPropietario);
   return (
     <div className="flex items-center gap-3 flex-wrap justify-end">
-      {sinAutoconcesion ? <NotaAutoconcesion className="max-w-xs text-right" /> : <AccesoButton userId={userId} />}
+      {sinAutoconcesion ? <NotaAutoconcesion className="max-w-xs text-right" /> : <AccesoButton userId={userId} vigencia={vigencia} />}
       {esPropietario && <RoleButton userId={userId} currentRole={role} isSelf={isSelf} />}
       <BanButton userId={userId} banned={banned} isSelf={isSelf} />
     </div>

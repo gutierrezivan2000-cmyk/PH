@@ -73,6 +73,37 @@ export const PLANES_PUBLICOS: PlanPublico[] = [
   },
 ];
 
+/** Lo que solo se abre desde cada plan: es lo que se pierde al bajar de él. */
+const SOLO_DESDE: Record<Exclude<PlanPublicoId, "pro">, string[]> = {
+  business: [
+    "Cartera: cuotas, pagos, intereses y cartas de cobro",
+    "Los pagos en línea de tus residentes",
+    "Presupuesto y ejecución",
+    "PQRS con plazos de respuesta",
+  ],
+  elite: ["Portafolio con todas tus copropiedades", "Informes de todo el portafolio en lote"],
+};
+
+const NIVEL: Record<PlanPublicoId, number> = { pro: 0, business: 1, elite: 2 };
+
+/**
+ * Lo que alguien deja de tener si paga `nuevo`, para decírselo ANTES de pagar: el cambio es inmediato. Vacío si no pierde nada.
+ * La prueba gratis abre los módulos de Business, así que quien elige Pro también los pierde.
+ */
+export function loQuePierdes(actual: PlanPublicoId | "prueba", nuevo: PlanPublicoId): string[] {
+  const desde = NIVEL[actual === "prueba" ? "business" : actual];
+  const hasta = NIVEL[nuevo];
+  if (desde <= hasta) return [];
+  const pierde = (["elite", "business"] as const).filter((p) => NIVEL[p] <= desde && NIVEL[p] > hasta).flatMap((p) => SOLO_DESDE[p]);
+  if (actual === "prueba") return pierde;
+  const antes = PLANES_PUBLICOS.find((p) => p.id === actual)!;
+  const ahora = PLANES_PUBLICOS.find((p) => p.id === nuevo)!;
+  return [
+    ...pierde,
+    `Cupo: hasta ${ahora.copropiedades} copropiedades y ${ahora.documentos} documentos al mes (hoy: ${antes.copropiedades ?? "sin límite"} y ${antes.documentos})`,
+  ];
+}
+
 export const PRUEBA_PUBLICA = { dias: 7, documentos: 5, horasDeReunion: 2 };
 
 export const enPesos = (n: number) => `$${n.toLocaleString("es-CO")}`;

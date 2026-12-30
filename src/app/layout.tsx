@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "@/components/kit/fuentes";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
+import "./material.css";
 
 const DESCRIPCION =
   "Actas, informes, cartera, PQRS y vencimientos de tu copropiedad, con seis agentes de IA que conocen la Ley 675. Prueba 7 días gratis, sin tarjeta.";

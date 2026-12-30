@@ -10,6 +10,7 @@ import {
   Estado,
   Tabla,
   ZonaSubida,
+  avisar,
   type ColumnaTabla,
 } from "@/components/kit";
 
@@ -54,15 +55,18 @@ type FilaVista = { u: ExtractedUnit; i: number };
  *    panel «Importar Excel con IA»).
  * En ambos, la vista previa es una tabla del kit con las filas detectadas.
  */
-export function UnitImport({
-  propertyId,
-  onImported,
-  modo = "boton",
-}: {
+export function UnitImport(props: PropsImportacion) {
+  // Al cambiar de copropiedad empieza de cero: una lista leída para el edificio A no se puede crear en el B.
+  return <Importacion key={props.propertyId} {...props} />;
+}
+
+type PropsImportacion = {
   propertyId: string;
   onImported: (created: number) => void;
   modo?: "boton" | "zona";
-}) {
+};
+
+function Importacion({ propertyId, onImported, modo = "boton" }: PropsImportacion) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [parsing, setParsing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -147,7 +151,16 @@ export function UnitImport({
       setPreview(null);
       setFileName("");
       setNote("");
-      onImported(data.created || 0);
+      onImported(data?.created || 0);
+      // Las que ya existían no se tocan: sin decirlo, volver a subir el Excel corregido respondía «0 unidades importadas» y nada más.
+      if (data?.skipped > 0) {
+        const n = data.skipped as number;
+        avisar({
+          tipo: "info",
+          titulo: n === 1 ? "1 unidad ya existía y no se cambió." : `${n} unidades ya existían y no se cambiaron.`,
+          texto: "Para corregir sus datos usa «Editar datos», en el botón «Más» de cada unidad en Residentes.",
+        });
+      }
     } catch {
       setError("Error de red.");
     } finally {
@@ -277,7 +290,7 @@ export function UnitImport({
               </h3>
               <p className="k-apoyo">
                 {withEmail} con correo{fileName ? <> · de «{fileName}»</> : null}. Revisa la lista y quita lo que no
-                aplique. Podrás editar cada unidad después.
+                aplique. Después puedes corregir cada unidad en Residentes, con «Editar datos».
               </p>
             </div>
             <div className="k-btns">

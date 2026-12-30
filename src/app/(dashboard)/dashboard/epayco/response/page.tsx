@@ -1,12 +1,13 @@
 "use client";
 
-import { CircleAlert, CircleCheck, Clock, CreditCard, House, LoaderCircle } from "lucide-react";
+import { CircleAlert, CircleCheck, Clock, CreditCard, House, LoaderCircle, RefreshCw } from "lucide-react";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { Header } from "@/components/dashboard/Header";
 import { normalizePlanId } from "@/lib/plan";
 import {
   Aviso,
+  Boton,
   CabeceraPieza,
   Esqueleto,
   Estado,
@@ -98,11 +99,16 @@ function VistaPago({
   message,
   refPayco,
   detalle,
+  comprobar,
+  comprobando = false,
 }: {
   status: EstadoPago;
   message: string;
   refPayco: string | null;
   detalle: DetallePago | null;
+  /** Vuelve a preguntarle a ePayco. Solo llega cuando la respuesta puede cambiar (en proceso, ePayco sin responder, sin conexión). */
+  comprobar?: () => void;
+  comprobando?: boolean;
 }) {
   const e = ESTADO[status];
   // Primera frase en negrita (SPEC §f.14); el resto del mensaje, detrás.
@@ -143,8 +149,13 @@ function VistaPago({
               )}
             </div>
             <div className="acc k-btns">
+              {comprobar && (
+                <Boton icono={RefreshCw} tono="blue" onClick={comprobar} cargando={comprobando} textoCargando="Comprobando…">
+                  Comprobar de nuevo
+                </Boton>
+              )}
               {/* Enlaces completos (no navegación de cliente): al volver, todo se relee con el plan nuevo. */}
-              <a href="/dashboard" className="k-btn" data-h="violet">
+              <a href="/dashboard" className={comprobar ? "k-btn k-sec" : "k-btn"} data-h="violet">
                 <House aria-hidden="true" focusable="false" />
                 <span>Ir al inicio</span>
               </a>
@@ -173,10 +184,16 @@ function VistaPago({
 
 function ResponseContent() {
   const searchParams = useSearchParams();
-  const refPayco = searchParams.get("ref_payco");
+  // Si la persona cierra la ventana de pago, a veces llega la palabra «undefined» en lugar de una referencia.
+  const refRecibida = searchParams.get("ref_payco");
+  const refPayco = refRecibida && refRecibida !== "undefined" ? refRecibida : null;
   const [status, setStatus] = useState<"loading" | "approved" | "rejected" | "pending" | "error">("loading");
   const [message, setMessage] = useState("");
   const [detalle, setDetalle] = useState<DetallePago | null>(null);
+  // Cada «Comprobar de nuevo» suma uno y vuelve a preguntar. `puedeCambiar`: la respuesta de ahora no es la definitiva.
+  const [intento, setIntento] = useState(0);
+  const [comprobando, setComprobando] = useState(false);
+  const [puedeCambiar, setPuedeCambiar] = useState(false);
 
   useEffect(() => {
     // Sin referencia no hay nada que verificar (el error se pinta abajo, sin estado).
@@ -184,8 +201,9 @@ function ResponseContent() {
 
     // Lo comprueba el servidor: si ePayco lo aprobó, además activa el plan en ese momento (el aviso de ePayco puede tardar).
     fetch("/api/epayco/verificar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref: refPayco }) })
-      .then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => ({})) }))
-      .then(({ ok, data }) => {
+      .then(async (res) => ({ ok: res.ok, estado: res.status, data: await res.json().catch(() => ({})) }))
+      .then(({ ok, estado, data }) => {
+        setPuedeCambiar(ok ? data.resultado === "pendiente" : estado === 429 || estado >= 500);
         if (!ok) {
           setStatus("error");
           setMessage(data.error || "No pudimos comprobar el pago. Intenta de nuevo.");
@@ -200,7 +218,7 @@ function ResponseContent() {
             break;
           case "pendiente":
             setStatus("pending");
-            setMessage("Tu pago está en proceso. Con PSE o efectivo puede tardar; tu plan se activa solo cuando el banco lo apruebe.");
+            setMessage("Tu pago está en proceso. Con PSE o efectivo puede tardar; tu plan se activa solo cuando el banco lo apruebe. No pagues otra vez: puedes ver cómo va en Suscripción.");
             break;
           case "prueba":
             setStatus("pending");
@@ -216,15 +234,40 @@ function ResponseContent() {
         }
       })
       .catch(() => {
+        setPuedeCambiar(true);
         setStatus("error");
-        setMessage("No hay conexión. Recarga esta página para volver a comprobarlo.");
-      });
-  }, [refPayco]);
+        setMessage("No hay conexión. Tu pago no se pierde: revisa tu internet y compruébalo de nuevo.");
+      })
+      .finally(() => setComprobando(false));
+  }, [refPayco, intento]);
 
   if (!refPayco) {
-    return <VistaPago status="error" message="No se recibió referencia de pago." refPayco={null} detalle={null} />;
+    return (
+      <VistaPago
+        status="error"
+        message="Llegaste aquí sin los datos del pago. Si alcanzaste a pagar, tu plan se activa solo cuando ePayco lo confirme; si no, vuelve a Suscripción e inténtalo de nuevo."
+        refPayco={null}
+        detalle={null}
+      />
+    );
   }
-  return <VistaPago status={status} message={message} refPayco={refPayco} detalle={detalle} />;
+  return (
+    <VistaPago
+      status={status}
+      message={message}
+      refPayco={refPayco}
+      detalle={detalle}
+      comprobando={comprobando}
+      comprobar={
+        puedeCambiar
+          ? () => {
+              setComprobando(true);
+              setIntento((n) => n + 1);
+            }
+          : undefined
+      }
+    />
+  );
 }
 
 export default function EpaycoResponsePage() {

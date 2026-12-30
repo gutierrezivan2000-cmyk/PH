@@ -1,15 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
-  BarChart3, ChevronDown, Download, Landmark, ListPlus, Lock, PenLine, PiggyBank, Plus, Receipt, Save, Scale,
+  BarChart3, ChevronDown, Download, HandCoins, Landmark, ListPlus, Lock, PenLine, PiggyBank, Plus, Receipt, Save, Scale,
   ShieldAlert, ShieldCheck, Trash2, TrendingUp, type LucideIcon,
 } from "lucide-react";
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { avisarUno } from "@/components/dashboard/avisarUno";
+import { pedirDatos, type Fallo } from "@/components/dashboard/carga";
+import { conPropiedad, propiedadInicial, propiedadRecordada, recordarPropiedad } from "@/components/dashboard/propiedadElegida";
 import { useModulos } from "@/components/dashboard/useModulos";
 import { fmtCOP, parseMontoCOP } from "@/lib/cartera";
 import { defaultBudgetItems, type BudgetItem, type BudgetExecution } from "@/lib/presupuesto";
+import { MESES_LARGOS, claveDeMes, notaDeRecaudo, type RecaudoDelMes } from "@/lib/recaudo";
 import {
   Aviso,
   BarraProgreso,
@@ -19,8 +25,8 @@ import {
   Campo,
   Categoria,
   Entrada,
-  ErrorCarga,
   Esqueleto,
+  Estado,
   Kpi,
   Kpis,
   Loseta,
@@ -100,7 +106,8 @@ const CSS_PRESUPUESTO = `
 .pr-fondo p { margin: 0 0 8px; font-size: 15.5px; line-height: 1.5; color: var(--ink-2); }
 .pr-fondo p strong { color: var(--ink); font-weight: 800; }
 .pr-fondo .k-barra { margin: 14px 0 6px; }
-.pr-fondo .acc { margin-top: 12px; }
+.pr-fondo .acc { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.pr-fondo .mes { max-width: 260px; margin: 0 0 14px; }
 .pr-grupo { margin: 0 0 20px; padding: 20px 24px 8px; border-radius: 26px; background: var(--surface-1); border: 1px solid var(--line); box-shadow: var(--sh-1); }
 .pr-grupo > header { display: flex; align-items: center; gap: 14px; margin: 0 0 8px; }
 .pr-grupo > header h3 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -.015em; }
@@ -214,21 +221,25 @@ function TablaEjecucion({ titulo, grupo, execution }: { titulo: string; grupo: "
 
 function PresupuestoPage() {
   const now = new Date();
+  const router = useRouter();
   const [properties, setProperties] = useState<Property[]>([]);
   const [propertyId, setPropertyId] = useState("");
   const [year, setYear] = useState(now.getFullYear());
   const [loading, setLoading] = useState(true);
   const [upgrade, setUpgrade] = useState(false);
   const [tab, setTab] = useState<"ejecucion" | "presupuesto">("ejecucion");
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [items, setItems] = useState<BudgetItem[]>([]);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [execution, setExecution] = useState<BudgetExecution | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [propsError, setPropsError] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  // Lo que se iba a hacer (cambiar de copropiedad, de año o de pantalla) cuando había rubros sin guardar: se pregunta antes.
+  const [porDescartar, setPorDescartar] = useState<{ seguir: () => void } | null>(null);
+  const [recaudo, setRecaudo] = useState<RecaudoDelMes[]>([]);
+  const [mesRecaudo, setMesRecaudo] = useState(now.getMonth() + 1);
+  const [propsFallo, setPropsFallo] = useState<Fallo | null>(null);
+  const [fallo, setFallo] = useState<Fallo | null>(null);
   // Propiedad y año que están en pantalla. Mientras no sean los elegidos no se pinta ni se deja guardar nada: con la red lenta, los
   // rubros de una copropiedad quedaban a la vista bajo el nombre de otra y «Guardar» los escribía encima de su presupuesto.
   const [loadedFor, setLoadedFor] = useState("");
@@ -246,63 +257,108 @@ function PresupuestoPage() {
   const [movConcept, setMovConcept] = useState("");
   const [movAmount, setMovAmount] = useState("");
   const [movDate, setMovDate] = useState(todayIso());
+  // «2026-12» si el formulario lleva el recaudo de Cartera de ese mes: el servidor solo lo acepta una vez.
+  const [movRecaudo, setMovRecaudo] = useState<string | null>(null);
 
   const load = useCallback(async (pid: string, yr: number) => {
     if (!pid) return;
     const seq = ++reqSeq.current;
-    setLoadError(false);
-    try {
-      const res = await fetch(`/api/presupuesto?propertyId=${pid}&year=${yr}`);
-      const data = await res.json().catch(() => ({}));
-      if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad o de año
-      if (res.status === 403 && data.code === "plan_upgrade") {
-        setUpgrade(true);
-        return;
-      }
-      if (!res.ok) {
-        setLoadError(true);
-        return;
-      }
-      setUpgrade(false);
-      setItems(data.items || []);
-      setEntries(data.entries || []);
-      setExecution(data.execution || null);
-      setDirty(false);
-      setLoadedFor(`${pid}:${yr}`);
-    } catch {
-      if (seq === reqSeq.current) setLoadError(true);
+    setFallo(null);
+    const r = await pedirDatos<{ items?: BudgetItem[]; entries?: LedgerEntry[]; execution?: BudgetExecution; recaudo?: RecaudoDelMes[] }>(
+      `/api/presupuesto?propertyId=${pid}&year=${yr}`,
+    );
+    if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad o de año
+    if (!r.ok) {
+      if (r.datos.code === "plan_upgrade") setUpgrade(true);
+      else setFallo(r.fallo);
+      return;
     }
+    setUpgrade(false);
+    setItems(r.datos.items || []);
+    setEntries(r.datos.entries || []);
+    setExecution(r.datos.execution || null);
+    setRecaudo(r.datos.recaudo || []);
+    setDirty(false);
+    setLoadedFor(`${pid}:${yr}`);
   }, []);
 
   useEffect(() => {
-    fetch("/api/properties")
-      .then((r) => r.json())
-      .then((data) => {
-        if (!Array.isArray(data)) {
-          setPropsError(true);
-          return;
-        }
-        if (data.length > 0) {
-          setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
-          setPropertyId(data[0].id);
-        }
-      })
-      .catch(() => setPropsError(true))
-      .finally(() => setLoading(false));
+    pedirDatos<Property[]>("/api/properties").then((r) => {
+      setLoading(false);
+      if (!r.ok) {
+        setPropsFallo(r.fallo);
+        return;
+      }
+      setProperties(r.datos.map((p) => ({ id: p.id, name: p.name })));
+      const inicial = propiedadInicial(r.datos);
+      // Si vino en la dirección, se recuerda para las demás pantallas.
+      if (inicial && inicial === propiedadRecordada()) recordarPropiedad(inicial);
+      setPropertyId(inicial);
+    });
   }, []);
 
   useEffect(() => {
     if (propertyId) {
-      setMsg(null);
       setShowMov(false);
+      setMovRecaudo(null);
       setItems([]);
       setEntries([]);
       setExecution(null);
+      setRecaudo([]);
       setDirty(false);
       setVerMovs(60);
       load(propertyId, year);
     }
   }, [propertyId, year, load]);
+
+  // ── Cambios sin guardar ──────────────────────────────────────
+  // Cerrar la pestaña lo pregunta el navegador; tocar un enlace del menú, un <Modal>. Sin esto, diecisiete rubros recién escritos se
+  // perdían al ir a mirar otra pantalla.
+  useEffect(() => {
+    if (!dirty) return;
+    const alCerrar = (e: BeforeUnloadEvent) => e.preventDefault();
+    const alTocarEnlace = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download") || a.origin !== window.location.origin) return;
+      if (a.pathname === window.location.pathname) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const destino = `${a.pathname}${a.search}${a.hash}`;
+      setPorDescartar({ seguir: () => router.push(destino) });
+    };
+    window.addEventListener("beforeunload", alCerrar);
+    // En captura: antes de que el enlace de Next cambie de pantalla.
+    document.addEventListener("click", alTocarEnlace, true);
+    return () => {
+      window.removeEventListener("beforeunload", alCerrar);
+      document.removeEventListener("click", alTocarEnlace, true);
+    };
+  }, [dirty, router]);
+
+  function siNoHayCambios(seguir: () => void) {
+    if (dirty) setPorDescartar({ seguir });
+    else seguir();
+  }
+  function elegirPropiedad(id: string) {
+    if (id === propertyId) return;
+    siNoHayCambios(() => {
+      recordarPropiedad(id);
+      setPropertyId(id);
+    });
+  }
+
+  /** Registrar o borrar un movimiento vuelve a leer el presupuesto guardado: con rubros sin guardar, se borraban sin decir nada. */
+  function faltaGuardar(): boolean {
+    if (!dirty) return false;
+    avisarUno({
+      tipo: "aviso",
+      titulo: "Guarda primero el presupuesto.",
+      texto: "Tienes rubros sin guardar.",
+      accion: { etiqueta: "Guardar", alElegir: () => void saveBudget() },
+    });
+    return true;
+  }
 
   // ── Budget editing ───────────────────────────────────────────
   function updateItem(id: string, field: "concept" | "budgeted", value: string) {
@@ -332,11 +388,11 @@ function PresupuestoPage() {
     if (loadedFor !== clave) return;
     // Un rubro sin nombre no se guarda: si ya tiene valor, se avisa en vez de perderlo sin decir nada.
     if (items.some((it) => !it.concept.trim() && it.budgeted > 0)) {
-      setMsg({ ok: false, text: "Hay un rubro con valor pero sin nombre. Escríbele el concepto o quítalo." });
+      setTab("presupuesto");
+      avisarUno({ tipo: "error", titulo: "Hay un rubro con valor pero sin nombre.", texto: "Escríbele el concepto o quítalo, y guarda de nuevo." });
       return;
     }
     setBusy(true);
-    setMsg(null);
     try {
       const clean = items.filter((it) => it.concept.trim());
       const res = await fetch("/api/presupuesto", {
@@ -346,13 +402,13 @@ function PresupuestoPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setMsg({ ok: false, text: data.error || "No se pudo guardar." });
+        avisarUno({ tipo: "error", titulo: "No se guardó el presupuesto.", texto: data.error || "Intenta de nuevo en un momento." });
         return;
       }
-      setMsg({ ok: true, text: "Presupuesto guardado." });
+      avisarUno({ tipo: "ok", titulo: "Presupuesto guardado." });
       await load(propertyId, year);
     } catch {
-      setMsg({ ok: false, text: "Error de red." });
+      avisarUno({ tipo: "error", titulo: "No hay conexión.", texto: "El presupuesto no se guardó. Tus cambios siguen en pantalla: intenta de nuevo." });
     } finally {
       setBusy(false);
     }
@@ -360,13 +416,13 @@ function PresupuestoPage() {
 
   async function addMovement(e: React.FormEvent) {
     e.preventDefault();
+    if (faltaGuardar()) return;
     const amt = parseMontoCOP(movAmount);
     if (!movConcept.trim() || !amt) {
-      setMsg({ ok: false, text: "Escribe el concepto y el monto en pesos, por ejemplo 1.200.000." });
+      avisarUno({ tipo: "error", titulo: "Falta el concepto o el monto.", texto: "Escribe el monto en pesos, por ejemplo 1.200.000." });
       return;
     }
     setBusy(true);
-    setMsg(null);
     try {
       const isFondo = movType.startsWith("fondo");
       const res = await fetch("/api/presupuesto/movimientos", {
@@ -379,23 +435,28 @@ function PresupuestoPage() {
           itemId: isFondo ? undefined : movItem || undefined,
           type: movType,
           amount: amt,
+          recaudoDe: movRecaudo ?? undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setMsg({ ok: false, text: data.error || "No se pudo registrar." });
+        avisarUno({ tipo: "error", titulo: "No se registró el movimiento.", texto: data.error || "Intenta de nuevo en un momento." });
+        // Otra pestaña ya registró ese recaudo: se vuelve a leer para mostrarlo.
+        if (res.status === 409) await load(propertyId, year);
         return;
       }
       const anioMov = Number(movDate.slice(0, 4)) || year;
-      setMsg({
-        ok: true,
-        text: `Movimiento de ${fmtCOP(amt)} registrado${anioMov !== year ? ` en ${anioMov}: por su fecha no aparece en el presupuesto de ${year}` : ""}.`,
+      avisarUno({
+        tipo: "ok",
+        titulo: `Movimiento de ${fmtCOP(amt)} registrado.`,
+        texto: anioMov !== year ? `Es de ${anioMov}: por su fecha no aparece en el presupuesto de ${year}.` : undefined,
       });
       setMovConcept("");
       setMovAmount("");
+      setMovRecaudo(null);
       await load(propertyId, year);
     } catch {
-      setMsg({ ok: false, text: "Error de red." });
+      avisarUno({ tipo: "error", titulo: "Se perdió la conexión.", texto: "Mira si el movimiento quedó en la lista antes de registrarlo otra vez." });
     } finally {
       setBusy(false);
     }
@@ -407,16 +468,56 @@ function PresupuestoPage() {
     try {
       const res = await fetch(`/api/presupuesto/movimientos?id=${id}`, { method: "DELETE" });
       if (res.ok) {
+        avisarUno({ tipo: "ok", titulo: "Movimiento eliminado." });
         await load(propertyId, year);
         return;
       }
       const data = await res.json().catch(() => null);
-      setMsg({ ok: false, text: data?.error || "No se pudo eliminar el movimiento." });
+      avisarUno({ tipo: "error", titulo: "No se eliminó el movimiento.", texto: data?.error });
     } catch {
-      setMsg({ ok: false, text: "Error de red: el movimiento no se eliminó." });
+      avisarUno({ tipo: "error", titulo: "No hay conexión.", texto: "El movimiento no se eliminó. Intenta de nuevo." });
     } finally {
       setBusy(false);
     }
+  }
+
+  // ── Recaudo de Cartera ───────────────────────────────────────
+  // Solo meses que ya empezaron: de un año que aún no llega no hay nada recaudado.
+  const ultimoMes = year < now.getFullYear() ? 12 : year === now.getFullYear() ? now.getMonth() + 1 : 0;
+  const mesElegido = Math.min(mesRecaudo, ultimoMes);
+  const delMes = recaudo.find((r) => r.mes === mesElegido);
+  const claveRecaudo = claveDeMes(year, Math.max(1, mesElegido));
+  const nombreDelMes = `${MESES_LARGOS[Math.max(1, mesElegido) - 1]} de ${year}`;
+  const mesEnCurso = year === now.getFullYear() && mesElegido === now.getMonth() + 1;
+  // Ingresos de ese mes escritos a mano: quizá sean los mismos pagos.
+  const ingresosAMano = entries
+    .filter((e) => e.type === "ingreso" && e.date.slice(0, 7) === claveRecaudo && e.note !== notaDeRecaudo(claveRecaudo))
+    .reduce((s, e) => s + e.amount, 0);
+
+  /** Deja el formulario listo con el recaudo del mes; la persona lo revisa y lo registra. */
+  function prepararRecaudo() {
+    if (!delMes || faltaGuardar()) return;
+    const ingresos = items.filter((i) => i.group === "ingreso");
+    setMovType("ingreso");
+    setMovItem((ingresos.find((i) => /cuotas?\b.*administraci/i.test(i.concept)) ?? ingresos.find((i) => /administraci/i.test(i.concept)))?.id ?? "");
+    setMovConcept(`Recaudo de Cartera, ${nombreDelMes}`);
+    setMovAmount(delMes.total.toLocaleString("es-CO"));
+    setMovDate(mesEnCurso ? todayIso() : `${claveRecaudo}-${String(new Date(year, mesElegido, 0).getDate()).padStart(2, "0")}`);
+    setMovRecaudo(claveRecaudo);
+    setShowMov(true);
+    irAlMovimiento();
+  }
+  function irAlMovimiento() {
+    setTimeout(() => document.getElementById("pr-mov")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  }
+  /** Cerrar el formulario olvida el recaudo que llevaba: al abrirlo de nuevo es un movimiento cualquiera. */
+  function alternarMovimiento() {
+    if (showMov && movRecaudo) {
+      setMovRecaudo(null);
+      setMovConcept("");
+      setMovAmount("");
+    }
+    setShowMov((v) => !v);
   }
 
   const years = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
@@ -460,15 +561,9 @@ function PresupuestoPage() {
             />
           )}
 
-          {!loading && propsError && (
-            <ErrorCarga
-              titulo="No pudimos cargar tus copropiedades."
-              texto="Es un problema de conexión; tus datos siguen guardados."
-              acciones={<Boton variante="secundario" onClick={() => window.location.reload()}>Reintentar</Boton>}
-            />
-          )}
+          {propsFallo && <FalloDeCarga fallo={propsFallo} titulo="No pudimos cargar tus copropiedades." alReintentar={() => window.location.reload()} />}
 
-          {!loading && !upgrade && !propsError && properties.length === 0 && (
+          {!loading && !upgrade && !propsFallo && properties.length === 0 && (
             <Vacio
               titulo="Crea una propiedad primero para armar su presupuesto."
               texto="El presupuesto se arma por copropiedad y por año."
@@ -483,10 +578,10 @@ function PresupuestoPage() {
                 <PestanasUnidas
                   etiquetaAccesible="Copropiedad"
                   valor={propertyId}
-                  alCambiar={setPropertyId}
+                  alCambiar={elegirPropiedad}
                   items={properties.map((p) => ({ id: p.id, etiqueta: p.name }))}
                 />
-                <Selector aria-label="Año del presupuesto" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+                <Selector aria-label="Año del presupuesto" value={year} onChange={(e) => { const y = Number(e.target.value); siNoHayCambios(() => setYear(y)); }}>
                   {years.map((y) => (
                     <option key={y} value={y}>{y}</option>
                   ))}
@@ -498,7 +593,7 @@ function PresupuestoPage() {
                 <Segmentos
                   etiquetaAccesible="Vista del presupuesto"
                   valor={tab}
-                  alCambiar={(v) => { setTab(v as "ejecucion" | "presupuesto"); setMsg(null); }}
+                  alCambiar={(v) => setTab(v as "ejecucion" | "presupuesto")}
                   items={[
                     { id: "ejecucion", etiqueta: "Ejecución", icono: BarChart3, tono: "blue" },
                     { id: "presupuesto", etiqueta: "Editar presupuesto", icono: PenLine, tono: "violet" },
@@ -506,20 +601,27 @@ function PresupuestoPage() {
                 />
               </div>
 
-              {msg && (
+              {dirty && tab === "ejecucion" && loadedFor === clave && (
                 <div style={{ marginBottom: 18 }}>
-                  <Aviso enLinea tipo={msg.ok ? "ok" : "error"} titulo={msg.text} />
+                  <Aviso
+                    enLinea
+                    tipo="aviso"
+                    titulo="Tienes rubros sin guardar."
+                    texto="Lo que ves aquí todavía no los cuenta. Guárdalos para registrar movimientos."
+                    accion={{ etiqueta: "Guardar presupuesto", alElegir: () => void saveBudget() }}
+                  />
                 </div>
               )}
 
-              {loadError && (
-                <ErrorCarga
+              {fallo && (
+                <FalloDeCarga
+                  fallo={fallo}
                   titulo="No pudimos cargar el presupuesto."
-                  texto="Es un problema de conexión. Tus rubros y movimientos siguen guardados."
-                  acciones={<Boton variante="secundario" onClick={() => load(propertyId, year)}>Reintentar</Boton>}
+                  alReintentar={() => load(propertyId, year)}
+                  sobreElPlan="Tus rubros y movimientos siguen guardados: vuelven a aparecer cuando tengas un plan vigente."
                 />
               )}
-              {!loadError && loadedFor !== clave && <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando el presupuesto…" />}
+              {!fallo && loadedFor !== clave && <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando el presupuesto…" />}
 
               {/* ── EJECUCIÓN ─────────────────────────────── */}
               {loadedFor === clave && tab === "ejecucion" && (
@@ -615,9 +717,10 @@ function PresupuestoPage() {
                               tono="green"
                               onClick={() => {
                                 setShowMov(true);
+                                setMovRecaudo(null);
                                 setMovType("fondo_aporte");
                                 setMovConcept("Aporte al fondo de imprevistos");
-                                setTimeout(() => document.getElementById("pr-mov")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+                                irAlMovimiento();
                               }}
                             >
                               Registrar aporte
@@ -631,6 +734,57 @@ function PresupuestoPage() {
                     </>
                   ) : null}
 
+                  {/* Recaudo de Cartera: los pagos se anotan allá y aquí entran como un solo ingreso del mes */}
+                  {items.length > 0 && delMes && (
+                    <div className="pr-fondo" data-h="green">
+                      <Panel titulo="Recaudo de Cartera" icono={HandCoins} tono="green" nivel={2}>
+                        <div className="mes">
+                          <Selector aria-label="Mes del recaudo" value={mesElegido} onChange={(e) => setMesRecaudo(Number(e.target.value))}>
+                            {MESES_LARGOS.slice(0, ultimoMes).map((m, i) => (
+                              <option key={m} value={i + 1}>{m[0].toUpperCase() + m.slice(1)} de {year}</option>
+                            ))}
+                          </Selector>
+                        </div>
+                        {delMes.registrado !== null ? (
+                          <>
+                            <Estado tipo="ok">Ya está en el presupuesto</Estado>
+                            <p style={{ marginTop: 10 }}>
+                              Registraste <strong>{fmtCOP(delMes.registrado)}</strong> como ingreso de {nombreDelMes}.
+                              {delMes.registrado !== delMes.total
+                                ? ` Cartera suma ahora ${fmtCOP(delMes.total)}: si quieres actualizarlo, elimina ese movimiento en la lista de abajo y regístralo de nuevo.`
+                                : ""}
+                            </p>
+                          </>
+                        ) : delMes.total > 0 ? (
+                          <>
+                            <p>
+                              En {nombreDelMes} entraron <strong>{fmtCOP(delMes.total)}</strong> en {delMes.pagos} {delMes.pagos === 1 ? "pago" : "pagos"} de cuotas,
+                              intereses y otros cobros. Todavía no cuentan como ingreso en el presupuesto.
+                              {mesEnCurso ? " El mes no ha terminado: los pagos que lleguen después de registrarlo no se suman solos." : ""}
+                            </p>
+                            {ingresosAMano > 0 && (
+                              <p>
+                                Ya anotaste {fmtCOP(ingresosAMano)} de ingresos en ese mes. Si son estos mismos pagos, no los registres otra vez.
+                              </p>
+                            )}
+                            <div className="acc">
+                              <Boton variante="secundario" tam={40} icono={HandCoins} tono="green" onClick={prepararRecaudo}>
+                                Registrar recaudo del mes
+                              </Boton>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <p>En Cartera no hay pagos registrados en {nombreDelMes}.</p>
+                            <div className="acc">
+                              <Boton variante="secundario" tam={40} href={conPropiedad("/dashboard/cartera", propertyId)}>Ir a Cartera</Boton>
+                            </div>
+                          </>
+                        )}
+                      </Panel>
+                    </div>
+                  )}
+
                   {/* Registrar movimiento */}
                   {items.length > 0 && (
                     <div className="pr-mov" id="pr-mov" data-h="green">
@@ -638,7 +792,7 @@ function PresupuestoPage() {
                         type="button"
                         aria-expanded={showMov}
                         aria-controls="pr-mov-form"
-                        onClick={() => setShowMov((v) => !v)}
+                        onClick={alternarMovimiento}
                       >
                         <Loseta icono={Plus} tono="green" />
                         <span>
@@ -653,7 +807,7 @@ function PresupuestoPage() {
                             <Selector
                               id="pr-tipo"
                               value={movType}
-                              onChange={(e) => { setMovType(e.target.value); setMovItem(""); }}
+                              onChange={(e) => { setMovType(e.target.value); setMovItem(""); setMovRecaudo(null); }}
                             >
                               <option value="gasto">Gasto</option>
                               <option value="ingreso">Ingreso</option>
@@ -671,7 +825,7 @@ function PresupuestoPage() {
                               </Selector>
                             </Campo>
                           )}
-                          <Campo id="pr-fecha" etiqueta="Fecha">
+                          <Campo id="pr-fecha" etiqueta="Fecha" ayuda={movRecaudo ? "Un día del mes de ese recaudo." : undefined}>
                             <Entrada id="pr-fecha" type="date" value={movDate} onChange={(e) => setMovDate(e.target.value)} />
                           </Campo>
                           <Campo id="pr-concepto" etiqueta="Concepto" className="doble">
@@ -714,7 +868,7 @@ function PresupuestoPage() {
                               <span className={unir("m", positive ? "mas" : "menos")}>
                                 {positive ? "+" : "−"}{fmtCOP(e.amount)}
                               </span>
-                              <BotonIcono etiquetaAccesible={`Eliminar el movimiento «${e.concept}»`} tam={40} sinBorde onClick={() => setPorEliminar(e)}>
+                              <BotonIcono etiquetaAccesible={`Eliminar el movimiento «${e.concept}»`} tam={40} sinBorde onClick={() => { if (!faltaGuardar()) setPorEliminar(e); }}>
                                 <Trash2 />
                               </BotonIcono>
                             </li>
@@ -791,7 +945,7 @@ function PresupuestoPage() {
                     );
                   })}
 
-                  {items.length > 0 && (
+                  {(items.length > 0 || dirty) && (
                     <div className="pr-pie">
                       <Boton
                         icono={Save}
@@ -814,6 +968,33 @@ function PresupuestoPage() {
           )}
         </Pieza>
       </Pagina>
+
+      {/* ¿Descartar los rubros sin guardar? */}
+      <Modal
+        abierto={!!porDescartar}
+        alCerrar={() => setPorDescartar(null)}
+        titulo="¿Salir sin guardar el presupuesto?"
+        acciones={
+          <>
+            <Boton variante="secundario" onClick={() => setPorDescartar(null)}>Seguir editando</Boton>
+            <Boton
+              variante="peligro"
+              lleno
+              icono={Trash2}
+              onClick={() => {
+                const d = porDescartar;
+                setPorDescartar(null);
+                setDirty(false);
+                d?.seguir();
+              }}
+            >
+              Descartar cambios
+            </Boton>
+          </>
+        }
+      >
+        <p>Los rubros que cambiaste en el presupuesto de {year} se perderán. Los movimientos ya registrados no se tocan.</p>
+      </Modal>
 
       <Modal
         abierto={!!porEliminar}

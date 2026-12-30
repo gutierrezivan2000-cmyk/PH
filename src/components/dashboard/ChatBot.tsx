@@ -1,14 +1,34 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import { Boton, BotonSugerencia, Loseta, MODULOS } from "@/components/kit";
 import { cerrarSoporte, registrarSoporte, useSoporteAbierto } from "@/components/dashboard/soporte";
+import { trozosConEnlaces } from "@/lib/enlaces-en-texto";
+import { MAX_CARACTERES_DE_SOPORTE } from "@/lib/soporte/limites";
 
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+}
+
+/** La respuesta con sus direcciones, correos y pantallas como enlaces (antes había que copiar el de WhatsApp a mano). */
+function ConEnlaces({ texto }: { texto: string }) {
+  return trozosConEnlaces(texto).map((t, i) =>
+    t.tipo === "texto" ? (
+      t.texto
+    ) : t.href.startsWith("/") ? (
+      <Link key={i} href={t.href} className="k-enlace" onClick={cerrarSoporte}>
+        {t.texto}
+      </Link>
+    ) : (
+      <a key={i} href={t.href} className="k-enlace" {...(t.externo ? { target: "_blank", rel: "noopener noreferrer" } : {})}>
+        {t.texto}
+      </a>
+    ),
+  );
 }
 
 export function ChatBot() {
@@ -78,6 +98,8 @@ export function ChatBot() {
         setMessages((prev) => [...prev, { role: "assistant", content: data.reply }]);
       }
     } catch {
+      // Lo que escribió vuelve al cuadro: no tiene que teclearlo otra vez para reintentar.
+      setInput((actual) => actual || trimmed);
       setMessages((prev) => [
         ...prev,
         {
@@ -199,7 +221,7 @@ export function ChatBot() {
                     Soporte
                   </p>
                   <p className="whitespace-pre-wrap" style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: "var(--ink)" }}>
-                    {msg.content}
+                    <ConEnlaces texto={msg.content} />
                   </p>
                 </div>
               </div>
@@ -233,7 +255,7 @@ export function ChatBot() {
             className="k-in flex-1"
             style={{ minHeight: 46, fontSize: 15, borderRadius: 999, paddingLeft: 18 }}
             disabled={isLoading}
-            maxLength={2000}
+            maxLength={MAX_CARACTERES_DE_SOPORTE}
           />
           <Boton
             onClick={() => sendMessage()}

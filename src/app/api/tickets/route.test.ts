@@ -181,7 +181,7 @@ describe("GET /api/tickets — qué se devuelve", () => {
     const args = db.ticket.findMany.mock.calls[0][0];
     expect(args.where).toEqual({ userId: "u1" });
     expect(args).not.toHaveProperty("include");
-    expect(Object.keys(args.select).sort()).toEqual(["_count", "category", "createdAt", "id", "messages", "priority", "status", "subject", "updatedAt"]);
+    expect(Object.keys(args.select).sort()).toEqual(["_count", "category", "createdAt", "id", "messages", "priority", "status", "subject", "updatedAt", "userSeenAt"]);
     expect(args.select).not.toHaveProperty("assignedTo");
     expect(args.select).not.toHaveProperty("userId");
     expect(args.select._count).toEqual({ select: { messages: { where: { internal: false } } } });
@@ -189,6 +189,35 @@ describe("GET /api/tickets — qué se devuelve", () => {
     expect(Object.keys(args.select.messages.select).sort()).toEqual(["content", "createdAt", "fromAdmin", "id"]);
     expect(args.select.messages.select).not.toHaveProperty("authorId");
     expect(args.select.messages.select).not.toHaveProperty("internal");
+  });
+
+  const D = (min: number) => new Date(Date.UTC(2026, 9, 12, 10, min));
+  const fila = (id: string, over: object) => ({ id, subject: "x", status: "open", category: "bug", priority: "normal", createdAt: D(0), updatedAt: D(9), userSeenAt: null, _count: { messages: 1 }, messages: [], ...over });
+
+  it("marca los tickets con una respuesta del equipo sin leer y no devuelve cuándo se leyeron", async () => {
+    db.ticket.findMany.mockResolvedValue([
+      fila("sin-leer", { status: "pending", userSeenAt: D(1), messages: [{ id: "m", fromAdmin: true, content: "Hola", createdAt: D(5) }] }),
+      fila("leido", { status: "pending", userSeenAt: D(6), messages: [{ id: "m", fromAdmin: true, content: "Hola", createdAt: D(5) }] }),
+      fila("resuelto-sin-leer", { status: "resolved", userSeenAt: D(1), messages: [{ id: "m", fromAdmin: true, content: "Listo", createdAt: D(5) }] }),
+      fila("yo-escribi-despues", { userSeenAt: D(1), messages: [{ id: "m", fromAdmin: false, content: "Gracias", createdAt: D(5) }] }),
+      fila("viejo-resuelto", { status: "resolved", messages: [{ id: "m", fromAdmin: true, content: "Listo", createdAt: D(5) }] }),
+    ]);
+    const { tickets } = await (await GET({ url: "http://x/api/tickets" } as NextRequest)).json();
+    expect(tickets.filter((t: { nueva: boolean }) => t.nueva).map((t: { id: string }) => t.id)).toEqual(["sin-leer", "resuelto-sin-leer"]);
+    expect(tickets[0]).not.toHaveProperty("userSeenAt");
+  });
+
+  it("con ?conteo=1 solo devuelve cuántas respuestas hay sin leer (del equipo, nunca las notas internas)", async () => {
+    db.ticket.findMany.mockResolvedValue([
+      { status: "pending", userSeenAt: null, messages: [{ createdAt: D(5) }] },
+      { status: "pending", userSeenAt: D(6), messages: [{ createdAt: D(5) }] },
+      { status: "open", userSeenAt: null, messages: [] },
+    ]);
+    const r = await GET({ url: "http://x/api/tickets?conteo=1" } as NextRequest);
+    expect(await r.json()).toEqual({ nuevas: 1 });
+    const args = db.ticket.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({ userId: "u1" });
+    expect(args.select.messages.where).toEqual({ internal: false, fromAdmin: true });
   });
 
   it("sin sesión responde 401 y un fallo de la base responde 500 con mensaje genérico", async () => {

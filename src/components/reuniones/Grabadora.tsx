@@ -4,6 +4,7 @@ import { CircleDot, CircleStop, Flag, Handshake, LoaderCircle, Mic, MicOff, Note
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Header } from "@/components/dashboard/Header";
+import { HorasDisponibles } from "@/components/reuniones/HorasDisponibles";
 import {
   AreaTexto, Aviso, Boton, CabeceraPieza, Campo, Casilla, ErrorCarga, Esqueleto, Etiqueta, MenuMas, Modal, Pagina, Panel, Pieza,
   Selector, Vacio, avisar, type ItemMenu,
@@ -34,7 +35,7 @@ const CSS = `
 .re-gr-lista { margin: 0; padding: 0 0 0 20px; display: grid; gap: 8px; list-style: disc; font-size: 15px; line-height: 1.5; color: var(--ink-2); }
 .re-gr-lista li::marker { color: var(--ink-4); }
 .re-gr-prueba .k-fld { margin-bottom: 0; }
-.re-gr-legal { margin: 0 0 14px; padding: 14px 16px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 8px 8px 0; font-size: 16px; line-height: 1.55; color: var(--ink); }
+.re-gr-legal { margin: 0 0 14px; padding: 14px 16px; background: var(--surface-2); border-radius: 10px; font-size: 16px; line-height: 1.55; color: var(--ink); }
 .re-gr-pie { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
 .re-gr-avisos { display: grid; gap: 10px; }
 .re-gr-avisos .k-aviso { grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -479,6 +480,7 @@ export function Grabadora({ id }: { id: string }) {
                 {/* ── Antes de empezar ── */}
                 {antes && abiertaALaCaptura && soporte.ok && (
                   <>
+                    <HorasDisponibles />
                     {fase === "error" && estado.mensaje && <Aviso enLinea rol={null} tipo="error" titulo="No pudimos empezar a grabar." texto={estado.mensaje} />}
                     {preparada && guardadoSoloEnMemoria && (
                       <Aviso

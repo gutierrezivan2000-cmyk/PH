@@ -180,7 +180,7 @@ describe("POST /api/meetings/[id]/preguntar", () => {
       cupo.mockResolvedValue({ permitido: false, ilimitado: false, porcentajeRestante: 0, mensaje: "Se agotó tu uso del chat de esta sesión de 5 horas. Vuelve a tener uso a las 5:00 p. m." });
       const r = await preguntar(pedir({ pregunta: "hola" }), ctx());
       expect(r.status).toBe(429);
-      expect(await r.json()).toEqual({ error: "Se agotó tu uso del chat de esta sesión de 5 horas. Vuelve a tener uso a las 5:00 p. m." });
+      expect(await r.json()).toEqual({ error: "Se agotó tu uso del chat de esta sesión de 5 horas. Vuelve a tener uso a las 5:00 p. m.", code: "limite_plan" });
       expect(cupo).toHaveBeenCalledWith("u1");
       expect(ia.textos).toHaveLength(0);
       expect(db.usageRecord.filas).toHaveLength(0);

@@ -20,6 +20,7 @@ import {
   type DatosDePropiedad,
   type ResumenDePropiedad,
 } from "./briefing";
+import { modulosFueraDelPlan } from "./sin-modulo";
 
 export type Visibles = Record<ComingSoonKey, boolean>;
 
@@ -235,6 +236,9 @@ export async function cargarDatosDePropiedad(userId: string, propertyId: string,
   };
 }
 
+/** Cuántas copropiedades se le listan al agente. Con más, el listado crecería en cada mensaje sin servir de nada. */
+export const TOPE_DE_COPROPIEDADES_LISTADAS = 30;
+
 /**
  * El contexto operativo que se agrega al prompt de un agente: el briefing de la copropiedad en foco y la lista de todas.
  * Devuelve también cuál quedó en foco (para guardarla en el chat).
@@ -242,8 +246,16 @@ export async function cargarDatosDePropiedad(userId: string, propertyId: string,
 export async function contextoOperativo(userId: string, visibles: Visibles, propertyIdPedida?: string | null, ahora: Date = new Date()): Promise<{ texto: string; propertyId: string | null; propiedades: { id: string; name: string }[] }> {
   const { db } = await import("@/lib/db");
   await asegurarEsquema("admin");
-  const propiedades = await db.property.findMany({ where: { userId }, orderBy: { createdAt: "asc" }, take: 30, select: { id: true, name: true, city: true, units: true } });
+  const campos = { id: true, name: true, city: true, units: true } as const;
+  const propiedades = await db.property.findMany({ where: { userId }, orderBy: { createdAt: "asc" }, take: TOPE_DE_COPROPIEDADES_LISTADAS, select: campos });
   if (propiedades.length === 0) return { texto: "La cuenta todavía no tiene copropiedades registradas.", propertyId: null, propiedades: [] };
+  // La que la persona eligió puede no estar entre las listadas (el plan Élite no tiene tope): se busca aparte, siempre en su cuenta.
+  // Sin esto, de la 31 en adelante el agente respondía que no había ninguna copropiedad elegida.
+  if (propertyIdPedida && !propiedades.some((p) => p.id === propertyIdPedida)) {
+    const pedida = await db.property.findFirst({ where: { id: propertyIdPedida, userId }, select: campos });
+    if (pedida) propiedades.unshift(pedida);
+  }
+  const total = propiedades.length < TOPE_DE_COPROPIEDADES_LISTADAS ? propiedades.length : (await seguro("copropiedades-total", () => db.property.count({ where: { userId } }))) ?? propiedades.length;
   const enFoco = elegirPropiedadEnFoco(propiedades, propertyIdPedida);
 
   const resumenes: ResumenDePropiedad[] = propiedades.map((p) => ({ id: p.id, nombre: p.name, ciudad: p.city, unidades: p.units }));
@@ -269,7 +281,9 @@ export async function contextoOperativo(userId: string, visibles: Visibles, prop
   } else {
     partes.push("No hay una copropiedad en foco: pregúntale a la persona de cuál habla, o consulta la que corresponda por su id.");
   }
-  partes.push(construirResumenDeLasDemas(resumenes));
+  partes.push(construirResumenDeLasDemas(resumenes, Math.max(0, total - propiedades.length)));
+  const fueraDelPlan = modulosFueraDelPlan(visibles);
+  if (fueraDelPlan) partes.push(fueraDelPlan);
   return { texto: partes.join("\n\n"), propertyId: enFoco, propiedades: propiedades.map((p) => ({ id: p.id, name: p.name })) };
 }
 

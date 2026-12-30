@@ -84,7 +84,7 @@ export default function DashboardLayout({
             onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
             datos={datos}
           />
-          <div ref={principalRef} id="k-principal" className="k-principal flex flex-col">
+          <div ref={principalRef} id="k-principal" className="k-principal flex flex-col" data-chat={enChatDeAgente || undefined}>
             <RenewalBanner />
             <AvisoLegal />
             <AvisoDeGrabacion />
@@ -92,22 +92,23 @@ export default function DashboardLayout({
                 crear un contenedor de scroll, así la cabecera sticky sigue pegándose. */}
             <main className="flex-1 min-w-0 overflow-x-clip">{children}</main>
             {/* Dock móvil (≤ 860 px): sustituye al menú hamburguesa; «Menú» abre el menú como diálogo. */}
-            <Dock
+            {/* En el chat no va: la conversación usa toda la pantalla y tiene su propio «volver». */}
+            {!enChatDeAgente && <Dock
               alAbrirIndice={abrirIndice}
               indiceAbierto={sidebarOpen}
               destinos={[
-                destino("inicio", "Inicio"),
-                destino("generar", "Generar", {
-                  insignia: datos.porGenerar ? { n: datos.porGenerar, unidad: "por generar" } : undefined,
-                }),
-                destino("bitacora", "Bitácora", {
+                destino("inicio", "Inicio", {
                   insignia: datos.vencidas
                     ? { n: datos.vencidas, unidad: datos.vencidas === 1 ? "vencida" : "vencidas", alerta: true }
                     : undefined,
                 }),
-                destino("asistente", "Asistente"),
+                destino("asistente", "Agentes"),
+                destino("reuniones", "Reuniones"),
+                destino("generar", "Crear", {
+                  insignia: datos.porGenerar ? { n: datos.porGenerar, unidad: "por generar" } : undefined,
+                }),
               ]}
-            />
+            />}
             {/* Panel del chat de soporte: se abre desde «Ayuda y soporte» en el menú (sin
                 botón flotante). En el chat de un agente no se monta: dos chats a la
                 vez confunden. Va dentro de la columna principal para quedar inerte

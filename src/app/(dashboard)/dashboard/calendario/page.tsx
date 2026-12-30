@@ -10,9 +10,11 @@ import {
   type KeyboardEvent,
   type SetStateAction,
 } from "react";
-import { CalendarClock, CalendarDays, CalendarRange, CircleAlert, History, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, CalendarClock, CalendarDays, CalendarRange, ChevronDown, CircleAlert, History, ShieldCheck } from "lucide-react";
 import { Header } from "@/components/dashboard/Header";
 import { publicarJSON } from "@/components/dashboard/datosIndice";
+import { conPropiedad, propiedadRecordada, recordarPropiedad } from "@/components/dashboard/propiedadElegida";
+import { destinoDeObligacion } from "@/lib/destino-de-obligacion";
 import { AssetImport } from "@/components/dashboard/AssetImport";
 import { ASSET_KIND_LABELS, recurrenceLabel, type AssetKind } from "@/lib/common-assets";
 import {
@@ -277,6 +279,15 @@ const CSS_BITACORA = `
   .bit-fila { grid-template-columns: 44px 92px minmax(0, 1fr) auto; }
   .bit-fila > .acc { grid-column: 3 / -1; margin-top: 8px; justify-content: flex-start; }
 }
+.bit-ocultas { margin: 0 0 12px; }
+.bit-ocultas summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; color: var(--ink-3); cursor: pointer; list-style: none; }
+.bit-ocultas summary::-webkit-details-marker { display: none; }
+.bit-ocultas summary svg { width: 17px; height: 17px; }
+.bit-ocultas[open] summary svg { transform: rotate(180deg); }
+.bit-ocultas ul { margin: 0; padding: 0; list-style: none; }
+.bit-ocultas li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.bit-ocultas b { display: block; font-size: 16px; font-weight: 600; }
+.bit-ocultas small { font-size: 14px; color: var(--ink-3); }
 .bit-plegable { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface-1); box-shadow: var(--sh-1); color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
 .bit-plegable:hover { background: var(--hl); }
 .bit-plegable b { font-size: 17px; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; }
@@ -299,9 +310,9 @@ const CSS_BITACORA = `
 .bit-dia.fuera .dn { color: var(--ink-4); font-weight: 600; }
 .bit-dia.pas .dn { color: var(--ink-3); }
 .bit-dia.con .dn { color: var(--c-orange-ink); background: var(--c-orange-soft); box-shadow: inset 0 0 0 1.5px var(--c-orange-line); }
-.bit-dia.hoy .dn { color: #fff; background: linear-gradient(140deg, var(--c-violet-a), var(--c-violet-b)); box-shadow: none; }
+.bit-dia.hoy .dn { color: #fff; background: var(--accent); box-shadow: none; }
 .bit-dia .hoy-l { position: absolute; top: 14px; right: 10px; font-size: 12px; font-weight: 800; line-height: 1; color: var(--accent-text); }
-.bit-ev { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 4px 7px 4px 8px; border-radius: 9px; border-left: 4px solid var(--c-blue-a); background: var(--c-blue-soft); color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.bit-ev { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 4px 8px; border-radius: 6px; background: var(--c-blue-soft); color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .bit-ev b { font-weight: 800; }
 .bit-ev.venc { border-left-color: var(--danger); background: var(--c-red-soft); }
 .bit-ev.hecha { border-left-color: var(--ok); background: var(--c-green-soft); color: var(--ink-2); font-weight: 500; }
@@ -389,6 +400,7 @@ const CSS_BITACORA = `
    ════════════════════════════════════════════════════════════════════ */
 
 type AccionItem = "done" | "undo" | "dismiss";
+const SIN_CONEXION = { tipo: "error", titulo: "No hay conexión.", texto: "No se guardó el cambio. Inténtalo de nuevo." } as const;
 
 /**
  * Fila de la bitácora: ficha de estado (✓ hecha · ! vencida · ⏱ pendiente) · fecha ·
@@ -415,13 +427,15 @@ function FilaEvento({
   const titulo = tituloDe(item);
   const tipo: TipoEstado = hecha ? "ok" : d < 0 ? "vencido" : "pendiente";
   const { Icono: IconoEstado, tono: tonoEstado } = estiloDeEstado(tipo);
+  const destino = hecha ? null : destinoDeObligacion(item);
+  const irAHacerla: ItemMenu[] = destino ? [{ etiqueta: `${destino.accion} ahora`, icono: ArrowUpRight, href: conPropiedad(destino.ruta, item.propertyId) }] : [];
   const menu: ItemMenu[] = hecha
     ? []
     : item.source === "custom"
       ? [{ etiqueta: "Eliminar recordatorio…", nota: "pide confirmación", peligro: true, alElegir: () => alPedirEliminar(item) }]
       : item.source === "asset"
         ? [{ etiqueta: "Archivar", nota: "deja de recordarse", alElegir: () => alMarcar(item, "dismiss") }]
-        : [{ etiqueta: "No aplica · ocultar", alElegir: () => alMarcar(item, "dismiss") }];
+        : [...irAHacerla, { etiqueta: "No aplica, ocultar", alElegir: () => alMarcar(item, "dismiss") }];
   const verbo = hecha ? "Marcar pendiente" : "Marcar hecho";
 
   return (
@@ -642,11 +656,14 @@ function VistaMes({
 }
 
 function AssetForm({
+  inicial,
   properties,
   reloadAll,
   onDone,
   onCancel,
 }: {
+  /** La copropiedad que se está viendo. */
+  inicial: string;
   properties: PropertyInfo[];
   reloadAll: () => Promise<void>;
   onDone: () => void;
@@ -654,7 +671,7 @@ function AssetForm({
 }) {
   const [kind, setKind] = useState<AssetKind>("zona_comun");
   const [name, setName] = useState("");
-  const [propertyId, setPropertyId] = useState(properties[0]?.id || "");
+  const [propertyId, setPropertyId] = useState(inicial);
   const [provider, setProvider] = useState("");
   const [reference, setReference] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -690,7 +707,7 @@ function AssetForm({
         return;
       }
       await reloadAll();
-      avisar({ tipo: "ok", titulo: "Guardado en la bitácora.", texto: name.trim() });
+      avisar({ tipo: "ok", titulo: "Guardado en la bitácora.", texto: `${name.trim()} · ${properties.find((p) => p.id === propertyId)?.name ?? ""}` });
       onDone();
     } catch {
       setErr("Error de red. Intenta de nuevo.");
@@ -902,7 +919,8 @@ function RegistroTab({
   const filtered = assets
     .filter((a) => propertyFilter === "all" || a.propertyId === propertyFilter)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const importTargetId = propertyFilter !== "all" ? propertyFilter : properties[0]?.id;
+  const recordada = propiedadRecordada();
+  const importTargetId = propertyFilter !== "all" ? propertyFilter : (properties.find((p) => p.id === recordada) ?? properties[0])?.id;
   const importTarget = properties.find((p) => p.id === importTargetId);
   const nombreProp = (id: string) => properties.find((p) => p.id === id)?.name;
   const hoy = hoySinHora();
@@ -1110,6 +1128,7 @@ function RegistroTab({
 
       {showAssetForm && (
         <AssetForm
+          inicial={importTargetId ?? ""}
           properties={properties}
           reloadAll={reloadAll}
           onDone={() => setShowAssetForm(false)}
@@ -1273,6 +1292,7 @@ export default function CalendarioPage() {
 
   const pending = filtered.filter((it) => it.status === "pending");
   const done = filtered.filter((it) => it.status === "done");
+  const ocultas = items.filter((it) => it.status === "dismissed" && (alcanceId === "all" || it.propertyId === alcanceId));
 
   const unconfigured = properties.filter((p) => !p.hasProfile);
 
@@ -1313,10 +1333,15 @@ export default function CalendarioPage() {
                 : item.source === "asset"
                   ? "Archivado: deja de recordarse."
                   : "Ocultado de la bitácora.";
-        avisar({ tipo: "ok", titulo, texto: `${tituloDe(item)} · ${item.propertyName}` });
+        // Un toque de más no puede costar una obligación legal: marcar y ocultar se deshacen desde el mismo aviso.
+        const deshacer = action !== "undo" && item.source !== "custom" && !(item.source === "asset" && action === "done");
+        avisar({ tipo: "ok", titulo, texto: `${tituloDe(item)} · ${item.propertyName}`, ...(deshacer ? { accion: { etiqueta: "Deshacer", alElegir: () => void mark(item, "undo") } } : {}) });
       } else {
-        avisar({ tipo: "error", titulo: "No se pudo actualizar la bitácora.", texto: "Inténtalo de nuevo en un momento." });
+        const d = (await res.json().catch(() => null)) as { error?: string } | null;
+        avisar({ tipo: "error", titulo: "No se pudo actualizar la bitácora.", texto: d?.error ?? "Inténtalo de nuevo en un momento." });
       }
+    } catch {
+      avisar(SIN_CONEXION);
     } finally {
       setBusyKey(null);
     }
@@ -1340,6 +1365,8 @@ export default function CalendarioPage() {
       } else {
         avisar({ tipo: "error", titulo: "No se pudo actualizar el registro.", texto: "Inténtalo de nuevo en un momento." });
       }
+    } catch {
+      avisar(SIN_CONEXION);
     } finally {
       setAssetBusy(null);
     }
@@ -1356,7 +1383,11 @@ export default function CalendarioPage() {
       if (res.ok) {
         await reloadAll();
         avisar({ tipo: "ok", titulo: "Restaurado.", texto: asset.name });
+      } else {
+        avisar({ tipo: "error", titulo: "No se pudo restaurar.", texto: asset.name });
       }
+    } catch {
+      avisar(SIN_CONEXION);
     } finally {
       setAssetBusy(null);
     }
@@ -1372,6 +1403,8 @@ export default function CalendarioPage() {
       } else {
         avisar({ tipo: "error", titulo: "No se pudo eliminar.", texto: asset.name });
       }
+    } catch {
+      avisar(SIN_CONEXION);
     } finally {
       setAssetBusy(null);
     }
@@ -1407,7 +1440,7 @@ export default function CalendarioPage() {
       setAddDesc("");
       setShowAdd(false);
       await load();
-      avisar({ tipo: "ok", titulo: "Recordatorio creado.", texto: creado });
+      avisar({ tipo: "ok", titulo: "Recordatorio creado.", texto: `${creado} · ${properties.find((p) => p.id === addProperty)?.name ?? ""}` });
     } catch {
       setAddError("Error de red. Intenta de nuevo.");
     } finally {
@@ -1415,10 +1448,14 @@ export default function CalendarioPage() {
     }
   }
 
+  /** Lo nuevo se guarda en la copropiedad que se está viendo; con «Todas», en la última con la que se trabajó. */
+  const recordada = propiedadRecordada();
+  const propiedadPorDefecto = alcanceId !== "all" ? alcanceId : (properties.find((p) => p.id === recordada) ?? properties[0])?.id ?? "";
+
   /** Abre el alta de recordatorio (con la fecha del día abierto, si viene). */
   const abrirAlta = (fecha?: string) => {
     setShowAdd(true);
-    if (properties.length > 0 && !addProperty) setAddProperty(properties[0].id);
+    setAddProperty(propiedadPorDefecto);
     if (fecha) setAddDate(fecha);
   };
 
@@ -1597,7 +1634,7 @@ export default function CalendarioPage() {
         <Cornisa
           copropiedades={cornisa}
           valor={alcanceId === "all" ? "todas" : alcanceId}
-          alCambiar={(id) => setPropertyFilter(id === "todas" ? "all" : id)}
+          alCambiar={(id) => { setPropertyFilter(id === "todas" ? "all" : id); if (id !== "todas") recordarPropiedad(id); }}
         />
       )}
 
@@ -1821,6 +1858,19 @@ export default function CalendarioPage() {
                   )}
 
                   {/* Completadas (plegable) */}
+                  {vista === "lista" && ocultas.length > 0 && (
+                    <details className="bit-ocultas">
+                      <summary>Ocultas porque no aplican ({ocultas.length})<ChevronDown aria-hidden="true" focusable="false" /></summary>
+                      <ul>
+                        {ocultas.map((it) => (
+                          <li key={`${it.propertyId}:${it.key}`}>
+                            <span><b>{tituloDe(it)}</b>{!unaProp && <small>{it.propertyName}</small>}</span>
+                            <Boton variante="secundario" tam={40} disabled={busyKey === it.key} onClick={() => void mark(it, "undo")}>Volver a mostrar</Boton>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {vista === "lista" && done.length > 0 && (
                     <div className="bit-grupo">
                       <button

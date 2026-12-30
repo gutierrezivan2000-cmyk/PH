@@ -22,6 +22,8 @@ import { GRAMMATEUS_SYSTEM_PROMPT, buildGrammatusPrompt } from "@/lib/ai/grammat
 import { blobRefToFile, runGeneration, type BlobFileRef } from "@/lib/generation/run";
 import { MENSAJE_BLOB_AJENO, primerBlobAjeno } from "@/lib/blob-owner";
 import { borrarBlobsPropios } from "@/lib/blob-owner-server";
+import { CODIGO_LIMITE_DE_PLAN } from "@/lib/limite-de-plan";
+import { esWordAntiguo, mensajeDeWordAntiguo } from "@/lib/parsers/lectura";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -192,16 +194,9 @@ async function handleDemo(req: NextRequest, sessionUserId: string) {
     let pptxBuffer: Buffer | undefined;
     if (informeText && demoIncludePptx) {
       try {
-        console.log(`[generate/full] Demo PPTX: informeText length = ${informeText.length}`);
-        console.log(`[generate/full] Demo PPTX: first 300 chars:\n${informeText.substring(0, 300)}`);
         const slidesData = parseMarkdownToSlides(informeText, property.name, period);
-        console.log(`[generate/full] Demo PPTX: parsed ${slidesData.slides.length} slides`);
-        if (slidesData.slides.length > 0) {
-          console.log(`[generate/full] Demo PPTX: slide titles: ${slidesData.slides.map(s => s.title).join(" | ")}`);
-        }
         const { generatePptx } = await import("@/lib/documents/pptx-generator");
         pptxBuffer = await generatePptx(slidesData);
-        console.log(`[generate/full] Demo PPTX: generated ${pptxBuffer.length} bytes`);
       } catch (e) {
         console.error("[generate/full] Demo PPTX generation error:", e instanceof Error ? e.stack : String(e));
       }
@@ -278,12 +273,13 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
   let dbUserId = session.user.id;
   try {
     if (session.user.email) {
-      const existing = await db.user.findUnique({ where: { email: session.user.email } });
+      const existing = await db.user.findUnique({ where: { email: session.user.email }, select: { id: true } });
       if (existing) {
         dbUserId = existing.id;
       } else {
         const created = await db.user.create({
           data: { email: session.user.email, name: session.user.name, image: session.user.image },
+          select: { id: true },
         });
         dbUserId = created.id;
       }
@@ -305,6 +301,8 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
     includePptx?: boolean;
     additionalText?: string | null;
     blobFiles?: BlobFileRef[];
+    /** La generación fallida que se está reintentando: sus archivos ya estaban subidos. */
+    reintentoDe?: unknown;
   };
   try {
     body = await req.json();
@@ -339,11 +337,22 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
   // Si se rechaza aquí, los blobs ya subidos no sirven para nada: sin borrarlos
   // quedaban en el store para siempre (facturados) porque el `cleanupInputs`
   // solo corre al terminar bien una generación.
+  // Los de una generación que se reintenta se conservan: si ahora no hay cupo, la persona vuelve a intentarlo mañana con ellos.
+  const deAntes = new Set<string>();
+  if (typeof body.reintentoDe === "string" && blobFiles.length > 0) {
+    const anterior = await db.generation
+      .findFirst({ where: { id: body.reintentoDe, userId: dbUserId }, select: { inputFiles: true } })
+      .catch(() => null);
+    for (const f of Array.isArray(anterior?.inputFiles) ? anterior.inputFiles : []) {
+      const url = (f as { url?: unknown } | null)?.url;
+      if (typeof url === "string") deAntes.add(url);
+    }
+  }
   const discardBlobs = async () => {
     if (blobFiles.length === 0) return;
     // Las URLs las manda el cliente: solo se borran las que son de esta persona (ruta `subidas/<su id>/…`) y que no están
     // registradas como documento de una copropiedad (si no, bastaría pegar la URL de un archivo ajeno para borrarlo).
-    await borrarBlobsPropios(blobFiles.map((f) => f?.url), idsPropios, { etiqueta: "generate/full" });
+    await borrarBlobsPropios(blobFiles.map((f) => f?.url).filter((u) => !deAntes.has(u)), idsPropios, { etiqueta: "generate/full" });
   };
 
   // Todo archivo debe ser de quien hace la petición. Se comprueba antes que cualquier límite y antes de leer nada: sin esto, quien
@@ -353,13 +362,20 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
     return NextResponse.json({ error: MENSAJE_BLOB_AJENO }, { status: 403 });
   }
 
+  // Un .doc no lo abre ningún lector: antes se aceptaba y el documento salía sin él.
+  const antiguo = blobFiles.find((f) => esWordAntiguo(String(f?.name ?? "")));
+  if (antiguo) {
+    await discardBlobs();
+    return NextResponse.json({ error: mensajeDeWordAntiguo(antiguo.name) }, { status: 400 });
+  }
+
   try {
     const { getGenerationFileLimits } = await import("@/lib/usage");
     const fileLimits = await getGenerationFileLimits(dbUserId);
     if (blobFiles.length > fileLimits.maxFiles) {
       await discardBlobs();
       return NextResponse.json(
-        { error: `Tu plan permite hasta ${fileLimits.maxFiles} archivos por generación.` },
+        { error: `Tu plan permite hasta ${fileLimits.maxFiles} archivos por generación.`, code: CODIGO_LIMITE_DE_PLAN },
         { status: 400 }
       );
     }
@@ -414,7 +430,7 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
       const cupo = await cupoDeAudioMensual(dbUserId, minutos);
       if (cupo.bloqueado) {
         await discardBlobs();
-        return NextResponse.json({ error: cupo.mensaje }, { status: 429 });
+        return NextResponse.json({ error: cupo.mensaje, code: CODIGO_LIMITE_DE_PLAN }, { status: 429 });
       }
     }
   } catch (e) {
@@ -447,7 +463,7 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
           return {
             ok: false,
             status: 429,
-            body: { error: usageCheck.reason, dailyUsed: usageCheck.dailyUsed, monthlyUsed: usageCheck.monthlyUsed },
+            body: { error: usageCheck.reason, code: CODIGO_LIMITE_DE_PLAN, dailyUsed: usageCheck.dailyUsed, monthlyUsed: usageCheck.monthlyUsed },
           };
         }
 
@@ -482,6 +498,8 @@ async function handleProduction(req: NextRequest, session: { user: { id: string;
             year,
             inputFiles: blobFiles.map((f) => ({ name: f.name, type: f.type, size: f.size, url: f.url })),
             inputText: additionalText,
+            // Se guarda desde ya que se pidió la presentación: si la generación falla, el reintento la vuelve a marcar.
+            ...(includePptx ? { outputFiles: { pptxRequested: "1" } } : {}),
           },
         });
         return { ok: true, generationId: creada.id };

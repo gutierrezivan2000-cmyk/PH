@@ -32,6 +32,10 @@ import {
 } from "@/components/kit";
 import { upload as blobUpload } from "@vercel/blob/client";
 import { rutaDeSubidaActual } from "@/lib/blob-owner-client";
+import { mismoNombre } from "@/lib/confirmar-nombre";
+import { VER_PLANES, esLimiteDePlan } from "@/lib/limite-de-plan";
+import { esWordAntiguo, mensajeDeWordAntiguo } from "@/lib/parsers/lectura";
+import { limiteBytesPara, mensajeDeTamano, tipoDeArchivo as tipoMime } from "@/lib/upload-limits";
 
 interface PropertyDocument {
   id: string;
@@ -71,6 +75,16 @@ const DOCUMENTOS_BASE = [
   { tipo: "reglamento_interno", nombre: "Reglamento interno", corto: "el reglamento" },
 ] as const;
 
+/** Todo lo que cuelga de una copropiedad en la base (onDelete: Cascade) y los audios de sus reuniones. */
+const LO_QUE_SE_PIERDE = [
+  "Unidades, residentes y sus portales",
+  "Cartera completa: cargos, pagos y saldos, y el presupuesto",
+  "PQRS, comunicados, asambleas y certificados (sus códigos QR dejan de verificar)",
+  "Reuniones con su grabación, transcripción y resumen",
+  "Informes, actas, presentaciones y documentos base",
+  "Bitácora: pólizas, mantenimientos y recordatorios",
+];
+
 const MESES = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
@@ -106,6 +120,7 @@ const estilos = (
     /* Documento ya guardado: sin barra de progreso ni «Listo» (el estado va en su título: «Subido»). */
     .prop-doc .k-arch { grid-template-columns: 52px minmax(0, 1fr) 44px; grid-template-areas: "tipo nom x"; }
     .prop-doc .k-arch > .k-barra, .prop-doc .k-arch > .est { display: none; }
+    .prop-pierde { margin: 10px 0 18px; padding-left: 20px; list-style: disc; font-size: 15px; line-height: 1.5; color: var(--ink-2); }
     .prop-nota { margin: 16px 0 0; font-size: 14px; color: var(--ink-3); max-width: 68ch; }
     .prop-doc-falla { display: grid; justify-items: start; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line-strong); }
     .prop-doc-falla p { margin: 0; }
@@ -131,6 +146,8 @@ export default function PropiedadesPage() {
   const [units, setUnits] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // El tope de copropiedades se arregla cambiando de plan: el aviso lleva «Ver planes».
+  const [errorPorPlan, setErrorPorPlan] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
@@ -148,6 +165,9 @@ export default function PropiedadesPage() {
   // Confirmaciones (antes: confirm() del navegador; ahora el modal del kit).
   const [borrarPropiedad, setBorrarPropiedad] = useState<Property | null>(null);
   const [eliminando, setEliminando] = useState(false);
+  // Borra cartera, residentes y grabaciones: se confirma escribiendo el nombre.
+  const [nombreEscrito, setNombreEscrito] = useState("");
+  const [errorBorrar, setErrorBorrar] = useState("");
   const [borrarDoc, setBorrarDoc] = useState<{ propiedad: Property; doc: PropertyDocument; etiqueta: string } | null>(null);
   const [quitandoDoc, setQuitandoDoc] = useState(false);
 
@@ -228,13 +248,23 @@ export default function PropiedadesPage() {
   };
 
   const handleDocUpload = async (propertyId: string, type: string, file: File) => {
+    // Se dice antes de subir: un .doc quedaba «Subido» y los agentes no podían leerlo.
+    const problema = esWordAntiguo(file.name)
+      ? mensajeDeWordAntiguo(file.name)
+      : file.size > limiteBytesPara(file.name)
+        ? mensajeDeTamano(file)
+        : null;
+    if (problema) {
+      avisar({ tipo: "error", titulo: "No subimos el documento.", texto: problema });
+      return;
+    }
     setUploadingDoc(`${propertyId}-${type}`);
     try {
       // El servidor solo autoriza rutas `subidas/<tu id>/…`.
       const result = await blobUpload(await rutaDeSubidaActual(file.name, `property-docs/${propertyId}`), file, {
         access: "private",
         handleUploadUrl: "/api/upload/token",
-        contentType: file.type || "application/octet-stream",
+        contentType: tipoMime(file),
       });
       const res = await fetch(`/api/properties/${propertyId}/documents`, {
         method: "POST",
@@ -244,7 +274,7 @@ export default function PropiedadesPage() {
           name: file.name,
           url: result.url,
           size: file.size,
-          mimeType: file.type,
+          mimeType: tipoMime(file),
         }),
       });
       if (!res.ok) {
@@ -287,6 +317,7 @@ export default function PropiedadesPage() {
 
     setLoading(true);
     setError("");
+    setErrorPorPlan(false);
     try {
       const res = await fetch("/api/properties", {
         method: "POST",
@@ -303,8 +334,9 @@ export default function PropiedadesPage() {
         fetchProperties();
         avisar({ tipo: "ok", titulo: "Propiedad guardada.", texto: name.trim() });
       } else {
-        const data = await res.json();
-        setError(data.error || "Error al guardar la propiedad");
+        const data = await res.json().catch(() => null);
+        setError(data?.error || "Inténtalo de nuevo en un momento.");
+        setErrorPorPlan(esLimiteDePlan(data));
       }
     } catch {
       setError("Error de conexión. Intenta de nuevo.");
@@ -313,18 +345,19 @@ export default function PropiedadesPage() {
     }
   };
 
-  // La confirmación la hace el modal (antes, confirm() con el mismo texto).
-  const handleDelete = async (id: string) => {
+  // La confirmación la hace el modal. Devuelve por qué no se pudo (el servidor lo explica: p. ej., los audios de las reuniones).
+  const handleDelete = async (id: string): Promise<{ ok: boolean; error?: string }> => {
     try {
       const res = await fetch(`/api/properties?id=${id}`, { method: "DELETE" });
       if (res.ok) {
         fetchProperties();
-        return true;
+        return { ok: true };
       }
+      const data = await res.json().catch(() => null);
+      return { ok: false, error: typeof data?.error === "string" ? data.error : undefined };
     } catch {
-      // ignore
+      return { ok: false, error: "No hay conexión con el servidor. La copropiedad sigue guardada: inténtalo de nuevo." };
     }
-    return false;
   };
 
   const startEditing = (property: Property) => {
@@ -378,15 +411,28 @@ export default function PropiedadesPage() {
   const getDocByType = (propertyId: string, type: string) =>
     (docs[propertyId] || []).find((d) => d.type === type);
 
+  const pedirBorrado = (p: Property) => {
+    setNombreEscrito("");
+    setErrorBorrar("");
+    setBorrarPropiedad(p);
+  };
+
   const confirmarBorrado = async () => {
-    if (!borrarPropiedad) return;
+    if (!borrarPropiedad || eliminando || !mismoNombre(nombreEscrito, borrarPropiedad.name)) return;
     setEliminando(true);
+    setErrorBorrar("");
     const nombre = borrarPropiedad.name;
-    const ok = await handleDelete(borrarPropiedad.id);
+    const r = await handleDelete(borrarPropiedad.id);
     setEliminando(false);
+    if (!r.ok) {
+      // El modal sigue abierto con el motivo: cerrarlo dejaba a la persona sin saber si se había borrado.
+      setErrorBorrar(r.error ?? "No pudimos eliminarla. Sigue guardada: inténtalo de nuevo en un momento.");
+      return;
+    }
+    if (editingId === borrarPropiedad.id) setEditingId(null);
+    if (expandedId === borrarPropiedad.id) setExpandedId(null);
     setBorrarPropiedad(null);
-    if (ok) avisar({ tipo: "ok", titulo: "Propiedad eliminada.", texto: nombre });
-    else avisar({ tipo: "error", titulo: "No se pudo eliminar la propiedad.", texto: nombre });
+    avisar({ tipo: "ok", titulo: "Propiedad eliminada.", texto: nombre });
   };
 
   const confirmarQuitarDoc = async () => {
@@ -517,7 +563,7 @@ export default function PropiedadesPage() {
                 etiqueta: "Eliminar propiedad…",
                 nota: "pide confirmación",
                 peligro: true,
-                alElegir: () => setBorrarPropiedad(p),
+                alElegir: () => pedirBorrado(p),
               },
             ]}
           />
@@ -575,7 +621,7 @@ export default function PropiedadesPage() {
                 <div className="k-r12">
                   <form onSubmit={handleSubmit} style={{ gridColumn: "1 / 8" }}>
                     {error && (
-                      <Aviso enLinea tipo="error" titulo="No se pudo guardar la propiedad." texto={error} className="mb-6" />
+                      <Aviso enLinea tipo="error" titulo="No se pudo guardar la propiedad." texto={error} accion={errorPorPlan ? VER_PLANES : undefined} className="mb-6" />
                     )}
                     <GrupoCampos titulo="Datos de la copropiedad">
                       <Campo id="prop-nombre" etiqueta="Nombre del conjunto o edificio">
@@ -788,22 +834,44 @@ export default function PropiedadesPage() {
       <Modal
         abierto={Boolean(borrarPropiedad)}
         alCerrar={() => { if (!eliminando) setBorrarPropiedad(null); }}
-        titulo={`¿Eliminar ${borrarPropiedad?.name ?? "esta propiedad"}?`}
+        titulo={`¿Eliminar ${borrarPropiedad?.name ?? "esta propiedad"} y todo lo que tiene?`}
+        ancho={560}
+        cerrarConVelo={false}
         acciones={
           <>
             <Boton variante="secundario" onClick={() => setBorrarPropiedad(null)} disabled={eliminando}>
               Cancelar
             </Boton>
-            <Boton variante="peligro" lleno onClick={confirmarBorrado} cargando={eliminando} textoCargando="Eliminando…">
+            <Boton
+              variante="peligro"
+              lleno
+              onClick={confirmarBorrado}
+              cargando={eliminando}
+              textoCargando="Eliminando…"
+              disabled={!borrarPropiedad || !mismoNombre(nombreEscrito, borrarPropiedad.name)}
+            >
               Eliminar propiedad
             </Boton>
           </>
         }
       >
-        <p>
-          Se borrará también todo su historial de documentos generados (informes, actas y presentaciones). Esta
-          acción no se puede deshacer.
-        </p>
+        <p>Se borra para siempre, sin forma de recuperarlo:</p>
+        <ul className="prop-pierde">
+          {LO_QUE_SE_PIERDE.map((x) => <li key={x}>{x}</li>)}
+        </ul>
+        <Campo id="prop-borrar-nombre" etiqueta={<>Para confirmar, escribe <b>{borrarPropiedad?.name}</b></>}>
+          <Entrada
+            id="prop-borrar-nombre"
+            data-autofocus
+            value={nombreEscrito}
+            autoComplete="off"
+            onChange={(e) => setNombreEscrito(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void confirmarBorrado();
+            }}
+          />
+        </Campo>
+        {errorBorrar && <Aviso enLinea tipo="error" titulo="No se eliminó la propiedad." texto={errorBorrar} />}
       </Modal>
 
       {/* Quitar un documento base. */}
@@ -904,8 +972,8 @@ function DocumentSlot({
           compacta
           titulo={`Suelta aquí ${corto}`}
           texto="o haz clic para elegirlo."
-          formatos="PDF o Word"
-          accept=".pdf,.docx,.doc"
+          formatos="PDF o Word (.docx)"
+          accept=".pdf,.docx"
           etiquetaAccesible={`Subir ${label.toLowerCase()}`}
           alElegir={(files) => {
             if (files[0]) onUpload(files[0]);

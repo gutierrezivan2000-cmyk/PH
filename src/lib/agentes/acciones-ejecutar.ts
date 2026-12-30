@@ -3,21 +3,33 @@
  * al ejecutar: lo que se guardó como «pendiente» no se da por bueno, porque pasó tiempo y la persona o los datos pudieron cambiar.
  */
 import { applyPaymentFifoTx, fmtCOP } from "@/lib/cartera";
+import { OPCIONES_TX_CARTERA } from "@/lib/cartera-movimientos";
 import { hoyEnBogota } from "@/lib/certificados";
+import { correoEnTexto } from "@/lib/correos";
 import { moduloVisible } from "@/lib/feature-flags";
-import { sanitizeBudgetItems } from "@/lib/presupuesto";
+import { cambiarPqrs } from "@/lib/pqrs-respuesta";
+import { saldoDelFondo, sanitizeBudgetItems } from "@/lib/presupuesto";
 import { registrarEvento } from "./eventos";
+import { sinModuloParaElAgente, sinModuloParaLaPersona } from "./sin-modulo";
 import { ETIQUETA_DE_ACCION, MODULO_DE_ACCION, validarAccion, type AccionValidada, type TipoDeAccion } from "./acciones";
 import type { Visibles } from "./briefing-datos";
 
 export type ContextoDeAccion = { userId: string; agentId: string; chatId?: string | null; visibles: Visibles };
 
+/**
+ * Cuántas propuestas puede haber sin decidir. Solo cuentan las de los últimos días: cada corrección deja atrás una tarjeta que nadie va
+ * a tocar, y contándolas todas los agentes dejaban de poder proponer para siempre al juntar veinte repartidas en chats viejos.
+ */
 export const TOPE_DE_PENDIENTES = 20;
+export const DIAS_QUE_CUENTA_UNA_PENDIENTE = 3;
 
 const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 const fechaDelDia = (iso: string) => new Date(`${iso}T12:00:00-05:00`);
 
 type Ok = Extract<AccionValidada, { ok: true }>;
+
+/** Un motivo escrito para la persona: se le muestra tal cual. Cualquier otro error (de la base, de la red) no le dice nada útil. */
+class NoSePuede extends Error {}
 
 /** ¿La cuenta puede usar el módulo que la acción necesita? */
 export function moduloPermitido(tipo: TipoDeAccion, visibles: Visibles): boolean {
@@ -30,14 +42,45 @@ async function propiedadDe(userId: string, propertyId: string) {
   return db.property.findFirst({ where: { id: propertyId, userId }, select: { id: true, name: true } });
 }
 
-/** Comprobaciones previas (para no mostrarle a la persona una tarjeta que no se va a poder cumplir). Devuelve un error o null. */
-async function comprobarAntes(userId: string, propertyId: string, a: Ok): Promise<string | null> {
+/** La misma regla del Presupuesto: nadie saca del fondo más de lo que tiene (el saldo quedaría negativo). El motivo, o null si alcanza. */
+async function faltaEnElFondo(userId: string, propertyId: string, a: Ok): Promise<string | null> {
+  if (a.tipo !== "registrar_movimiento_presupuesto" || a.datos.tipo !== "fondo_retiro") return null;
   const { db } = await import("@/lib/db");
-  if (a.tipo === "responder_pqrs") {
-    const q = await db.pqrs.findFirst({ where: { code: a.datos.codigo, userId, propertyId }, select: { id: true } });
-    return q ? null : `No encuentro la PQRS ${a.datos.codigo} en esta copropiedad.`;
+  const sumas = await db.ledgerEntry.groupBy({ by: ["type"], where: { propertyId, userId, type: { in: ["fondo_aporte", "fondo_retiro"] } }, _sum: { amount: true } });
+  const saldo = saldoDelFondo(sumas);
+  return a.datos.monto <= saldo
+    ? null
+    : `El fondo tiene ${fmtCOP(Math.max(0, saldo))} registrados y el retiro es de ${fmtCOP(a.datos.monto)}. Si ya tenía dinero antes de usar SOPH.IA, registra primero ese saldo como aporte al fondo.`;
+}
+
+const pqrsCerrada = (codigo: string) => `La ${codigo} está cerrada. Para responderla hay que reabrirla: responde con el estado «en_proceso».`;
+
+/**
+ * Lo que solo se sabe mirando los datos, antes de mostrar la tarjeta: que se va a poder cumplir y qué va a pasar exactamente. Devuelve la
+ * acción como se guarda (con la unidad del directorio, o si al residente le llegará un correo) o el motivo por el que no se puede.
+ */
+async function precisar(userId: string, propertyId: string, a: Ok, datosPedidos: unknown): Promise<Ok | { ok: false; error: string }> {
+  const { db } = await import("@/lib/db");
+  if (a.tipo === "registrar_pago") {
+    const unidad = await resolverUnidad(userId, propertyId, a.datos.unidad);
+    if ("error" in unidad) return { ok: false, error: unidad.error };
+    // La tarjeta y lo que se guarda llevan la etiqueta exacta del directorio: lo que ve la persona es lo que se aplicará.
+    return validarAccion(a.tipo, { ...a.datos, unidad: unidad.label }, hoyEnBogota());
   }
-  return null;
+  if (a.tipo === "responder_pqrs") {
+    const q = await db.pqrs.findFirst({ where: { code: a.datos.codigo, userId, propertyId }, select: { status: true, residentContact: true } });
+    if (!q) return { ok: false, error: `No encuentro la PQRS ${a.datos.codigo} en esta copropiedad.` };
+    if (q.status === "cerrado" && !a.datos.estado) return { ok: false, error: pqrsCerrada(a.datos.codigo) };
+    // Un correo no se puede deshacer: sale solo si la tarjeta que la persona aprueba dice a qué dirección.
+    const correo = correoEnTexto(q.residentContact);
+    const avisar = correo !== null && (datosPedidos as { avisar?: unknown } | null)?.avisar !== false;
+    const r = validarAccion(a.tipo, { ...a.datos, avisar }, hoyEnBogota());
+    if (!r.ok) return r;
+    const aviso = avisar ? `Se le enviará también por correo a ${correo}.` : correo ? "No se le enviará por correo: la verá en su portal." : "No dejó un correo: la verá en su portal.";
+    return { ...r, resumen: `${r.resumen}\n\n${aviso}` };
+  }
+  const falta = await faltaEnElFondo(userId, propertyId, a);
+  return falta ? { ok: false, error: falta } : a;
 }
 
 /**
@@ -63,26 +106,19 @@ export type RespuestaDePropuesta =
 export async function proponerAccion(ctx: ContextoDeAccion, entrada: { tipo?: unknown; propertyId?: unknown; datos?: unknown }): Promise<RespuestaDePropuesta> {
   const a = validarAccion(entrada.tipo, entrada.datos, hoyEnBogota());
   if (!a.ok) return { ok: false, error: a.error };
-  if (!moduloPermitido(a.tipo, ctx.visibles)) return { ok: false, error: "Esa acción no está disponible para esta cuenta todavía." };
+  const modulo = MODULO_DE_ACCION[a.tipo];
+  if (modulo && !moduloPermitido(a.tipo, ctx.visibles)) return { ok: false, error: sinModuloParaElAgente(modulo) };
   if (typeof entrada.propertyId !== "string" || !entrada.propertyId) return { ok: false, error: "Falta la copropiedad (propertyId)." };
   const propiedad = await propiedadDe(ctx.userId, entrada.propertyId);
   if (!propiedad) return { ok: false, error: "Esa copropiedad no existe en esta cuenta." };
-  let aGuardar = a;
-  if (a.tipo === "registrar_pago") {
-    const unidad = await resolverUnidad(ctx.userId, propiedad.id, a.datos.unidad);
-    if ("error" in unidad) return { ok: false, error: unidad.error };
-    // La tarjeta y lo que se guarda llevan la etiqueta exacta del directorio: lo que ve la persona es lo que se aplicará.
-    const revalidada = validarAccion(a.tipo, { ...a.datos, unidad: unidad.label }, hoyEnBogota());
-    if (!revalidada.ok) return { ok: false, error: revalidada.error };
-    aGuardar = revalidada;
-  }
-  const previo = await comprobarAntes(ctx.userId, propiedad.id, aGuardar);
-  if (previo) return { ok: false, error: previo };
+  const aGuardar = await precisar(ctx.userId, propiedad.id, a, entrada.datos);
+  if (!aGuardar.ok) return aGuardar;
 
   const { db } = await import("@/lib/db");
   const { ensureOperacionSchema } = await import("@/lib/ensure-operacion-schema");
   await ensureOperacionSchema();
-  const pendientes = await db.agentAction.count({ where: { userId: ctx.userId, status: "pendiente" } });
+  const desde = new Date(Date.now() - DIAS_QUE_CUENTA_UNA_PENDIENTE * 86_400_000);
+  const pendientes = await db.agentAction.count({ where: { userId: ctx.userId, status: "pendiente", createdAt: { gte: desde } } });
   if (pendientes >= TOPE_DE_PENDIENTES) return { ok: false, error: "Hay demasiadas acciones sin decidir. Pídele a la persona que apruebe o rechace las pendientes primero." };
 
   const fila = await db.agentAction.create({
@@ -99,19 +135,22 @@ async function ejecutar(userId: string, propertyId: string, a: Ok): Promise<{ me
 
   if (a.tipo === "registrar_pago") {
     const unidad = await resolverUnidad(userId, propertyId, a.datos.unidad);
-    if ("error" in unidad) throw new Error(unidad.error);
+    if ("error" in unidad) throw new NoSePuede(unidad.error);
     const { pago, sobrante } = await db.$transaction(async (tx) => {
       const { allocations, leftover } = await applyPaymentFifoTx(tx as unknown as Parameters<typeof applyPaymentFifoTx>[0], unidad.id, a.datos.monto);
       const creado = await tx.unitPayment.create({
         data: { userId, propertyId, unitId: unidad.id, amount: a.datos.monto, method: a.datos.metodo, reference: a.datos.referencia, allocations: allocations as unknown as object, receivedAt: fechaDelDia(a.datos.fecha) },
       });
       return { pago: creado, sobrante: leftover };
-    });
+    }, OPCIONES_TX_CARTERA);
     const m = `Pago de ${fmtCOP(a.datos.monto)} registrado en ${unidad.label}${sobrante > 0 ? ` (${fmtCOP(sobrante)} quedaron como saldo a favor)` : ""}.`;
     return { mensaje: m, refType: "UnitPayment", refId: pago.id, modulo: "cartera", resumenEvento: `Pago de ${fmtCOP(a.datos.monto)} registrado en ${unidad.label} (${a.datos.metodo})` };
   }
 
   if (a.tipo === "registrar_movimiento_presupuesto") {
+    // Se vuelve a mirar: entre la propuesta y la aprobación pudo salir dinero del fondo.
+    const falta = await faltaEnElFondo(userId, propertyId, a);
+    if (falta) throw new NoSePuede(falta);
     const anio = Number(a.datos.fecha.slice(0, 4));
     let itemId: string | null = null;
     if (a.datos.rubro && (a.datos.tipo === "ingreso" || a.datos.tipo === "gasto")) {
@@ -130,14 +169,16 @@ async function ejecutar(userId: string, propertyId: string, a: Ok): Promise<{ me
   }
 
   if (a.tipo === "responder_pqrs") {
-    const q = await db.pqrs.findFirst({ where: { code: a.datos.codigo, userId, propertyId }, select: { id: true, status: true } });
-    if (!q) throw new Error(`No encuentro la PQRS ${a.datos.codigo}.`);
-    const nuevoEstado = a.datos.estado ?? (q.status === "radicado" ? "en_proceso" : q.status);
-    await db.$transaction([
-      db.pqrsMessage.create({ data: { pqrsId: q.id, fromAdmin: true, content: a.datos.respuesta } }),
-      db.pqrs.update({ where: { id: q.id }, data: { status: nuevoEstado } }),
-    ]);
-    return { mensaje: `Respuesta guardada en la ${a.datos.codigo} (estado: ${nuevoEstado}). Nota: no se envió por correo; avisa al residente si hace falta.`, refType: "Pqrs", refId: q.id, modulo: "pqrs", resumenEvento: `${a.datos.codigo} respondida (estado ${nuevoEstado})` };
+    const r = await cambiarPqrs({ userId, cual: { code: a.datos.codigo, propertyId }, respuesta: a.datos.respuesta, estado: a.datos.estado, avisar: a.datos.avisar });
+    if (r.tipo === "no_encontrada") throw new NoSePuede(`No encuentro la PQRS ${a.datos.codigo}.`);
+    if (r.tipo === "cerrada") throw new NoSePuede(pqrsCerrada(a.datos.codigo));
+    if (r.tipo === "no_disponible") throw new NoSePuede("El servicio no está disponible en este momento. Pídele al agente que lo proponga de nuevo en un minuto.");
+    if (r.tipo === "repetida") {
+      return { mensaje: `Esa misma respuesta ya estaba guardada en la ${a.datos.codigo}: no se envió dos veces.`, refType: "Pqrs", refId: r.solicitud.id, modulo: "pqrs", resumenEvento: `${a.datos.codigo} respondida` };
+    }
+    const estado = r.estado.replace("_", " ");
+    const aviso = r.notificado ? "El residente ya la recibió por correo." : r.motivoSinAviso ?? "El residente la verá en su portal.";
+    return { mensaje: `Respuesta guardada en la ${a.datos.codigo} (estado: ${estado}). ${aviso}`, refType: "Pqrs", refId: r.solicitud.id, modulo: "pqrs", resumenEvento: `${a.datos.codigo} respondida (estado ${estado})` };
   }
 
   const activo = await db.commonAsset.create({
@@ -171,13 +212,14 @@ export async function decidirAccion(userId: string, id: string, decision: "aprob
   try {
     const a = validarAccion(accion.type, accion.payload, hoyEnBogota());
     if (!a.ok) return await falla(a.error);
-    if (!moduloPermitido(a.tipo, visibles)) return await falla("Esa acción no está disponible para esta cuenta.");
+    const modulo = MODULO_DE_ACCION[a.tipo];
+    if (modulo && !moduloPermitido(a.tipo, visibles)) return await falla(sinModuloParaLaPersona(modulo));
     if (!accion.propertyId) return await falla("La acción no tiene copropiedad.");
     if (!(await propiedadDe(userId, accion.propertyId))) return await falla("La copropiedad ya no existe.");
     r = await ejecutar(userId, accion.propertyId, a);
   } catch (e) {
     console.error("[agentes/acciones] falló la ejecución:", e instanceof Error ? e.message : e);
-    return await falla(e instanceof Error && e.message.length < 200 ? e.message : "No se pudo completar la acción.");
+    return await falla(e instanceof NoSePuede ? e.message : "Hubo un error y no quedó registrada. Inténtalo de nuevo o hazlo desde el módulo.");
   }
   // Desde aquí el cambio YA está hecho (el pago aplicado, la respuesta guardada). Si anotar el resultado o el evento falla,
   // la acción sigue siendo aprobada: marcarla como fallida haría creer a la persona que no pasó nada.

@@ -14,6 +14,8 @@ vi.mock("./audio", async (original) => {
     return forzar.ms === null ? r : { ...r, durationMs: forzar.ms };
   } };
 });
+const avisar = vi.hoisted(() => vi.fn());
+vi.mock("./aviso-detenida", () => ({ avisarReunionDetenida: (...a: unknown[]) => avisar(...a) }));
 vi.mock("./cupos", () => ({ comprobarCupoDeReuniones: (...a: unknown[]) => cupo(...a) }));
 
 import { AlmacenLocal } from "./almacen-local";
@@ -38,12 +40,28 @@ beforeEach(async () => {
   db = crearDbFalsa();
   fake.db = db;
   cupo.mockReset();
+  avisar.mockReset();
   almacen = new AlmacenLocal(join(carpeta, `a-${Math.random().toString(36).slice(2, 8)}`));
   await db.meeting.create({ data: { id: ID, userId: "u1", status: "procesando", stage: "preparando_audio", progress: 92, durationMs: null, audioUrl: null } });
   const tramas = new Uint8Array(144 * 100);
   for (let i = 0; i < 100; i++) { tramas[i * 144] = 0xff; tramas[i * 144 + 1] = 0xf3; }
   const s = await almacen.subir(`meetings/${ID}/norm/a/0000.mp3`, tramas, "audio/mpeg");
   await db.meetingSource.create({ data: { id: "a", meetingId: ID, idx: 0, kind: "archivo", name: "a", status: "normalizada", segments: [{ n: 0, url: s.url, durationMs: 3600, bytes: 144 * 100 }] } });
+});
+
+describe("aviso por correo al quedarse sin horas", () => {
+  it("avisa una sola vez por transición: repetir la tarea no manda otro correo", async () => {
+    cupo.mockResolvedValue({ permitido: false, mensaje: "Dura 3 h y te quedan 2 h." });
+    await armarAudioTarea(ctx());
+    await armarAudioTarea(ctx()); // la tarea murió después de guardar y se repite
+    expect(avisar).toHaveBeenCalledExactlyOnceWith(ID, { causa: "sin_cupo", motivo: "Dura 3 h y te quedan 2 h.", clave: "t", sinSalida: false });
+  });
+
+  it("si cabe, no avisa", async () => {
+    cupo.mockResolvedValue({ permitido: true, mensaje: null });
+    await armarAudioTarea(ctx());
+    expect(avisar).not.toHaveBeenCalled();
+  });
 });
 
 describe("armar_audio y el máximo por reunión (12 h, para todas las cuentas)", () => {

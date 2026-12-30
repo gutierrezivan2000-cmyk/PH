@@ -36,7 +36,7 @@ export { Modal } from "./Modal";
 export { Aviso, RegionAvisos, avisar, quitarAviso, EnlaceAviso, type TipoAviso, type AccionAviso } from "./Aviso";
 export { Esqueleto } from "./Esqueleto";
 export {
-  Sigilo, FichaAgente, FranjaPreparacion, RotuloIA, Escribiendo, BotonSugerencia, AGENTES, type AgenteId,
+  Sigilo, BandaDeEquipo, FichaAgente, FranjaPreparacion, RotuloIA, Escribiendo, BotonSugerencia, AGENTES, type AgenteId,
 } from "./Sigilo";
 export { EnObra } from "./EnObra";
 export { MensajeUsuario, RespuestaAgente, Redactor } from "./Chat";

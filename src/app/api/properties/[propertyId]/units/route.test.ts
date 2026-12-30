@@ -68,3 +68,42 @@ describe("PATCH units: correo", () => {
     expect(db.unit.update).toHaveBeenCalledWith({ where: { id: "x" }, data: { email: "ana@casa.co" } });
   });
 });
+
+describe("PATCH units: «Editar datos» del residente", () => {
+  const cambio = () => db.unit.update.mock.calls[0]?.[0].data;
+
+  it("guarda nombre, residente, correo y teléfono (el celular queda en dígitos)", async () => {
+    db.unit.findFirst.mockResolvedValue({ id: "x", label: "Apto 101" });
+    const r = await patch({ id: "x", label: "Apto 101A", residentName: " Luis Gómez ", email: "Luis@X.co", phone: "+57 300 123-4567" });
+    expect(r.status).toBe(200);
+    expect(cambio()).toEqual({ label: "Apto 101A", residentName: "Luis Gómez", email: "luis@x.co", phone: "3001234567" });
+  });
+
+  it("vaciar un dato lo borra; no mandarlo lo deja igual", async () => {
+    await patch({ id: "x", email: "", phone: "" });
+    expect(cambio()).toEqual({ email: null, phone: null });
+  });
+
+  it.each(["300 111 2233 / 310 444 5566", "123", "llamar a Ana 3001234567"])("un teléfono que no es UN número (%s) se rechaza sin guardar nada", async (phone) => {
+    const r = await patch({ id: "x", residentName: "Ana", phone });
+    expect(r.status).toBe(400);
+    expect((await r.json()).error).toContain("un solo número");
+    expect(db.unit.update).not.toHaveBeenCalled();
+  });
+
+  it("no puede quedar con el nombre de otra unidad; corregir mayúsculas o espacios del propio sí", async () => {
+    db.unit.findFirst.mockResolvedValue({ id: "x", label: "apto  101" });
+    db.unit.findMany.mockResolvedValue([{ label: "Apto 102" }]);
+    expect((await patch({ id: "x", label: "APTO 102" })).status).toBe(409);
+    expect(db.unit.update).not.toHaveBeenCalled();
+    expect((await patch({ id: "x", label: "Apto 101" })).status).toBe(200);
+  });
+});
+
+describe("POST units: volver a subir un listado", () => {
+  it("dice cuántas ya existían y no las duplica", async () => {
+    db.unit.findMany.mockResolvedValue([{ label: "Apto 101", email: null }]);
+    const r = await post({ units: [{ label: "APTO 101", email: "nuevo@x.co" }, { label: "Apto 102" }] });
+    expect(await r.json()).toEqual({ created: 1, skipped: 1 });
+  });
+});

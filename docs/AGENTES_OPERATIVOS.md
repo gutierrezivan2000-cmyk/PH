@@ -27,13 +27,13 @@ Para que un módulo nuevo sea visible a los agentes: llama a `registrarEvento` t
 
 | Herramienta | Qué hace | ¿Pide aprobación? |
 |---|---|---|
-| `consultar_operacion` | Detalle de cartera, morosos, estado de una unidad, presupuesto, PQRS, calendario, reuniones, reglamento (fragmentos relevantes), actividad, memoria, comunicados, asambleas, certificados, bitácora | No (solo lee) |
+| `consultar_operacion` | Detalle de cartera, morosos, estado de una unidad, presupuesto, PQRS (la lista, o una completa por su código), calendario, reuniones, reglamento (los apartes que responden la pregunta, con el mismo buscador del portal), actividad, memoria, comunicados, asambleas, certificados, bitácora | No (solo lee) |
 | `guardar_en_memoria` | Nota/decisión/preferencia que todos los agentes verán | No (queda visible y atribuida al agente) |
 | `proponer_accion` | Propone una acción en la plataforma | **Sí**: la persona ve una tarjeta y la aprueba o rechaza |
 
 Acciones disponibles (`acciones.ts`): `registrar_pago`, `registrar_movimiento_presupuesto`, `responder_pqrs`, `agregar_a_bitacora`.
 Proponer no hace nada; aprobar ejecuta (una sola vez, aunque se pulse dos veces) con las mismas reglas que el módulo, revalida el
-módulo y los datos al ejecutar, y deja un evento con el agente como actor. Tope de 20 acciones sin decidir por cuenta.
+módulo y los datos al ejecutar, y deja un evento con el agente como actor. Tope de 20 acciones sin decidir por cuenta (cuentan las de los últimos 3 días).
 
 **Para sumar una acción nueva:** 1) agrégala a `TIPOS_DE_ACCION`, `MODULO_DE_ACCION` y `ETIQUETA_DE_ACCION`, y escribe su validador puro
 en `acciones.ts`; 2) escribe su ejecución en `acciones-ejecutar.ts`; 3) descríbela en `herramientas.ts` (`datos` de `proponer_accion`).

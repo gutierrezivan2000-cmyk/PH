@@ -3,7 +3,7 @@
 import { FileSignature, FileText, Files, Presentation, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Header } from "@/components/dashboard/Header";
-import { pedirJSON, URL_CALENDARIO, URL_GENERACIONES } from "@/components/dashboard/datosIndice";
+import { pedirJSON, URL_CALENDARIO } from "@/components/dashboard/datosIndice";
 import {
   AccionesFila,
   Boton,
@@ -22,13 +22,13 @@ import {
   Selector,
   SinResultados,
   Tabla,
-  TipoArchivo,
   Vacio,
   nombreCorto,
   type ColumnaTabla,
   type ItemMenu,
   type Tono,
   type TipoEstado,
+  avisar,
 } from "@/components/kit";
 
 interface Generation {
@@ -132,6 +132,7 @@ function diasHasta(fecha: string, hoy: Date) {
 }
 
 const CSS = `
+  .hist-mas { display: flex; justify-content: center; margin: 20px 0 0; }
   .hist-filtros { display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px 16px; margin: 0 0 22px; }
   .hist-filtros > .k-seg { flex: none; }
   .hist-filtros > .k-select { flex: 0 0 220px; }
@@ -139,14 +140,12 @@ const CSS = `
   .hist-filtros > .k-campo { flex: 1 1 240px; }
   .hist-fecha { font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--ink-2); }
   .hist-doc { display: grid; gap: 7px; min-width: 0; padding: 12px 0; }
-  .hist-doc .tipos { display: flex; flex-wrap: wrap; gap: 6px; }
-  .hist-doc .t { font-size: 16px; font-weight: 800; line-height: 1.25; color: var(--ink); overflow-wrap: anywhere; }
+  .hist-doc .t { font-size: 16px; font-weight: 650; line-height: 1.25; color: var(--ink); overflow-wrap: anywhere; }
   .hist-prop { font-size: 15px; font-weight: 500; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
   .hist-per { font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--ink-2); }
   .hist-per .rot { display: none; }
   .hist-grupo { display: flex; align-items: baseline; gap: 10px; }
   .hist-grupo small { display: inline-grid; place-items: center; min-width: 28px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 13.5px; font-weight: 800; color: var(--ink); background: var(--surface-3); }
-  .hist-nota { margin: 10px 0 0; font-size: 14px; color: var(--ink-3); }
   /* 861–1180 px: la acción de fila baja bajo el documento para que las columnas respiren (SPEC §e.1). */
   @media (min-width: 861px) and (max-width: 1180px) {
     .hist-tabla { grid-template-columns: 96px minmax(0, 3fr) minmax(0, 2fr) minmax(0, 1.2fr) minmax(max-content, 1.3fr) !important; }
@@ -163,34 +162,63 @@ const CSS = `
   }
 `;
 
+type PaginaDeHistorial = {
+  items: Generation[];
+  siguiente: string | null;
+  conteos: Record<FiltroTipo, number>;
+  /** Cuánto tiene la cuenta, cuánto la copropiedad elegida y cuánto se generó este año (solo llegan con la primera página). */
+  enCuenta: number;
+  enAlcance: number;
+  delAnio: number;
+};
+
 export default function HistorialPage() {
-  const [generations, setGenerations] = useState<Generation[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [errorCarga, setErrorCarga] = useState(false);
-  const [intento, setIntento] = useState(0);
   const [typeFilter, setTypeFilter] = useState<FiltroTipo>("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [consulta, setConsulta] = useState("");
-  // Alcance de la cornisa: filtra en el cliente lo ya cargado (SPEC §f.1).
   const [alcance, setAlcance] = useState("todas");
   const [calendario, setCalendario] = useState<{ items: ItemCalendario[]; propiedades: PropiedadCalendario[] } | null>(null);
 
-  // El mismo GET de siempre, por la caché de 2 s que comparte el índice (datosIndice).
+  // Los filtros se aplican en el servidor: así se llega a cualquier documento, por viejo que sea. `datos.de` dice de qué filtros es lo que
+  // hay en pantalla; mientras llega lo nuevo se sigue viendo lo anterior, atenuado.
+  const [datos, setDatos] = useState<(PaginaDeHistorial & { de: string }) | null>(null);
+  const [fallo, setFallo] = useState<string | null>(null);
+  const [intento, setIntento] = useState(0);
+  const [cargandoMas, setCargandoMas] = useState(false);
+  const filtros = new URLSearchParams({ vista: "historial" });
+  if (typeFilter !== "all") filtros.set("tipo", typeFilter);
+  if (statusFilter !== "all") filtros.set("estado", statusFilter);
+  if (alcance !== "todas") filtros.set("propiedad", alcance);
+  if (consulta.trim()) filtros.set("q", consulta.trim());
+  const pedido = filtros.toString();
+
   useEffect(() => {
-    let vivo = true;
-    pedirJSON<unknown>(URL_GENERACIONES, { fresco: intento > 0 })
-      .then((data) => {
-        if (!vivo) return;
-        if (Array.isArray(data)) setGenerations(data as Generation[]);
-        else setErrorCarga(true);
-      })
-      .finally(() => {
-        if (vivo) setLoading(false);
-      });
-    return () => {
-      vivo = false;
-    };
-  }, [intento]);
+    const corte = new AbortController();
+    // Una pausa corta para no pedir con cada letra.
+    const reloj = window.setTimeout(() => {
+      fetch(`/api/generations?${pedido}`, { signal: corte.signal })
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+        .then((d: PaginaDeHistorial) => { setDatos({ ...d, de: pedido }); setFallo(null); })
+        .catch(() => { if (!corte.signal.aborted) setFallo(pedido); });
+    }, 220);
+    return () => { window.clearTimeout(reloj); corte.abort(); };
+  }, [pedido, intento]);
+
+  const cargarMas = async () => {
+    if (!datos?.siguiente || cargandoMas) return;
+    setCargandoMas(true);
+    const res = await fetch(`/api/generations?${datos.de}&cursor=${encodeURIComponent(datos.siguiente)}`).catch(() => null);
+    const mas = res?.ok ? ((await res.json()) as PaginaDeHistorial) : null;
+    setCargandoMas(false);
+    if (!mas) { avisar({ tipo: "error", titulo: "No pudimos cargar más documentos.", texto: "Revisa tu conexión e inténtalo de nuevo." }); return; }
+    // Si mientras tanto cambiaron los filtros, esta página ya no va con lo que se ve.
+    setDatos((a) => (a && a.de === datos.de ? { ...a, items: [...a.items, ...mas.items], siguiente: mas.siguiente } : a));
+  };
+
+  const generations = datos?.items ?? [];
+  const errorCarga = fallo === pedido;
+  const loading = !datos && !errorCarga;
+  const actualizando = Boolean(datos) && datos?.de !== pedido && !errorCarga;
 
   // Copropiedades y vencidas de la cornisa: /api/calendar, que el armazón ya pide
   // en cada ruta (misma caché: no es un pedido nuevo). Si falla, no hay cornisa.
@@ -209,8 +237,7 @@ export default function HistorialPage() {
   }, []);
 
   const reintentar = () => {
-    setErrorCarga(false);
-    setLoading(true);
+    setFallo(null);
     setIntento((n) => n + 1);
   };
 
@@ -229,39 +256,11 @@ export default function HistorialPage() {
     ).length,
   }));
   const elegida = propiedades.find((p) => p.id === alcance) ?? null;
-  // La API de generaciones solo trae el nombre de la copropiedad (y el id en demo).
-  const enAlcance = (g: Generation) =>
-    !elegida || g.property?.id === elegida.id || (!g.property?.id && g.property?.name === elegida.name);
 
   /* ── filtros ───────────────────────────────────────────────────────── */
-  const q = consulta.trim().toLowerCase();
-  const pasaTipo = (g: Generation, t: FiltroTipo) => {
-    // Generations are stored as type "custom" and can contain several docs, so
-    // filter by which documents the generation actually produced, not by type.
-    const out = g.outputFiles ?? {};
-    if (t === "informe") return !!out.informeHtml;
-    if (t === "acta") return !!out.actaHtml;
-    if (t === "presentacion") return !!out.presentacionPptx;
-    return true;
-  };
-  const pasaEstado = (g: Generation) => statusFilter === "all" || g.status === statusFilter;
-  const pasaConsulta = (g: Generation) =>
-    !q ||
-    [g.property?.name ?? "", tituloDe(g), periodoDe(g), STATUS_CONFIG[g.status]?.label ?? g.status]
-      .join(" ")
-      .toLowerCase()
-      .includes(q);
-
-  const delAlcance = generations.filter(enAlcance);
-  const baseTipo = delAlcance.filter((g) => pasaEstado(g) && pasaConsulta(g));
-  const filtered = baseTipo.filter((g) => pasaTipo(g, typeFilter));
-
+  const q = consulta.trim();
+  const filtered = generations;
   const anio = new Date().getFullYear();
-  // Mismo conteo que Inicio: generaciones completadas este año (la API devuelve como mucho 100).
-  const delAnio = generations.filter((g) => g.status === "completed" && new Date(g.createdAt).getFullYear() === anio);
-  const tope = generations.length >= 100;
-  // Con una copropiedad elegida en la cornisa, el subtítulo cuenta solo las suyas (mismo criterio).
-  const delAnioAlcance = delAnio.filter(enAlcance);
 
   const hayFiltros = typeFilter !== "all" || statusFilter !== "all" || q !== "";
   const quitarFiltros = () => {
@@ -288,16 +287,8 @@ export default function HistorialPage() {
       titulo: "Documento",
       ancho: "minmax(0, 3fr)",
       celda: (g) => {
-        const docs = documentos(g);
         return (
           <span className="hist-doc">
-            {docs.length > 0 && (
-              <span className="tipos">
-                {docs.map((d) => (
-                  <TipoArchivo key={d.sigla}>{d.sigla}</TipoArchivo>
-                ))}
-              </span>
-            )}
             <span className="t">{tituloDe(g)}</span>
           </span>
         );
@@ -363,7 +354,7 @@ export default function HistorialPage() {
   const nombreAlcance = elegida ? nombreCorto(elegida.name) : null;
 
   const vacio =
-    generations.length === 0 ? (
+    !datos?.enCuenta ? (
       <Vacio
         titulo="Aún no has generado documentos."
         texto="Tus informes de gestión, actas y presentaciones aparecerán aquí en cuanto generes el primero."
@@ -373,7 +364,7 @@ export default function HistorialPage() {
           </Boton>
         }
       />
-    ) : delAlcance.length === 0 && elegida ? (
+    ) : datos.enAlcance === 0 && elegida ? (
       <Vacio
         titulo={`${elegida.name} aún no tiene documentos generados.`}
         texto="Genera su informe de gestión o su acta y aparecerán en este historial."
@@ -402,7 +393,7 @@ export default function HistorialPage() {
         }
         titulo={
           q
-            ? `No encontramos «${consulta.trim()}»${nombreAlcance ? ` en ${nombreAlcance}` : " en tu historial"}.`
+            ? `No encontramos «${consulta.trim()}»${nombreAlcance ? ` en ${nombreAlcance}` : " en tus documentos"}.`
             : `Ningún documento coincide con estos filtros${nombreAlcance ? ` en ${nombreAlcance}` : ""}.`
         }
         texto={
@@ -432,26 +423,26 @@ export default function HistorialPage() {
     );
 
   const subtitulo =
-    loading || errorCarga || generations.length === 0
+    !datos?.delAnio
       ? "Todos los documentos que has generado"
-      : `${delAnioAlcance.length}${tope ? "+" : ""} ${delAnioAlcance.length === 1 ? "documento generado" : "documentos generados"} en ${anio}${elegida ? ` · ${nombreCorto(elegida.name)}` : ""}`;
+      : `${datos.delAnio} ${datos.delAnio === 1 ? "documento generado" : "documentos generados"} en ${anio}${elegida ? ` · ${nombreCorto(elegida.name)}` : ""}`;
 
   return (
     <div>
       <style href="k-historial-local" precedence="default">
         {CSS}
       </style>
-      <Header title="Historial" />
+      <Header title="Documentos" />
       {cornisa.length > 0 && <Cornisa copropiedades={cornisa} valor={elegida ? alcance : "todas"} alCambiar={setAlcance} />}
       <Pagina>
         <Pieza>
-          <CabeceraPieza titulo="Historial" subtitulo={subtitulo} />
+          <CabeceraPieza titulo="Documentos" subtitulo={subtitulo} />
 
           {loading ? (
-            <Esqueleto variante="tabla" filas={6} etiquetaAccesible="Cargando el historial…" />
+            <Esqueleto variante="tabla" filas={6} etiquetaAccesible="Cargando tus documentos…" />
           ) : errorCarga ? (
             <ErrorCarga
-              titulo="No pudimos cargar el historial."
+              titulo="No pudimos cargar tus documentos."
               texto="Revisa tu conexión e inténtalo de nuevo."
               acciones={
                 <Boton variante="secundario" onClick={reintentar}>
@@ -461,7 +452,7 @@ export default function HistorialPage() {
             />
           ) : (
             <>
-              {delAlcance.length > 0 && (
+              {(datos?.enAlcance ?? 0) > 0 && (
                 <div className="hist-filtros">
                   <Segmentos
                     etiquetaAccesible="Filtrar por documento"
@@ -472,7 +463,7 @@ export default function HistorialPage() {
                       etiqueta: f.etiqueta,
                       icono: f.icono,
                       tono: f.tono,
-                      conteo: baseTipo.filter((g) => pasaTipo(g, f.id)).length,
+                      conteo: datos?.conteos[f.id] ?? 0,
                     }))}
                   />
                   <Selector
@@ -495,6 +486,7 @@ export default function HistorialPage() {
                 </div>
               )}
 
+              <div aria-busy={actualizando || undefined} style={{ opacity: actualizando ? 0.55 : 1, transition: "opacity .15s" }}>
               <Tabla
                 className="hist-tabla"
                 etiquetaAccesible={nombreAlcance ? `Documentos generados de ${elegida?.name}` : "Documentos generados"}
@@ -520,17 +512,16 @@ export default function HistorialPage() {
                 }}
                 vacio={vacio}
               />
+              </div>
 
               {filtered.length > 0 && (
                 <PieTabla
-                  texto={
-                    hayFiltros || elegida
-                      ? `Mostrando ${filtered.length} de ${generations.length} ${generations.length === 1 ? "generación" : "generaciones"}`
-                      : `${filtered.length} ${filtered.length === 1 ? "generación" : "generaciones"}, de la más reciente a la más antigua`
-                  }
+                  texto={`${filtered.length} de ${datos?.conteos[typeFilter] ?? filtered.length} ${datos?.conteos[typeFilter] === 1 ? "generación" : "generaciones"}, de la más reciente a la más antigua`}
                 />
               )}
-              {tope && <p className="hist-nota">Se muestran las 100 generaciones más recientes.</p>}
+              {datos?.siguiente && (
+                <p className="hist-mas"><Boton variante="secundario" onClick={() => void cargarMas()} cargando={cargandoMas} textoCargando="Cargando…">Ver más antiguos</Boton></p>
+              )}
             </>
           )}
         </Pieza>

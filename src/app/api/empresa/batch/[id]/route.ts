@@ -2,6 +2,7 @@ export const runtime = "nodejs";
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireElite } from "@/lib/elite-auth";
+import { rechazoSinVigencia } from "@/lib/elite-vigencia";
 import { db } from "@/lib/db";
 import { cupoMensualRestante, inicioDeMesBogota, topeMensualElite } from "@/lib/generation/cupo-lote";
 
@@ -77,6 +78,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       { status: 403 }
     );
   }
+  const rechazo = rechazoSinVigencia(elite);
+  if (rechazo) return rechazo;
 
   const { id } = await params;
   const batch = await db.generationBatch.findUnique({ where: { id } });

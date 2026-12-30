@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DOC_KIND_LABELS, docTypesFromSelection, type DocKind } from "@/lib/generation/doc-kind";
+import { avisoDeLote, type AvisoDeLote } from "@/lib/generation/aviso-lote";
 import { avisoDeReintento, type AvisoDeReintento } from "@/lib/generation/reintento-lote";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { pedirDatos, type Fallo } from "@/components/dashboard/carga";
+import { useDatos } from "@/components/dashboard/useDatos";
+import { VER_PLANES } from "@/lib/limite-de-plan";
 import {
   AccionesFila,
   Aviso,
@@ -39,11 +44,30 @@ type PreviewRow = {
 };
 
 type Progress = {
+  month: number; year: number;
   total: number; completed: number; failed: number; pending: number; processing: number; done: boolean;
   items: { generationId: string; propertyName: string; status: string; errorMessage: string | null }[];
 };
 
-export function BatchGenerator() {
+/** El lote abierto va en la dirección: al recargar o volver con «Atrás» se sigue viendo su avance y se pueden reintentar las fallidas. */
+const PARAMETRO_LOTE = "lote";
+function ponerEnLaDireccion(id: string | null) {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set(PARAMETRO_LOTE, id);
+  else url.searchParams.delete(PARAMETRO_LOTE);
+  window.history.replaceState(null, "", url);
+}
+
+export type LoteEnCurso = { id: string; month: number; year: number };
+
+export function BatchGenerator({ loteInicial = null, enCurso = null, sinVigencia }: {
+  /** El de la dirección (`?lote=`). */
+  loteInicial?: string | null;
+  /** El último lote que todavía se está procesando, para volver a él aunque se haya entrado por el menú. */
+  enCurso?: LoteEnCurso | null;
+  /** El plan venció: se puede consultar, no lanzar. Trae el motivo. */
+  sinVigencia?: string;
+}) {
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
@@ -53,39 +77,28 @@ export function BatchGenerator() {
   // distintos, así que mezclarlos en el mismo lote ensuciaba ambos resultados.
   const [docKind, setDocKind] = useState<DocKind>("informe");
   const [includePptx, setIncludePptx] = useState(false);
-  const [rows, setRows] = useState<PreviewRow[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [regenerate, setRegenerate] = useState(false);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
   const [launching, setLaunching] = useState(false);
-  const [error, setError] = useState("");
+  const [aviso, setAviso] = useState<AvisoDeLote | null>(null);
 
-  const [batchId, setBatchId] = useState<string | null>(null);
+  const [batchId, setBatchId] = useState<string | null>(loteInicial);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [falloDelLote, setFalloDelLote] = useState<Fallo | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [avisoReintento, setAvisoReintento] = useState<AvisoDeReintento | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [pendiente, setPendiente] = useState<LoteEnCurso | null>(enCurso);
 
-  // Load the readiness preview whenever the period changes.
-  useEffect(() => {
-    if (batchId) return;
-    let active = true;
-    setLoading(true);
-    setError("");
-    fetch(`/api/empresa/batch?month=${month}&year=${year}&docKind=${docKind}`)
-      .then((r) => (r.ok ? r.json() : { properties: [] }))
-      .then((d) => {
-        if (!active) return;
-        const list: PreviewRow[] = Array.isArray(d.properties) ? d.properties : [];
-        setRows(list);
-        // Default-select ready properties that aren't already generated.
-        setSelected(new Set(list.filter((p) => p.ready && !p.alreadyGenerated).map((p) => p.propertyId)));
-      })
-      .catch(() => setError("No se pudo cargar la lista de propiedades."))
-      .finally(() => active && setLoading(false));
-    return () => { active = false; };
-  }, [month, year, docKind, batchId]);
+  // Qué copropiedades están listas para el periodo y el documento elegidos.
+  const consulta = `/api/empresa/batch?month=${month}&year=${year}&docKind=${docKind}`;
+  const vista = useDatos<{ properties?: PreviewRow[] }>(batchId ? null : consulta);
+  const rows = useMemo(() => (Array.isArray(vista.datos?.properties) ? vista.datos.properties : []), [vista.datos]);
+  // Por defecto van las que tienen datos y aún no tienen ese documento; lo que se marca a mano vale solo para ese periodo.
+  const [aMano, setAMano] = useState<{ consulta: string; ids: Set<string> } | null>(null);
+  const porDefecto = useMemo(() => new Set(rows.filter((p) => p.ready && !p.alreadyGenerated).map((p) => p.propertyId)), [rows]);
+  const selected = aMano?.consulta === consulta ? aMano.ids : porDefecto;
+  const setSelected = (ids: Set<string>) => setAMano({ consulta, ids });
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -97,49 +110,71 @@ export function BatchGenerator() {
   const selectableIds = rows.filter((r) => r.ready).map((r) => r.propertyId);
 
   const toggle = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setSelected(next);
   };
   const selectAllReady = () => setSelected(new Set(selectableIds));
   const clearAll = () => setSelected(new Set());
 
+  const abrirLote = (id: string) => {
+    setProgress(null);
+    setFalloDelLote(null);
+    setAvisoReintento(null);
+    setBatchId(id);
+    ponerEnLaDireccion(id);
+  };
+  const nuevoLote = () => {
+    // Se deja en marcha y se podrá volver a él; uno que ya terminó no se ofrece más.
+    if (batchId && progress) setPendiente(progress.done ? null : { id: batchId, month: progress.month, year: progress.year });
+    setBatchId(null);
+    setProgress(null);
+    setFalloDelLote(null);
+    setAvisoReintento(null);
+    setAviso(null);
+    setAMano(null);
+    ponerEnLaDireccion(null);
+  };
+
   const launch = async () => {
-    setError("");
-    const docs = docTypesFromSelection({ kind: docKind, includePptx });
-    if (selected.size === 0) { setError("Selecciona al menos una propiedad lista."); return; }
+    setAviso(null);
+    if (selected.size === 0) return;
     setLaunching(true);
-    try {
-      const res = await fetch("/api/empresa/batch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ month, year, docTypes: docs, propertyIds: [...selected], regenerate }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setError(data.error || "No se pudo iniciar el lote."); return; }
-      setBatchId(data.batchId);
-    } catch {
-      setError("Error de conexión al iniciar el lote.");
-    } finally {
-      setLaunching(false);
+    const r = await pedirDatos<{ batchId: string }>("/api/empresa/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ month, year, docTypes: docTypesFromSelection({ kind: docKind, includePptx }), propertyIds: [...selected], regenerate }),
+    });
+    setLaunching(false);
+    if (!r.ok) {
+      // El texto del servidor, con los motivos; sin respuesta suya (se cayó la red), lo que se sabe.
+      const estado = r.fallo.salida === "planes" ? 403 : 500;
+      setAviso(avisoDeLote(false, estado, { ...r.datos, error: r.fallo.texto }));
+      return;
     }
+    // Salió, pero puede que no con todas: se dice cuáles quedaron por fuera y por qué.
+    setAviso(avisoDeLote(true, 200, r.datos));
+    abrirLote(r.datos.batchId);
   };
 
   // Poll progress once a batch is running.
   const poll = useCallback(async (id: string) => {
-    try {
-      const r = await fetch(`/api/empresa/batch/${id}`);
-      if (r.ok) setProgress(await r.json());
-    } catch { /* ignore */ }
+    const r = await pedirDatos<Progress>(`/api/empresa/batch/${id}`);
+    if (r.ok) {
+      setProgress(r.datos);
+      setFalloDelLote(null);
+    } else setFalloDelLote(r.fallo);
   }, []);
 
   useEffect(() => {
     if (!batchId) return;
-    poll(batchId);
-    pollRef.current = setInterval(() => poll(batchId), 4000);
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    // La primera consulta también sale del temporizador: así el efecto no cambia estado al montarse.
+    const primera = setTimeout(() => void poll(batchId), 0);
+    pollRef.current = setInterval(() => void poll(batchId), 4000);
+    return () => {
+      clearTimeout(primera);
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
   }, [batchId, poll]);
 
   useEffect(() => {
@@ -169,6 +204,20 @@ export function BatchGenerator() {
   };
 
   // ── Progress view ──────────────────────────────────────────────────────────
+  if (batchId && !progress) {
+    return (
+      <div className="emp-lote">
+        {falloDelLote ? (
+          <FalloDeCarga fallo={falloDelLote} titulo="No pudimos abrir ese lote." alReintentar={() => { setFalloDelLote(null); void poll(batchId); }} />
+        ) : (
+          <Esqueleto variante="bloque" etiquetaAccesible="Cargando el avance del lote…" />
+        )}
+        <div style={{ marginTop: 20 }}>
+          <Boton variante="secundario" flecha="vuelve" onClick={nuevoLote}>Preparar otro lote</Boton>
+        </div>
+      </div>
+    );
+  }
   if (batchId && progress) {
     const pct = progress.total ? Math.round(((progress.completed + progress.failed) / progress.total) * 100) : 0;
     const enCola = progress.pending + progress.processing;
@@ -186,6 +235,7 @@ export function BatchGenerator() {
       <div className="emp-lote">
         <style href="k-empresa-lote" precedence="default">{CSS_LOTE}</style>
         <div className="emp-prog">
+          {aviso && <Aviso enLinea tipo={aviso.tipo} titulo={aviso.titulo} texto={aviso.texto} alCerrar={() => setAviso(null)} className="emp-lote-err" />}
           {avisoReintento && (
             <Aviso
               enLinea
@@ -197,7 +247,7 @@ export function BatchGenerator() {
             />
           )}
           <ProgresoGeneracion
-            titulo={`Lote de ${MONTHS[month - 1].toLowerCase()} ${year}`}
+            titulo={`Lote de ${MONTHS[progress.month - 1].toLowerCase()} ${progress.year}`}
             subtitulo={
               `${progress.completed} de ${progress.total} listas` +
               ` · ${enCola} en cola` +
@@ -213,7 +263,7 @@ export function BatchGenerator() {
                     Reintentar fallidas
                   </Boton>
                 )}
-                <Boton variante="secundario" onClick={() => { setBatchId(null); setProgress(null); setAvisoReintento(null); }}>
+                <Boton variante="secundario" onClick={nuevoLote}>
                   Nuevo lote
                 </Boton>
                 <Boton href="/empresa/propiedades" flecha="avanza">Ver propiedades</Boton>
@@ -230,7 +280,12 @@ export function BatchGenerator() {
   return (
     <div className="emp-lote">
       <style href="k-empresa-lote" precedence="default">{CSS_LOTE}</style>
-      {error && <Aviso enLinea tipo="error" titulo={error} className="emp-lote-err" />}
+      {sinVigencia && <Aviso enLinea rol={null} tipo="aviso" titulo={sinVigencia} texto="Mientras tanto puedes consultar tu portafolio y los documentos que ya generaste." accion={{ ...VER_PLANES }} className="emp-lote-err" />}
+      {pendiente && (
+        <Aviso enLinea tipo="info" titulo={`Tu lote de ${MONTHS[pendiente.month - 1].toLowerCase()} ${pendiente.year} sigue en proceso.`}
+          accion={{ etiqueta: "Ver avance", alElegir: () => abrirLote(pendiente.id) }} className="emp-lote-err" />
+      )}
+      {aviso && <Aviso enLinea tipo={aviso.tipo} titulo={aviso.titulo} texto={aviso.texto} accion={aviso.verPlanes ? { ...VER_PLANES } : undefined} className="emp-lote-err" />}
 
       {/* Periodo + documento */}
       <div className="emp-conf">
@@ -298,9 +353,10 @@ export function BatchGenerator() {
           </div>
         </div>
 
-        {loading ? (
+        {vista.fallo && <FalloDeCarga nivel={3} enLinea={Boolean(vista.datos)} fallo={vista.fallo} titulo="No pudimos cargar tus copropiedades." alReintentar={vista.reintentar} />}
+        {vista.cargando ? (
           <Esqueleto variante="tabla" filas={4} etiquetaAccesible="Cargando las propiedades…" />
-        ) : (
+        ) : vista.datos && (
           <Tabla<PreviewRow>
             etiquetaAccesible={`Propiedades para el lote de ${MONTHS[month - 1].toLowerCase()} ${year}`}
             filas={filtered}
@@ -398,7 +454,7 @@ export function BatchGenerator() {
           tam={56}
           flecha="avanza"
           onClick={launch}
-          disabled={selected.size === 0}
+          disabled={selected.size === 0 || Boolean(sinVigencia)}
           cargando={launching}
           textoCargando="Iniciando el lote…"
           ancho="movil"

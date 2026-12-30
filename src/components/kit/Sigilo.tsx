@@ -1,6 +1,8 @@
 import { AlarmClock, Compass, Coins, MessageCircle, Scale, Send, Wrench, type LucideIcon } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
+import { RETRATOS } from "./agentes";
 import { Estado } from "./Estado";
 import type { Tono } from "./modulos";
 import { unir } from "./util";
@@ -8,9 +10,8 @@ import { unir } from "./util";
 export type AgenteId = "themis" | "chronos" | "metra" | "nomethes" | "hermes" | "logistes";
 
 /**
- * Datos fijos de cada agente: nombre, oficio y su icono + color (siempre los mismos).
+ * Datos fijos de cada agente: nombre, oficio, icono y color. Su cara está en ./agentes.
  * El estado real (activo) lo decide la app.
- * Themis ⚖ violeta · Chronos ⏰ azul · Metra 🪙 verde · Nomethes 🧭 ámbar · Hermes ✈ rosa · Logistes 🔧 verde azulado.
  */
 export const AGENTES: Record<AgenteId, { nombre: string; oficio: string; especialidad: string; femenino: boolean; icono: LucideIcon; tono: Tono }> = {
   themis:   { nombre: "Themis",   oficio: "Asesora legal",        especialidad: "Asesora legal · Ley 675, actas y reglamentos", femenino: true, icono: Scale, tono: "violet" },
@@ -22,20 +23,65 @@ export const AGENTES: Record<AgenteId, { nombre: string; oficio: string; especia
 };
 
 /**
- * Avatar de agente: ficha de color con su icono (60 px por defecto; el CSS de cada contexto
- * lo ajusta). Con `ancho` ≤ 24 se pinta solo el icono coloreado (rótulos y chips).
- * En preparación (`activo={false}`): tono apagado.
+ * La cara de un agente, siempre redonda (60 px por defecto; el CSS de cada contexto la ajusta con `--t`). Es decorativa: el nombre va
+ * siempre escrito al lado. En preparación (`activo={false}`): en gris.
  */
 export function Sigilo({ agente, activo = true, ancho, className }:
   { agente: AgenteId; activo?: boolean; ancho?: number; className?: string }) {
-  const { icono: Icono, tono } = AGENTES[agente];
-  const solo = ancho !== undefined && ancho <= 24;
+  const { entero, cara } = RETRATOS[agente];
+  const foto = (ancho ?? 60) > 72 ? entero : cara;
   return (
-    <span aria-hidden="true" data-h={tono}
-      className={unir("k-sg", solo ? "solo" : "k-tile ico", !activo && "hueco", className)}
+    <span aria-hidden="true" className={unir("k-sg", !activo && "hueco", className)}
       style={ancho !== undefined ? ({ "--t": `${ancho}px` } as CSSProperties) : undefined}>
-      <Icono strokeWidth={solo ? 2.4 : 2.1} focusable="false" aria-hidden="true" />
+      {/* Ya vienen a su medida y pesan 5 KB: pasarlos por el optimizador solo añadiría un viaje. */}
+      <Image src={foto} alt="" unoptimized />
     </span>
+  );
+}
+
+/**
+ * Los seis retratos en una sola banda: el sello de la app. Con `alElegir` son pestañas (la elegida queda encendida); con `enlace`, van al
+ * chat de cada agente; sin ninguno, solo se ven.
+ */
+export function BandaDeEquipo({ elegido, alElegir, enlace, forma, controla, etiqueta = "Tu equipo de agentes" }: {
+  elegido?: AgenteId; alElegir?: (id: AgenteId) => void; enlace?: (id: AgenteId) => string;
+  /** Proporción de cada retrato («4 / 5» por omisión). */
+  forma?: string;
+  /** Id del panel que cambia al elegir. */
+  controla?: string;
+  etiqueta?: string;
+}) {
+  const ids = Object.keys(AGENTES) as AgenteId[];
+  const estilo = forma ? ({ "--forma": forma } as CSSProperties) : undefined;
+  const dentro = (id: AgenteId) => (
+    <>
+      <Image src={RETRATOS[id].entero} alt="" unoptimized />
+      <span><b>{AGENTES[id].nombre}</b><small>{AGENTES[id].oficio}</small></span>
+    </>
+  );
+  if (alElegir) {
+    return (
+      <div role="tablist" aria-label={etiqueta} className="k-banda" style={estilo}
+        onKeyDown={(e) => {
+          const paso = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          if (!paso) return;
+          e.preventDefault();
+          const sig = ids[(ids.indexOf(elegido ?? ids[0]) + paso + ids.length) % ids.length];
+          alElegir(sig);
+          e.currentTarget.querySelector<HTMLElement>(`[data-id="${sig}"]`)?.focus();
+        }}>
+        {ids.map((id) => (
+          <div key={id} role="presentation">
+            <button type="button" role="tab" data-id={id} aria-selected={id === elegido} aria-controls={controla} tabIndex={id === elegido ? 0 : -1} onClick={() => alElegir(id)}>{dentro(id)}</button>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <ul className="k-banda" aria-label={etiqueta} style={estilo}>
+      {ids.map((id) => <li key={id}>{enlace ? <Link href={enlace(id)}>{dentro(id)}</Link> : <div>{dentro(id)}</div>}</li>)}
+    </ul>
   );
 }
 
@@ -110,7 +156,7 @@ export function FranjaPreparacion({ agentes, rotulo = "En preparación", nota, c
       <div className="lbl">{rotulo}{nota && <span>&nbsp;{nota}</span>}</div>
       {agentes.map((id) => (
         <div key={id} data-h={AGENTES[id].tono}>
-          <Sigilo agente={id} activo={false} ancho={20} />
+          <Sigilo agente={id} activo={false} ancho={26} />
           <b>{AGENTES[id].nombre}</b>
           <span className="of">{AGENTES[id].oficio.toLowerCase()}</span>
         </div>
@@ -122,7 +168,7 @@ export function FranjaPreparacion({ agentes, rotulo = "En preparación", nota, c
 /** Rótulo de la IA («Themis sugiere»): texto en el color de la IA con el icono del agente. */
 export function RotuloIA({ agente = "themis", children }: { agente?: AgenteId; children: ReactNode }) {
   return (
-    <p className="k-rotulo-ia"><Sigilo agente={agente} ancho={18} />{children}</p>
+    <p className="k-rotulo-ia"><Sigilo agente={agente} ancho={24} />{children}</p>
   );
 }
 

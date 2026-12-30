@@ -4,7 +4,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import {
   generateAutoItems,
-  monthlyReportItem,
+  informesPorEntregar,
+  traeInforme,
   parseFeatures,
   assemblyItems,
   type BuildingFeatures,
@@ -12,7 +13,8 @@ import {
 } from "@/lib/compliance";
 import { fechaEnBogota } from "@/lib/dias-habiles";
 import { categoryForKind, defaultTitle, assetDescription } from "@/lib/common-assets";
-import { getProperties, getDemoCommonAssets, DEMO_USER } from "@/lib/demo-store";
+import { claveDeCompromiso } from "@/lib/meetings/compromisos";
+import { getProperties, getDemoCommonAssets, getGenerations, DEMO_USER } from "@/lib/demo-store";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -76,7 +78,11 @@ export async function GET() {
       status: string;
       doneAt: Date | null;
     }[] = [];
-    const generatedProps = new Set<string>();
+    // «<copropiedad>:informe-<año>-<mes>» de cada informe de gestión que ya se generó.
+    const informesHechos = new Set<string>();
+    const anotar = (g: { propertyId: string; year: number; month: number; outputFiles: unknown }) => {
+      if (traeInforme(g.outputFiles)) informesHechos.add(`${g.propertyId}:informe-${g.year}-${g.month}`);
+    };
     const assemblyByProp = new Map<string, AssemblyDerivedItem[]>();
 
     if (IS_DEMO) {
@@ -87,6 +93,7 @@ export async function GET() {
         hasProfile: true,
         createdAt: p.createdAt,
       }));
+      for (const g of getGenerations(DEMO_USER.id)) if (g.status === "completed") anotar(g);
     } else {
       const { db } = await import("@/lib/db");
       const { ensureAdminSchema } = await import("@/lib/ensure-admin-schema");
@@ -111,19 +118,18 @@ export async function GET() {
           where: { propertyId: { in: propIds } },
         });
 
-        // Monthly report auto-completion: any completed generation this month (el mes de Bogotá, no el del servidor).
+        // El informe del mes se marca solo al generarlo (el mes de Bogotá, no el del servidor) y se mira también el anterior. Solo cuenta
+        // el informe: antes bastaba cualquier documento, y redactar el acta del consejo daba por hecho el informe de gestión.
         const [anio, mes] = fechaEnBogota(today).split("-").map(Number);
         const gens = await db.generation.findMany({
           where: {
             userId,
-            year: anio,
-            month: mes,
             status: "completed",
+            OR: [{ year: anio, month: mes }, mes === 1 ? { year: anio - 1, month: 12 } : { year: anio, month: mes - 1 }],
           },
-          select: { propertyId: true },
-          distinct: ["propertyId"],
+          select: { propertyId: true, year: true, month: true, outputFiles: true },
         });
-        for (const g of gens) generatedProps.add(g.propertyId);
+        gens.forEach(anotar);
 
         // Assembly-derived legal deadlines (convocatoria, acta, impugnación).
         const assemblies = await db.assembly.findMany({
@@ -155,12 +161,15 @@ export async function GET() {
     for (const prop of properties) {
       const autoItems = [
         ...generateAutoItems(prop.features, today, prop.createdAt),
-        monthlyReportItem(today),
+        ...informesPorEntregar(today, prop.createdAt),
         ...(assemblyByProp.get(prop.id) || []),
       ];
 
       for (const it of autoItems) {
         const rec = recordMap.get(`${prop.id}:${it.key}`);
+        const informeHecho = it.category === "informe" && informesHechos.has(`${prop.id}:${it.key}`);
+        // El informe del mes pasado solo interesa mientras falte (o si se marcó a mano, para poder deshacerlo).
+        if (informeHecho && !rec && it.dueDate < fechaEnBogota(today)) continue;
         let status: CalendarItemDto["status"] = "pending";
         let doneAt: string | null = null;
         if (rec?.status === "done") {
@@ -168,7 +177,7 @@ export async function GET() {
           doneAt = rec.doneAt?.toISOString() ?? null;
         } else if (rec?.status === "dismissed") {
           status = "dismissed";
-        } else if (it.category === "informe" && generatedProps.has(prop.id)) {
+        } else if (informeHecho) {
           status = "done";
         } else if ((it as AssemblyDerivedItem).autoDone) {
           status = "done";
@@ -258,11 +267,13 @@ export async function POST(req: NextRequest) {
   const { userId } = r;
 
   const body = await req.json().catch(() => ({}));
-  const { propertyId, title, description, dueDate } = body as {
+  const { propertyId, title, description, dueDate, compromiso } = body as {
     propertyId?: string;
     title?: string;
     description?: string;
     dueDate?: string;
+    /** El recordatorio nace de un compromiso de una reunión: así se sabe cuáles ya se llevaron y no se repiten. */
+    compromiso?: { meetingId?: unknown; texto?: unknown };
   };
 
   if (!propertyId || !title?.trim() || !dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
@@ -287,7 +298,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Propiedad no encontrada" }, { status: 404 });
     }
 
-    const itemKey = `custom-${crypto.randomUUID()}`;
+    let itemKey = `custom-${crypto.randomUUID()}`;
+    if (compromiso && typeof compromiso.meetingId === "string" && typeof compromiso.texto === "string") {
+      const reunion = await db.meeting.findFirst({ where: { id: compromiso.meetingId, userId, propertyId }, select: { id: true } });
+      if (!reunion) return NextResponse.json({ error: "Reunión no encontrada" }, { status: 404 });
+      itemKey = claveDeCompromiso(reunion.id, compromiso.texto);
+      const ya = await db.complianceRecord.findUnique({ where: { propertyId_itemKey: { propertyId, itemKey } }, select: { id: true } });
+      if (ya) return NextResponse.json({ error: "Ese compromiso ya está en la Bitácora.", code: "ya_existe" }, { status: 409 });
+    }
     const rec = await db.complianceRecord.create({
       data: {
         userId,
@@ -302,6 +320,10 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, id: rec.id }, { status: 201 });
   } catch (error) {
+    // Dos toques seguidos: la clave única de la base deja pasar solo el primero.
+    if ((error as { code?: string } | null)?.code === "P2002") {
+      return NextResponse.json({ error: "Ese compromiso ya está en la Bitácora.", code: "ya_existe" }, { status: 409 });
+    }
     console.error("[CALENDAR POST]", error);
     return NextResponse.json({ error: "Error al crear el recordatorio" }, { status: 500 });
   }

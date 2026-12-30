@@ -78,7 +78,7 @@ export function Pedir({ sugerencias = [] }: { sugerencias?: { titulo: string; pe
         />
         <div className="pedir-pie">
           <span className="pedir-quien">
-            <Sigilo agente={agente as AgenteId} ancho={20} />
+            <Sigilo agente={agente as AgenteId} ancho={28} />
             <span><b>{datos.nombre}</b> · {datos.oficio}</span>
             <select aria-label="Quién responde" value={agente} onChange={(e) => setFijado(e.target.value as AgentId)}>
               {AGENT_IDS.map((a) => (

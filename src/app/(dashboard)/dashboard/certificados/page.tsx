@@ -1,11 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Ban, BadgeCheck, Check, CircleCheck, Clock, Home, Link2, Printer, X, type LucideIcon } from "lucide-react";
 import { estaVencido, hoyEnBogota, vigenciaPorDefecto } from "@/lib/certificados";
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
 import { useModulos } from "@/components/dashboard/useModulos";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { accionDe, falloDe } from "@/components/dashboard/carga";
+import { useCopropiedades } from "@/components/dashboard/useCopropiedades";
+import { useDatos } from "@/components/dashboard/useDatos";
 import {
   Aviso,
   Boton,
@@ -28,13 +32,9 @@ import {
   Selector,
   Vacio,
   unir,
+  type AccionAviso,
   type Tono,
 } from "@/components/kit";
-
-interface Property {
-  id: string;
-  name: string;
-}
 
 interface Unit {
   id: string;
@@ -93,14 +93,14 @@ const CSS_CERTIFICADOS = `
 `;
 
 function CertificadosPage() {
-  const [properties, setProperties] = useState<Property[]>([]);
-  const [propertyId, setPropertyId] = useState("");
-  const [units, setUnits] = useState<Unit[]>([]);
-  const [certs, setCerts] = useState<Certificate[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { propiedades: properties, cargando: loading, fallo: falloPropiedades, propiedadId: propertyId, elegir, reintentar } = useCopropiedades();
+  const expedidos = useDatos<{ certificates?: Certificate[] }>(propertyId ? `/api/certificates?propertyId=${propertyId}` : null);
+  const directorio = useDatos<Unit[]>(propertyId ? `/api/properties/${propertyId}/units` : null);
+  const certs = expedidos.datos?.certificates ?? [];
+  const units = Array.isArray(directorio.datos) ? directorio.datos : [];
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const [actionError, setActionError] = useState("");
+  const [actionError, setActionError] = useState<{ texto: string; accion?: AccionAviso } | null>(null);
   const [issuedId, setIssuedId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   // Certificado que se va a revocar (confirmación en un <Modal>, antes window.confirm).
@@ -124,59 +124,25 @@ function CertificadosPage() {
   // Revocar es definitivo y pide un motivo.
   const [motivoRevocacion, setMotivoRevocacion] = useState("");
   const [formError, setFormError] = useState("");
+  const [formAccion, setFormAccion] = useState<AccionAviso | undefined>();
 
-  const loadCerts = useCallback(async (pid: string) => {
-    try {
-      const res = await fetch(`/api/certificates${pid ? `?propertyId=${pid}` : ""}`);
-      const data = await res.json();
-      if (res.ok) setCerts(data.certificates || []);
-    } catch {
-      // keep
-    }
-  }, []);
-
-  const loadUnits = useCallback(async (pid: string) => {
-    if (!pid) return;
-    try {
-      const res = await fetch(`/api/properties/${pid}/units`);
-      const data = await res.json();
-      setUnits(Array.isArray(data) ? data : []);
-    } catch {
-      setUnits([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetch("/api/properties")
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
-          setPropertyId(data[0].id);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (propertyId) {
-      // Reset per-property form state so a stale unit from the previous
-      // property can never leak into a certificate for the new one.
-      setUnitId("");
-      setUnitLabel("");
-      setSinCartera(false);
-      setConfirmaAlDia(false);
-      setIssuedId(null);
-      setNotice("");
-      loadCerts(propertyId);
-      loadUnits(propertyId);
-    }
-  }, [propertyId, loadCerts, loadUnits]);
+  function elegirPropiedad(id: string) {
+    elegir(id);
+    // Reset per-property form state so a stale unit from the previous
+    // property can never leak into a certificate for the new one.
+    setUnitId("");
+    setUnitLabel("");
+    setSinCartera(false);
+    setConfirmaAlDia(false);
+    setIssuedId(null);
+    setNotice("");
+    setActionError(null);
+  }
 
   async function createCert(e: React.FormEvent) {
     e.preventDefault();
     setFormError("");
+    setFormAccion(undefined);
     setNotice("");
     setIssuedId(null);
     if (!recipientName.trim() || (!unitId && !unitLabel.trim())) {
@@ -207,6 +173,7 @@ function CertificadosPage() {
       if (!res.ok) {
         if (data.code === "falta_confirmacion" && unitId) setSinCartera(true);
         setFormError(data.error || "No se pudo expedir el certificado.");
+        setFormAccion(accionDe(falloDe(res.status, data)));
         return;
       }
       // Open the print view as close to the click as possible — popup blockers
@@ -230,7 +197,7 @@ function CertificadosPage() {
       } else if (data.id && !opened) {
         setIssuedId(data.id);
       }
-      await loadCerts(propertyId);
+      expedidos.recargar();
     } catch {
       setFormError("Error de red. Intenta de nuevo.");
     } finally {
@@ -241,7 +208,7 @@ function CertificadosPage() {
   // Revocar cambia al instante la página pública de verificación a «REVOCADO»: la
   // dirección destructiva pide confirmación en un <Modal> (porRevocar) antes de llegar aquí.
   async function toggleRevoke(cert: Certificate, motivo: string) {
-    setActionError("");
+    setActionError(null);
     setBusyId(cert.id);
     try {
       const res = await fetch("/api/certificates", {
@@ -254,13 +221,13 @@ function CertificadosPage() {
         }),
       });
       if (res.ok) {
-        await loadCerts(propertyId);
+        expedidos.recargar();
       } else {
         const d = await res.json().catch(() => ({}));
-        setActionError(d.error || "No se pudo revocar el certificado. Intenta de nuevo.");
+        setActionError({ texto: d.error || "No se pudo revocar el certificado. Intenta de nuevo.", accion: accionDe(falloDe(res.status, d)) });
       }
     } catch {
-      setActionError("Error de red. Intenta de nuevo.");
+      setActionError({ texto: "Error de red. Intenta de nuevo." });
     } finally {
       setBusyId(null);
     }
@@ -302,7 +269,9 @@ function CertificadosPage() {
 
           {loading && <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando certificados…" />}
 
-          {!loading && properties.length === 0 && (
+          {falloPropiedades && <FalloDeCarga fallo={falloPropiedades} titulo="No pudimos cargar tus copropiedades." alReintentar={reintentar} />}
+
+          {!loading && !falloPropiedades && properties.length === 0 && (
             <Vacio
               titulo="Crea una propiedad primero para expedir certificados."
               texto="Cada certificado se expide a nombre de una unidad de tu copropiedad."
@@ -316,7 +285,7 @@ function CertificadosPage() {
                 className="ce-pest"
                 etiquetaAccesible="Copropiedad"
                 valor={propertyId}
-                alCambiar={setPropertyId}
+                alCambiar={elegirPropiedad}
                 items={properties.map((p) => ({ id: p.id, etiqueta: p.name }))}
               />
 
@@ -339,6 +308,9 @@ function CertificadosPage() {
                         />
                       ))}
                     </OpcionesFila>
+
+                    {/* Sin el directorio, escribir la unidad a mano sigue sirviendo: el servidor la busca y revisa su cartera. */}
+                    {directorio.fallo && <FalloDeCarga enLinea fallo={directorio.fallo} titulo="No pudimos cargar el directorio de unidades." alReintentar={directorio.reintentar} />}
 
                     <div className="ce-campos">
                       <Campo id="ce-unidad" etiqueta="Unidad">
@@ -447,7 +419,12 @@ function CertificadosPage() {
                       </Campo>
                     </div>
 
-                    {formError && <p className="k-err" role="alert" style={{ margin: "0 0 14px" }}>{formError}</p>}
+                    {formError && !formAccion && <p className="k-err" role="alert" style={{ margin: "0 0 14px" }}>{formError}</p>}
+                    {formError && formAccion && (
+                      <div style={{ marginBottom: 14 }}>
+                        <Aviso enLinea tipo="error" titulo={formError} accion={formAccion} />
+                      </div>
+                    )}
 
                     <Boton type="submit" icono={BadgeCheck} tono="teal" cargando={creating} textoCargando="Expidiendo…">
                       Expedir y abrir para imprimir
@@ -473,12 +450,14 @@ function CertificadosPage() {
               )}
               {actionError && (
                 <div style={{ marginBottom: 16 }}>
-                  <Aviso enLinea tipo="error" titulo={actionError} />
+                  <Aviso enLinea tipo="error" titulo={actionError.texto} accion={actionError.accion} />
                 </div>
               )}
 
               {/* Lista */}
-              {certs.length === 0 ? (
+              {expedidos.cargando && <Esqueleto variante="tabla" filas={3} etiquetaAccesible="Cargando certificados…" />}
+              {expedidos.fallo && <FalloDeCarga enLinea={Boolean(expedidos.datos)} fallo={expedidos.fallo} titulo="No pudimos cargar los certificados." alReintentar={expedidos.reintentar} />}
+              {!expedidos.datos ? null : certs.length === 0 ? (
                 <Vacio
                   titulo="Aún no has expedido certificados en esta propiedad"
                   texto="Cada certificado incluye un código QR público de verificación anti-fraude."

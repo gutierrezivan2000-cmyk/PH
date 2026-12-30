@@ -4,6 +4,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminOr401, logAdminAction } from "@/lib/admin-auth";
 import { db } from "@/lib/db";
 import { LIMITES, cuerpoComoObjeto, textoAcotado } from "@/lib/validar-entrada";
+import { urlBase } from "@/lib/app-url";
+import { sendTicketReplyEmail } from "@/lib/email";
 
 export async function POST(
   req: NextRequest,
@@ -31,7 +33,7 @@ export async function POST(
   const internal = cuerpo.internal === true;
   const content = mensaje.valor;
 
-  const ticket = await db.ticket.findUnique({ where: { id } });
+  const ticket = await db.ticket.findUnique({ where: { id }, include: { user: { select: { email: true } } } });
   if (!ticket) {
     return NextResponse.json({ error: "Ticket no encontrado" }, { status: 404 });
   }
@@ -61,5 +63,16 @@ export async function POST(
     metadata: { internal, contentLength: content.length },
   });
 
-  return NextResponse.json({ message }, { status: 201 });
+  // Se le avisa a quien preguntó: sin correo, la respuesta esperaba al pie de Configuración hasta que la persona pasara por allí. Las
+  // notas internas no avisan. Va después de guardar y un correo que no sale no tumba la respuesta.
+  let avisado = false;
+  if (!internal && ticket.user?.email) {
+    try {
+      avisado = (await sendTicketReplyEmail({ to: ticket.user.email, subject: ticket.subject, url: `${urlBase()}/dashboard/soporte/${id}`, clave: message.id })).sent;
+    } catch (e) {
+      console.error("[admin/tickets] no se pudo avisar por correo", e instanceof Error ? e.message : e);
+    }
+  }
+
+  return NextResponse.json({ message, avisado }, { status: 201 });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert, CircleCheck, Download, ExternalLink, FileSignature, ListChecks, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
+import { CircleAlert, CircleCheck, Download, ExternalLink, FileSignature, ListChecks, PenLine, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import { useMemo } from "react";
 import { Aviso, BarraProgreso, Boton, Esqueleto, Etiqueta, ErrorCarga, MenuMas, Panel, Vacio, type ItemMenu } from "@/components/kit";
 import { TextoConMarcadores } from "@/components/reuniones/VistaDeTexto";
@@ -8,6 +8,7 @@ import type { ActaEnPantalla } from "@/components/reuniones/useActa";
 import { leerActa } from "@/lib/meetings/acta-vista";
 import { requisitosEnOrden, resumenDeRequisitos, sePuedePedirActa, textoDeEtapaDeActa } from "@/lib/meetings/acta-pantalla";
 import { haceCuanto } from "@/lib/meetings/formato";
+import { VER_PLANES } from "@/lib/limite-de-plan";
 
 const CSS = `
 .re-act { display: grid; gap: 18px; }
@@ -37,14 +38,17 @@ const CSS = `
  * audio, lo que hay que verificar antes de firmar y qué requisitos legales cumple. Si falla, lo dice y deja intentarlo de nuevo.
  */
 export function TabActa({
-  acta: estado, estadoDeLaReunion, alIrAlMinuto, alRedactarOtraVez, alAvisar,
+  acta: estado, estadoDeLaReunion, vocesSinNombre, alNombrarVoces, alIrAlMinuto, alRedactarOtraVez, alAvisar,
 }: {
   acta: ActaEnPantalla;
   estadoDeLaReunion: string;
+  /** Voces que todavía no tienen nombre: el acta las citaría como «Voz 1». */
+  vocesSinNombre: number;
+  alNombrarVoces: () => void;
   alIrAlMinuto: (ms: number) => void;
   /** Pide confirmación antes de gastar otra generación del plan. */
   alRedactarOtraVez: () => void;
-  alAvisar: (tipo: "ok" | "error", titulo: string) => void;
+  alAvisar: (tipo: "ok" | "error", titulo: string, porPlan?: boolean) => void;
 }) {
   const { acta, texto } = estado;
   const bloques = useMemo(() => (texto ? leerActa(texto) : []), [texto]);
@@ -52,12 +56,12 @@ export function TabActa({
 
   const pedir = async () => {
     const r = await estado.pedir();
-    if (!r.ok) alAvisar("error", r.mensaje);
+    if (!r.ok) alAvisar("error", r.mensaje, r.porPlan);
     else if (r.yaEnCurso) alAvisar("ok", "El acta ya se está redactando.");
   };
   const reintentar = async () => {
     const r = await estado.reanudar();
-    if (!r.ok) alAvisar("error", r.mensaje);
+    if (!r.ok) alAvisar("error", r.mensaje, r.porPlan);
     else alAvisar("ok", "Retomamos el acta: solo se repite lo que falló.");
   };
 
@@ -98,6 +102,16 @@ export function TabActa({
     return (
       <div className="re-act">
         {estilos}
+        {puedePedir && vocesSinNombre > 0 && (
+          <Aviso
+            enLinea
+            rol={null}
+            tipo="info"
+            titulo={vocesSinNombre === 1 ? "Hay una voz sin nombre." : `Hay ${vocesSinNombre} voces sin nombre.`}
+            texto="Ponles nombre antes de redactar: el acta dice quién propuso y quién se comprometió."
+            accion={{ etiqueta: "Poner nombres", alElegir: alNombrarVoces }}
+          />
+        )}
         <Vacio
           icono={FileSignature}
           tono="violet"
@@ -112,7 +126,7 @@ export function TabActa({
             </>
           }
         />
-        {estado.errorDeAccion && <Aviso enLinea tipo="error" titulo={estado.errorDeAccion} />}
+        {estado.errorDeAccion && <Aviso enLinea tipo="error" titulo={estado.errorDeAccion} accion={estado.errorPorPlan ? VER_PLANES : undefined} />}
       </div>
     );
   }
@@ -129,7 +143,7 @@ export function TabActa({
             </p>
             <BarraProgreso valor={acta.progreso} etiquetaAccesible={`Avance del acta: ${acta.progreso} %`} />
             <p className="re-act-nota">
-              Puedes seguir mirando la reunión o salir de esta página: el acta se sigue redactando y, cuando esté lista, también queda en el Historial.
+              Puedes seguir mirando la reunión o salir de esta página: el acta se sigue redactando y, cuando esté lista, también queda en Documentos.
             </p>
           </div>
         </Panel>
@@ -150,7 +164,7 @@ export function TabActa({
           texto={`${acta.error ?? "Inténtalo de nuevo."} Lo que ya se redactó se conserva.`}
           accion={estado.enviando ? undefined : { etiqueta: "Intentar de nuevo", alElegir: () => void reintentar() }}
         />
-        {estado.errorDeAccion && <Aviso enLinea tipo="error" titulo={estado.errorDeAccion} />}
+        {estado.errorDeAccion && <Aviso enLinea tipo="error" titulo={estado.errorDeAccion} accion={estado.errorPorPlan ? VER_PLANES : undefined} />}
       </div>
     );
   }
@@ -175,6 +189,10 @@ export function TabActa({
           <span>{acta.terminadaEn ? `Redactada ${haceCuanto(acta.terminadaEn)}.` : "Lista."}</span>
         </p>
         <div className="acc">
+          {/* La corrección no gasta otra generación: se escribe lo que falta y la IA lo pone en su sitio. */}
+          <Boton variante="secundario" icono={PenLine} tono="amber" href={`/dashboard/generar/${acta.id}`}>
+            Corregir
+          </Boton>
           {acta.archivos && (
             <Boton variante="secundario" icono={ExternalLink} href={acta.archivos.html} nuevaPestana>
               Abrir el documento
@@ -189,7 +207,7 @@ export function TabActa({
         rol={null}
         tipo="info"
         titulo="Revisa el acta antes de firmarla."
-        texto="La IA redacta solo con lo que se dijo, pero puede equivocarse: usa los minutos para comprobar cada parte contra el audio. «Abrir el documento» la deja lista para imprimir o guardar como PDF."
+        texto="La IA redacta solo con lo que se dijo, pero puede equivocarse: usa los minutos para comprobar cada parte contra el audio. Con «Corregir» completas lo que falta. «Abrir el documento» la deja lista para imprimir o guardar como PDF."
       />
 
       {acta.pendientes.length > 0 && (

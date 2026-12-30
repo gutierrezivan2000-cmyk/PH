@@ -4,7 +4,7 @@ const { db, del, runGeneration, despues, sesion, limites, uso, rl } = vi.hoisted
   const d = {
     user: { findUnique: vi.fn(), create: vi.fn() },
     property: { findFirst: vi.fn() },
-    generation: { create: vi.fn(), count: vi.fn() },
+    generation: { create: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
     propertyDocument: { findMany: vi.fn() },
     $executeRaw: vi.fn(),
     $transaction: vi.fn(),
@@ -47,11 +47,11 @@ const archivo = (url: string, name = "acta.pdf") => ({ url, name, type: "applica
 const propio = (n: string) => archivo(`${HOST}/subidas/${U1}/uploads/${n}-AbC123.pdf`, `${n}.pdf`);
 const ajeno = (n: string) => archivo(`${HOST}/subidas/${U2}/uploads/${n}-AbC123.pdf`, `${n}.pdf`);
 
-const generar = (blobFiles: unknown) =>
+const generar = (blobFiles: unknown, extra: object = {}) =>
   POST(
     new Request("http://localhost:3000/api/generate/full", {
       method: "POST",
-      body: JSON.stringify({ propertyId: "prop1", month: 5, year: 2026, docKind: "informe", blobFiles }),
+      body: JSON.stringify({ propertyId: "prop1", month: 5, year: 2026, docKind: "informe", blobFiles, ...extra }),
     }) as never
   );
 
@@ -281,5 +281,38 @@ describe("POST /api/generate/full: modo demo", () => {
     );
     expect(r.status).toBe(403);
     expect((await r.json()).error).toBe(MENSAJE_BLOB_AJENO);
+  });
+});
+
+describe("POST /api/generate/full: archivos que no se pueden leer y reintentos", () => {
+  it("un Word antiguo (.doc) se rechaza con lo que hay que hacer, y no crea nada", async () => {
+    const r = await generar([propio("a"), { ...propio("b"), name: "Acta 2019.doc" }]);
+    expect(r.status).toBe(400);
+    expect((await r.json()).error).toMatch(/Acta 2019\.doc.*Guárdalo como \.docx o PDF/);
+    expect(db.generation.create).not.toHaveBeenCalled();
+    expect(del).toHaveBeenCalled(); // lo que ya se había subido no se queda facturando
+  });
+
+  it("sin cupo, la respuesta dice que es por el plan", async () => {
+    uso.check.mockResolvedValue({ allowed: false, reason: "Llegaste al tope.", dailyUsed: 3, monthlyUsed: 15 });
+    const r = await generar([propio("a")]);
+    expect(r.status).toBe(429);
+    expect(await r.json()).toMatchObject({ error: "Llegaste al tope.", code: "limite_plan" });
+  });
+
+  it("al reintentar sin cupo se descartan los archivos nuevos y se conservan los de la generación que falló", async () => {
+    uso.check.mockResolvedValue({ allowed: false, reason: "Llegaste al tope.", dailyUsed: 3, monthlyUsed: 15 });
+    db.generation.findFirst.mockResolvedValue({ inputFiles: [propio("viejo")] });
+    await generar([propio("viejo"), propio("nuevo")], { reintentoDe: "gen-fallida" });
+    expect(db.generation.findFirst.mock.calls[0][0].where).toEqual({ id: "gen-fallida", userId: U1 }); // solo una propia
+    expect(del).toHaveBeenCalledExactlyOnceWith([propio("nuevo").url]);
+  });
+
+  it("guarda que se pidió la presentación, para poder reintentar igual", async () => {
+    await generar([propio("a")], { includePptx: true });
+    expect(db.generation.create.mock.calls[0][0].data.outputFiles).toEqual({ pptxRequested: "1" });
+    db.generation.create.mockClear();
+    await generar([propio("a")]);
+    expect(db.generation.create.mock.calls[0][0].data).not.toHaveProperty("outputFiles");
   });
 });

@@ -6,6 +6,7 @@
  * Dos reglas para no mostrar algo viejo: una consulta que ya estaba en vuelo cuando se pidió o se retomó el acta se descarta
  * al llegar, y al pedir otra acta se olvida el texto de la anterior.
  */
+import { esLimiteDePlan } from "@/lib/limite-de-plan";
 import type { ActaDTO, RespuestaActa } from "./dto";
 
 export type ClienteDeActa = {
@@ -26,9 +27,12 @@ export type EstadoDelControlador = {
   enviando: boolean;
   /** Por qué falló el último intento de pedir o retomar; se limpia al volver a intentar. */
   errorDeAccion: string | null;
+  /** Ese intento falló por el plan. */
+  errorPorPlan?: boolean;
 };
 
-export type ResultadoDeAccion = { ok: true; yaEnCurso: boolean } | { ok: false; mensaje: string };
+/** `porPlan`: no se pudo por el plan (sin cupo, sin suscripción); la pantalla ofrece «Ver planes». */
+export type ResultadoDeAccion = { ok: true; yaEnCurso: boolean } | { ok: false; mensaje: string; porPlan?: true };
 
 export type OpcionesDelControlador = {
   cliente: ClienteDeActa;
@@ -107,7 +111,7 @@ export function crearControladorDeActa({ cliente, intervaloMs = INTERVALO_DE_ACT
 
   async function accion(hacer: () => Promise<{ acta: ActaDTO | null; yaEnCurso: boolean }>, porDefecto: string): Promise<ResultadoDeAccion> {
     if (estado.enviando) return { ok: false, mensaje: "Ya lo estamos haciendo." };
-    cambiar({ enviando: true, errorDeAccion: null });
+    cambiar({ enviando: true, errorDeAccion: null, ...(estado.errorPorPlan ? { errorPorPlan: false } : {}) });
     try {
       const r = await hacer();
       if (detenido) return { ok: true, yaEnCurso: r.yaEnCurso };
@@ -118,8 +122,9 @@ export function crearControladorDeActa({ cliente, intervaloMs = INTERVALO_DE_ACT
       return { ok: true, yaEnCurso: r.yaEnCurso };
     } catch (e) {
       const mensaje = mensajeDe(e, porDefecto);
-      if (!detenido) cambiar({ enviando: false, errorDeAccion: mensaje });
-      return { ok: false, mensaje };
+      const porPlan = esLimiteDePlan(e);
+      if (!detenido) cambiar({ enviando: false, errorDeAccion: mensaje, ...(porPlan ? { errorPorPlan: true } : {}) });
+      return { ok: false, mensaje, ...(porPlan ? { porPlan: true as const } : {}) };
     }
   }
 

@@ -168,14 +168,15 @@ export function construirBriefing(d: DatosDePropiedad, ahora: Date = new Date())
   return texto.length <= TOPE_DEL_BRIEFING ? texto : `${texto.slice(0, TOPE_DEL_BRIEFING)}\n[…briefing recortado: pide el detalle con la herramienta consultar_operacion]`;
 }
 
-/** Las demás copropiedades: una línea cada una. */
-export function construirResumenDeLasDemas(items: ResumenDePropiedad[]): string {
+/** Las demás copropiedades: una línea cada una. `sinListar` = cuántas más tiene la cuenta (el listado lleva tope). */
+export function construirResumenDeLasDemas(items: ResumenDePropiedad[], sinListar = 0): string {
   if (items.length === 0) return "";
   const l = ["## Todas las copropiedades de la cuenta"];
   for (const i of items) {
     const partes = [i.ciudad, i.unidades ? `${i.unidades} unidades` : null, i.pqrsAbiertas ? `${i.pqrsAbiertas} PQRS abiertas` : null, i.proximaAsamblea ? `próxima asamblea ${fechaCorta(i.proximaAsamblea)}` : null].filter(Boolean);
     l.push(`- ${i.nombre} (id ${i.id})${partes.length ? ` — ${partes.join(" · ")}` : ""}`);
   }
+  if (sinListar > 0) l.push(`…y ${sinListar} más que no se listan aquí. Si te hablan de una de ellas, pídele a la persona que la elija en el selector de copropiedad del chat.`);
   l.push("Para el detalle de cualquiera usa la herramienta consultar_operacion con su id.");
   return l.join("\n");
 }

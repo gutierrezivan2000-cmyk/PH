@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { db, verify, applyFifo, registrar } = vi.hoisted(() => ({
   db: {
     unitPaymentOrder: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    pendingOrder: { findMany: vi.fn() },
     unitPayment: { create: vi.fn() },
     user: { findUnique: vi.fn() },
     unit: { findUnique: vi.fn() },
@@ -28,6 +29,7 @@ const COMERCIO = "98765";
 beforeEach(() => {
   vi.stubEnv("CRON_SECRET", "sec");
   Object.values(db.unitPaymentOrder).forEach((f) => f.mockReset());
+  db.pendingOrder.findMany.mockReset().mockResolvedValue([]);
   db.unitPayment.create.mockReset();
   db.$transaction.mockReset();
   verify.mockReset();
@@ -68,6 +70,17 @@ describe("GET reconcile-payments", () => {
     expect(db.unitPaymentOrder.findMany).toHaveBeenCalledTimes(2);
     expect(db.unitPaymentOrder.findMany.mock.calls[1][0]).toMatchObject({ cursor: { id: "a24" }, skip: 1 });
     expect(db.unitPayment.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("si falla la conciliación de los planes, la de los residentes corre igual", async () => {
+    const errores = vi.spyOn(console, "error").mockImplementation(() => {});
+    db.pendingOrder.findMany.mockRejectedValue(new Error("tabla bloqueada"));
+    db.unitPaymentOrder.findMany.mockResolvedValueOnce([orden("ok")]);
+    verify.mockImplementation(async (ref: string) => ({
+      success: true, status: "ok", data: { x_cod_response: "1", x_amount: "100000", x_ref_payco: "EP3", x_id_invoice: ref, x_cust_id_cliente: COMERCIO },
+    }));
+    expect(await (await GET(req())).json()).toMatchObject({ ok: true, checked: 1, reconciled: 1, planes: { revisadas: 0, activadas: 0 } });
+    errores.mockRestore();
   });
 
   it("una consulta lenta a ePayco vence por tope y no bloquea al resto", async () => {

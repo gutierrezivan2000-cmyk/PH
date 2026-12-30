@@ -11,6 +11,7 @@ import {
   type BudgetItem,
   type LedgerLike,
 } from "@/lib/presupuesto";
+import { limitesDelAnio, recaudoPorMes } from "@/lib/recaudo";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
     const yearStart = new Date(year, 0, 1);
     const yearEnd = new Date(year + 1, 0, 1);
 
-    const [budget, entries, fondoPrevio] = await Promise.all([
+    const [budget, entries, fondoPrevio, pagosDeCartera] = await Promise.all([
       db.budget.findUnique({ where: { propertyId_year: { propertyId, year } } }),
       db.ledgerEntry.findMany({
         where: { propertyId, date: { gte: yearStart, lt: yearEnd } },
@@ -61,12 +62,15 @@ export async function GET(req: NextRequest) {
         where: { propertyId, type: { in: ["fondo_aporte", "fondo_retiro"] }, date: { lt: yearStart } },
         _sum: { amount: true },
       }),
+      db.unitPayment.findMany({ where: { propertyId, receivedAt: limitesDelAnio(year) }, select: { amount: true, receivedAt: true } }),
     ]);
 
     const items = (budget?.items as BudgetItem[] | undefined) ?? [];
     const execution = computeBudgetExecution(items, entries as unknown as LedgerLike[], saldoDelFondo(fondoPrevio));
 
-    return NextResponse.json({ items, entries, execution });
+    // Lo que entró en Cartera cada mes y si ya se registró aquí: los dos módulos no comparten movimientos.
+    const recaudo = recaudoPorMes(year, pagosDeCartera, entries);
+    return NextResponse.json({ items, entries, execution, recaudo });
   } catch (error) {
     console.error("[presupuesto GET]", error);
     return NextResponse.json({ error: "Error al cargar el presupuesto" }, { status: 500 });

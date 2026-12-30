@@ -1,5 +1,6 @@
 "use client";
 
+import { MailCheck } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { upload as blobUpload } from "@vercel/blob/client";
@@ -16,8 +17,10 @@ import {
   Campo,
   Categoria,
   Entrada,
+  ErrorCarga,
   Esqueleto,
   Estado,
+  Etiqueta,
   GrupoCampos,
   Pagina,
   Panel,
@@ -59,6 +62,8 @@ interface Ticket {
   priority: string;
   updatedAt: string;
   _count?: { messages: number };
+  /** El equipo respondió y todavía no se ha abierto. */
+  nueva?: boolean;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -127,13 +132,22 @@ function fechaCorta(date: string): string {
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const TIPOS_LOGO = ["image/png", "image/jpeg", "image/webp"];
+const MAX_MB_DE_LOGO = 4;
+
+/** El logo guardado se sirve desde nuestra propia ruta: aquí se pide relativa, para verlo aunque la app esté abierta en otro dominio. */
+const paraVer = (url: string) => {
+  const i = url.indexOf("/api/marca/logo/");
+  return i > 0 ? url.slice(i) : url;
+};
 
 /* Estilos locales de la pantalla (prefijo cfg-). Solo tokens; los tamaños siguen el SPEC. */
 const CSS_CONFIGURACION = `
 .cfg-aviso { margin: 0 0 32px; }
+.cfg-aside { display: grid; gap: 16px; align-content: start; }
+.cfg-aside .cfg-nota + * { margin-top: 12px; }
 .cfg-dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--g); }
 .cfg-cuenta { display: flex; gap: 16px; align-items: center; min-width: 0; }
-.cfg-cuenta > .a { width: 56px; height: 56px; flex: none; display: grid; place-items: center; background: var(--surface-3);
+.cfg-cuenta > .a { border-radius: 50%; width: 56px; height: 56px; flex: none; display: grid; place-items: center; background: var(--surface-3);
   font: 700 20px/1 var(--f-sans); }
 .cfg-cuenta > div { min-width: 0; }
 .cfg-cuenta b { display: block; font-size: 18px; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; }
@@ -218,12 +232,16 @@ export default function ConfiguracionPage() {
   const [logoUrl, setLogoUrl] = useState("");
   const [brandColor, setBrandColor] = useState("");
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  // Por qué no se pudo subir, cambiar o quitar el logo (se guarda solo, aparte de «Guardar cambios»).
+  const [errorLogo, setErrorLogo] = useState("");
 
   // Tickets section
   const [tickets, setTickets] = useState<Ticket[]>([]);
   // Empieza en true: la carga arranca al montar, y hasta que responde no se
   // puede afirmar que no hay tickets.
   const [ticketsLoading, setTicketsLoading] = useState(true);
+  // Un fallo de red no puede pasar por «Aún no tienes tickets».
+  const [ticketsError, setTicketsError] = useState(false);
   const [showTicketForm, setShowTicketForm] = useState(false);
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketCategory, setTicketCategory] = useState("general");
@@ -233,13 +251,10 @@ export default function ConfiguracionPage() {
   const [ticketError, setTicketError] = useState<string | null>(null);
   const [ticketSuccess, setTicketSuccess] = useState(false);
 
-  // Solo presentación: dónde mostrar `saveError` (lo activan tanto guardar como subir
-  // el logo), nombre del logo que se está subiendo, formato rechazado al soltar y
-  // si el campo de color ya perdió el foco (para no marcar error mientras se escribe).
-  // Dónde se pinta el error de guardado: junto al botón que se pulsó (perfil o marca) o al logo.
-  const [errorEn, setErrorEn] = useState<"guardar" | "guardar-perfil" | "logo">("guardar");
+  // Solo presentación: junto a qué botón mostrar `saveError` (perfil o marca), nombre del logo que se
+  // está subiendo y si el campo de color ya perdió el foco (para no marcar error mientras se escribe).
+  const [errorEn, setErrorEn] = useState<"guardar" | "guardar-perfil">("guardar");
   const [logoNombre, setLogoNombre] = useState("");
-  const [logoFormato, setLogoFormato] = useState(false);
   const [colorTocado, setColorTocado] = useState(false);
   const soporteDisponible = useSoporteDisponible();
 
@@ -263,9 +278,15 @@ export default function ConfiguracionPage() {
   const loadTickets = useCallback(() => {
     setTicketsLoading(true);
     fetch("/api/tickets")
-      .then((r) => r.json())
-      .then((data) => setTickets(data.tickets || []))
-      .catch(console.error)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`tickets ${r.status}`))))
+      .then((data) => {
+        setTickets(data.tickets || []);
+        setTicketsError(false);
+      })
+      .catch((e) => {
+        console.error(e);
+        setTicketsError(true);
+      })
       .finally(() => setTicketsLoading(false));
   }, []);
 
@@ -282,7 +303,8 @@ export default function ConfiguracionPage() {
       const res = await fetch("/api/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, cargo, company, phone, city, logoUrl, brandColor }),
+        // El logo no va aquí: se guarda solo al subirlo o quitarlo.
+        body: JSON.stringify({ name, cargo, company, phone, city, brandColor }),
       });
       if (!res.ok) {
         // Don't show a green "Saved!" when the server rejected the change.
@@ -300,18 +322,48 @@ export default function ConfiguracionPage() {
     }
   };
 
+  /** Guarda el logo (o lo quita, con "") enseguida: antes se veía en la vista previa y se perdía si no se bajaba a «Guardar cambios». */
+  const guardarLogo = async (url: string) => {
+    const res = await fetch("/api/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ logoUrl: url }),
+    });
+    const d = (await res.json().catch(() => null)) as { error?: unknown; logoUrl?: unknown } | null;
+    if (!res.ok) throw new Error(typeof d?.error === "string" && d.error ? d.error : "");
+    // Lo que se muestra es lo que quedó guardado: la dirección pública que usan los documentos y los correos.
+    setLogoUrl(typeof d?.logoUrl === "string" ? d.logoUrl : url);
+  };
+
   const handleLogoUpload = async (file: File) => {
     setUploadingLogo(true);
+    setErrorLogo("");
     try {
-      // El servidor solo autoriza rutas `subidas/<tu id>/…`.
+      // El servidor solo autoriza rutas `subidas/<tu id>/…`. El almacén es privado: el logo lo muestra /api/marca/logo.
       const result = await blobUpload(await rutaDeSubidaActual(file.name, "branding", session?.user?.id), file, {
-        access: "public",
+        access: "private",
         handleUploadUrl: "/api/upload/token",
         contentType: file.type || "image/png",
       });
-      setLogoUrl(result.url);
+      await guardarLogo(result.url);
+      avisar({ tipo: "ok", titulo: "Logo guardado.", texto: "Ya sale en tus documentos nuevos, en el portal y en tus correos." });
+    } catch (e) {
+      const motivo = e instanceof Error && /logo|imagen/i.test(e.message) ? e.message : "";
+      setErrorLogo(motivo || "No pudimos subir el logo. Revisa tu conexión e inténtalo de nuevo.");
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const quitarLogo = async () => {
+    setUploadingLogo(true);
+    setLogoNombre("");
+    setErrorLogo("");
+    try {
+      await guardarLogo("");
+      avisar({ tipo: "ok", titulo: "Logo quitado.", texto: "Tus documentos llevarán el nombre de la empresa." });
     } catch {
-      setSaveError(true);
+      setErrorLogo("No pudimos quitar el logo. Inténtalo de nuevo.");
     } finally {
       setUploadingLogo(false);
     }
@@ -358,7 +410,7 @@ export default function ConfiguracionPage() {
     if (saved) avisar({ tipo: "ok", titulo: "Cambios guardados." });
   }, [saved]);
   useEffect(() => {
-    if (ticketSuccess) avisar({ tipo: "ok", titulo: "Ticket creado.", texto: "Nuestro equipo te responderá pronto." });
+    if (ticketSuccess) avisar({ tipo: "ok", titulo: "Ticket creado.", texto: "Te avisamos por correo cuando te respondamos." });
   }, [ticketSuccess]);
 
   const guardar = (origen: "guardar" | "guardar-perfil" = "guardar") => {
@@ -379,12 +431,13 @@ export default function ConfiguracionPage() {
     const f = archivos[0];
     if (!f) return;
     if (!TIPOS_LOGO.includes(f.type)) {
-      setLogoFormato(true);
+      setErrorLogo("Formato no admitido: sube el logo en PNG, JPG o WebP.");
       return;
     }
-    setLogoFormato(false);
-    setErrorEn("logo");
-    setSaveError(false);
+    if (f.size > MAX_MB_DE_LOGO * 1024 * 1024) {
+      setErrorLogo(`Ese archivo pesa demasiado: sube el logo de hasta ${MAX_MB_DE_LOGO} MB.`);
+      return;
+    }
     setLogoNombre(f.name);
     void handleLogoUpload(f);
   };
@@ -420,16 +473,17 @@ export default function ConfiguracionPage() {
 
   const ticketValido = Boolean(ticketSubject.trim() && ticketContent.trim());
   const hayTickets = tickets.length > 0;
+  const sinLeer = tickets.filter((t) => t.nueva).length;
 
   // Vista previa de las DOS superficies reales donde sale la marca. Sus colores
   // por defecto son los de esas superficies, no tokens del tema: el encabezado
   // del PDF (src/lib/documents/pdf-generator.ts: #4338ca en informes, verde en
-  // actas) y la cabecera del portal del residente (src/app/u/[token]/page.tsx: #2F45E0).
+  // actas) y la cabecera del portal del residente (src/app/u/[token]/page.tsx: #1C3160).
   const colorPdf = colorValido ? brandColor.trim() : "#4338ca";
-  const colorPortal = colorValido ? brandColor.trim() : "#2F45E0";
+  const colorPortal = colorValido ? brandColor.trim() : "#1C3160";
   const logo = logoUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={logoUrl} alt={empresa ? `Logo de ${empresa}` : "Tu logo"} />
+    <img src={paraVer(logoUrl)} alt={empresa ? `Logo de ${empresa}` : "Tu logo"} />
   ) : null;
   const laminaPapel = (
     <figure className="cfg-lam papel">
@@ -561,7 +615,7 @@ export default function ConfiguracionPage() {
                 <Boton variante="secundario" onClick={() => guardar("guardar-perfil")} cargando={saving} textoCargando="Guardando…" ancho="movil">
                   Guardar cambios
                 </Boton>
-                <p className="k-apoyo">Guarda tu perfil y la marca de tus documentos a la vez.</p>
+                <p className="k-apoyo">Guarda tu perfil y el color de marca a la vez.</p>
                 {saveError && errorEn === "guardar-perfil" && (
                   <p className="k-err" role="alert">
                     {saveErrorMsg ?? "No pudimos guardar tus cambios. Revisa tu conexión e inténtalo de nuevo."}
@@ -583,29 +637,25 @@ export default function ConfiguracionPage() {
                     <GrupoCampos titulo="Logo" nota="Encabeza tus informes y actas, y aparece en el portal de tus residentes.">
                       <ZonaSubida
                         compacta
-                        titulo={uploadingLogo ? "Subiendo el logo…" : logoUrl ? "Cambiar logo" : "Sube tu logo"}
+                        titulo={uploadingLogo ? "Guardando el logo…" : logoUrl ? "Cambiar logo" : "Sube tu logo"}
                         texto="Suéltalo aquí o haz clic para elegirlo."
-                        formatos="PNG, JPG o WebP"
+                        formatos={`PNG, JPG o WebP · hasta ${MAX_MB_DE_LOGO} MB · se guarda al subirlo`}
                         accept="image/png,image/jpeg,image/webp"
                         etiquetaAccesible={logoUrl ? "Cambiar logo" : "Subir logo"}
                         deshabilitado={uploadingLogo}
                         alElegir={elegirLogo}
                       />
-                      {(uploadingLogo || logoFormato || (saveError && errorEn === "logo") || logoUrl) && (
+                      {(uploadingLogo || errorLogo || logoUrl) && (
                         <div className="cfg-logo-acc">
                           {uploadingLogo ? (
                             <span role="status">
-                              <Estado tipo="enCurso" tamLetra={14}>Subiendo {logoNombre || "el logo"}…</Estado>
+                              <Estado tipo="enCurso" tamLetra={14}>{logoNombre ? `Subiendo ${logoNombre}…` : "Guardando…"}</Estado>
                             </span>
-                          ) : logoFormato ? (
-                            <p className="k-err" role="alert">Formato no admitido: sube el logo en PNG, JPG o WebP.</p>
-                          ) : saveError && errorEn === "logo" ? (
-                            <p className="k-err" role="alert">
-                              No pudimos subir el logo. Revisa tu conexión e inténtalo de nuevo.
-                            </p>
+                          ) : errorLogo ? (
+                            <p className="k-err" role="alert">{errorLogo}</p>
                           ) : null}
                           {logoUrl && !uploadingLogo && (
-                            <Boton variante="fantasma" tam={40} onClick={() => setLogoUrl("")}>Quitar logo</Boton>
+                            <Boton variante="fantasma" tam={40} onClick={() => void quitarLogo()}>Quitar logo</Boton>
                           )}
                         </div>
                       )}
@@ -668,7 +718,7 @@ export default function ConfiguracionPage() {
                   <Boton onClick={() => guardar()} cargando={saving} textoCargando="Guardando…" ancho="movil">
                     Guardar cambios
                   </Boton>
-                  <p className="k-apoyo">Guarda tu perfil y la marca de tus documentos.</p>
+                  <p className="k-apoyo">Guarda tu perfil y el color de marca. El logo ya quedó guardado al subirlo.</p>
                   {saveError && errorEn === "guardar" && (
                     <p className="k-err" role="alert">
                       {saveErrorMsg ?? "No pudimos guardar tus cambios. Revisa tu conexión e inténtalo de nuevo."}
@@ -697,9 +747,9 @@ export default function ConfiguracionPage() {
           <Seccion
             id="cfg-soporte"
             titulo="Soporte"
-            nota="tus tickets"
+            nota={sinLeer > 0 ? (sinLeer === 1 ? "tienes una respuesta nueva" : `tienes ${sinLeer} respuestas nuevas`) : "tus tickets"}
             acciones={
-              !showTicketForm && (ticketsLoading || hayTickets) ? (
+              !showTicketForm && (ticketsLoading || ticketsError || hayTickets) ? (
                 <Boton tam={40} flecha="crea" onClick={() => setShowTicketForm(true)} data-nuevo-ticket="">Nuevo ticket</Boton>
               ) : undefined
             }
@@ -707,7 +757,7 @@ export default function ConfiguracionPage() {
             <div className="k-r12">
               <div style={{ gridColumn: "1 / 9" }}>
                 {showTicketForm && (
-                  <GrupoCampos className="cfg-ticket" titulo="Nuevo ticket" nota="Te respondemos dentro del mismo ticket.">
+                  <GrupoCampos className="cfg-ticket" titulo="Nuevo ticket" nota="Te respondemos dentro del mismo ticket y te avisamos por correo.">
                     <Campo id="cfg-tk-asunto" etiqueta="Asunto">
                       <Entrada
                         id="cfg-tk-asunto"
@@ -773,6 +823,13 @@ export default function ConfiguracionPage() {
 
                 {ticketsLoading ? (
                   <Esqueleto variante="tabla" filas={2} etiquetaAccesible="Cargando tus tickets…" />
+                ) : ticketsError ? (
+                  <ErrorCarga
+                    nivel={3}
+                    titulo="No pudimos cargar tus tickets."
+                    texto="Revisa tu conexión e inténtalo de nuevo."
+                    acciones={<Boton variante="secundario" onClick={loadTickets}>Reintentar</Boton>}
+                  />
                 ) : !hayTickets && showTicketForm ? null : (
                   <Tabla
                     className="cfg-tickets"
@@ -811,11 +868,14 @@ export default function ConfiguracionPage() {
                         id: "estado",
                         titulo: "Estado",
                         ancho: "minmax(0, 1.3fr)",
-                        celda: (t) => (
-                          <Estado tipo={STATUS_TIPO[t.status] ?? "sin"} tamLetra={14}>
-                            {STATUS_LABELS[t.status] ?? t.status}
-                          </Estado>
-                        ),
+                        celda: (t) =>
+                          t.nueva ? (
+                            <Etiqueta icono={MailCheck} tono="sky">Respuesta nueva</Etiqueta>
+                          ) : (
+                            <Estado tipo={STATUS_TIPO[t.status] ?? "sin"} tamLetra={14}>
+                              {STATUS_LABELS[t.status] ?? t.status}
+                            </Estado>
+                          ),
                       },
                       {
                         id: "fecha",

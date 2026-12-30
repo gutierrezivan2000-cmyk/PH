@@ -1,15 +1,18 @@
 "use client";
 
-import { Check, Copy, CreditCard, Link2, Link2Off, MailWarning, MessageCircle, Power, RefreshCw, Send, Settings2, Users, type LucideIcon } from "lucide-react";
+import { Check, Copy, CreditCard, Link2, Link2Off, MailWarning, MessageCircle, PenLine, Power, RefreshCw, Send, Settings2, Users, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Header } from "@/components/dashboard/Header";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { avisarUno } from "@/components/dashboard/avisarUno";
+import { pedirDatos, type Fallo } from "@/components/dashboard/carga";
+import { propiedadInicial, propiedadRecordada, recordarPropiedad } from "@/components/dashboard/propiedadElegida";
 import { UnitImport } from "@/components/dashboard/UnitImport";
 import { waLink, portalLinkMessage } from "@/lib/whatsapp";
 import { useModulos } from "@/components/dashboard/useModulos";
 import {
   AccionesFila,
   AreaTexto,
-  Aviso,
   avisar,
   BarraLote,
   Boton,
@@ -20,7 +23,6 @@ import {
   Campo,
   Casilla,
   Entrada,
-  ErrorCarga,
   Esqueleto,
   Estado,
   MenuMas,
@@ -71,7 +73,17 @@ type Confirmacion =
   | { tipo: "desactivar"; unidad: UnitRow }
   | { tipo: "enviarTodos" }
   | { tipo: "enviarLote"; ids: string[] }
-  | { tipo: "rotarLote"; ids: string[] };
+  | { tipo: "rotarLote"; ids: string[] }
+  | { tipo: "desconectarPago" };
+
+/** El formulario «Editar datos» de una unidad. */
+type Edicion = { unidad: UnitRow; label: string; residentName: string; email: string; phone: string };
+
+/** Un cambio en la API. Nunca lanza: o salió bien, o trae el motivo que se le dice a la persona. */
+async function pedir(url: string, method: string, body: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
+  const r = await pedirDatos(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return r.ok ? { ok: true } : { ok: false, error: r.fallo.texto };
+}
 
 /** «Apto 101», «101», «Apartamento 1203» → piso (1, 12). null si la etiqueta no sigue el patrón. */
 function pisoDe(label: string): number | null {
@@ -100,7 +112,7 @@ function plural(n: number, uno: string, varios: string) {
  */
 function avisarResultado(m: { ok: boolean; text: string }) {
   const partes = m.text.match(/^(.+?[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡«])([\s\S]+)$/);
-  avisar({ tipo: m.ok ? "ok" : "error", titulo: partes ? partes[1] : m.text, texto: partes ? partes[2] : undefined });
+  avisarUno({ tipo: m.ok ? "ok" : "error", titulo: partes ? partes[1] : m.text, texto: partes ? partes[2] : undefined });
 }
 
 export default function ResidentesPage() {
@@ -109,7 +121,7 @@ export default function ResidentesPage() {
   const [propertyId, setPropertyId] = useState("");
   const [units, setUnits] = useState<UnitRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [upgrade, setUpgrade] = useState(false);
+  const [propsFallo, setPropsFallo] = useState<Fallo | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -125,7 +137,8 @@ export default function ResidentesPage() {
   // Distinguir "no hay unidades" de "no se pudieron cargar": el catch silencioso
   // dejaba la pantalla diciendo que la propiedad estaba vacía y empujaba a
   // re-importar un listado que en realidad ya estaba en la base.
-  const [loadError, setLoadError] = useState(false);
+  // Y un plan vencido no es un problema de conexión: cada fallo trae sus palabras y su salida.
+  const [fallo, setFallo] = useState<Fallo | null>(null);
   // Descarta respuestas obsoletas: al cambiar de propiedad con la red lenta, la
   // respuesta de la anterior llegaba después y pintaba SUS unidades bajo el
   // nombre de la nueva.
@@ -158,13 +171,16 @@ export default function ResidentesPage() {
   const [payTestGuardado, setPayTestGuardado] = useState(true);
   const [paySaving, setPaySaving] = useState(false);
   // Solo presentación: mientras no llega (o si falla) /api/pagos/config no se afirma «Sin configurar».
-  const [payConsulta, setPayConsulta] = useState<"cargando" | "lista" | "error">("cargando");
+  const [payConsulta, setPayConsulta] = useState<"cargando" | "lista" | "error" | "plan">("cargando");
 
   // Presentación de la tabla: filtro, búsqueda, selección y confirmaciones (estado local).
   const [filtro, setFiltro] = useState<Filtro>("todas");
   const [consulta, setConsulta] = useState("");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [confirmar, setConfirmar] = useState<Confirmacion | null>(null);
+  const [editando, setEditando] = useState<Edicion | null>(null);
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
+  const [errorEdicion, setErrorEdicion] = useState("");
 
   // El resultado de cada acción sale como aviso del kit (abajo a la derecha; errores hasta
   // cerrarlos). Un mensaje fijo encima de la tabla no se veía al actuar desde una fila
@@ -173,62 +189,77 @@ export default function ResidentesPage() {
     if (msg) avisarResultado(msg);
   }, [msg]);
 
+  /** La configuración de pago en línea. Un fallo no es «sin configurar»: con el formulario en blanco se podían borrar llaves que servían. */
+  const cargarPago = useCallback(async () => {
+    try {
+      const res = await fetch("/api/pagos/config");
+      const d = await res.json().catch(() => null);
+      if (res.status === 403) {
+        setPayConsulta("plan");
+        return;
+      }
+      if (!res.ok || !d || d.error) {
+        setPayConsulta("error");
+        return;
+      }
+      setPayConfigured(!!d.configured);
+      setPayPublicKey(d.publicKey || "");
+      setPayCustId(d.pCustId || "");
+      setPayKeyGuardada(!!d.pKeyConfigured);
+      setPayKeyIlegible(!!d.pKeyIlegible);
+      setPayTest(d.test !== false);
+      setPayTestGuardado(d.test !== false);
+      setPayConsulta("lista");
+    } catch {
+      setPayConsulta("error");
+    }
+  }, []);
+
   useEffect(() => {
     setOrigin(window.location.origin);
-    fetch("/api/pagos/config")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d && !d.error) {
-          setPayConfigured(!!d.configured);
-          setPayPublicKey(d.publicKey || "");
-          setPayCustId(d.pCustId || "");
-          setPayKeyGuardada(!!d.pKeyConfigured);
-          setPayKeyIlegible(!!d.pKeyIlegible);
-          setPayTest(d.test !== false);
-          setPayTestGuardado(d.test !== false);
-          setPayConsulta("lista");
-        } else {
-          setPayConsulta("error");
-        }
-      })
-      .catch(() => setPayConsulta("error"));
-  }, []);
+    void cargarPago();
+  }, [cargarPago]);
 
   async function savePayConfig() {
     setPaySaving(true);
-    try {
-      const res = await fetch("/api/pagos/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ publicKey: payPublicKey, pCustId: payCustId, pKey: payKey, test: payTest }),
-      });
-      if (res.ok) {
-        setPayConsulta("lista");
-        setMsg({
-          ok: true,
-          text: !carteraAbierta
-            ? "Pago en línea configurado. Se activará en el portal cuando Cartera esté disponible."
-            : payTest
-              ? "Pago en línea guardado en modo de pruebas. No se cobra dinero real ni se abona a la cartera: cuando termines de probar, desactiva «Modo de pruebas»."
-              : "Pago en línea configurado. Los residentes con saldo ya pueden pagar desde su portal.",
-        });
-        setPayTestGuardado(payTest);
-        const llaveNueva = !!payKey.trim();
-        setPayConfigured(!!(payPublicKey && payCustId && (llaveNueva || (payKeyGuardada && !payKeyIlegible))));
-        if (llaveNueva) {
-          // Se vacía el campo: la llave recién guardada tampoco se queda en pantalla.
-          setPayKey("");
-          setPayKeyGuardada(true);
-          setPayKeyIlegible(false);
-        }
-        setShowPay(false);
-      } else {
-        const d = await res.json().catch(() => null);
-        setMsg({ ok: false, text: d?.error || "No se pudo guardar la configuración de pago." });
-      }
-    } finally {
-      setPaySaving(false);
+    const r = await pedir("/api/pagos/config", "POST", { publicKey: payPublicKey, pCustId: payCustId, pKey: payKey, test: payTest });
+    setPaySaving(false);
+    if (!r.ok) {
+      setMsg({ ok: false, text: `No se guardó la configuración de pago. ${r.error}` });
+      return;
     }
+    setMsg({
+      ok: true,
+      text: !carteraAbierta
+        ? "Pago en línea configurado. Se activará en el portal cuando Cartera esté disponible."
+        : payTest
+          ? "Pago en línea guardado en modo de pruebas. No se cobra dinero real ni se abona a la cartera: cuando termines de probar, desactiva «Modo de pruebas»."
+          : "Pago en línea configurado. Los residentes con saldo ya pueden pagar desde su portal.",
+    });
+    setPayTestGuardado(payTest);
+    setPayConfigured(true); // el servidor solo guarda una configuración completa
+    if (payKey.trim()) {
+      // Se vacía el campo: la llave recién guardada tampoco se queda en pantalla.
+      setPayKey("");
+      setPayKeyGuardada(true);
+      setPayKeyIlegible(false);
+    }
+    setShowPay(false);
+  }
+
+  // Confirmado en el <Modal>.
+  async function desconectarPago() {
+    setPaySaving(true);
+    const r = await pedir("/api/pagos/config", "POST", { desconectar: true });
+    setPaySaving(false);
+    if (!r.ok) {
+      setMsg({ ok: false, text: `No se desconectó el pago en línea. ${r.error}` });
+      return;
+    }
+    setPayConfigured(false);
+    setPayPublicKey("");
+    setShowPay(false);
+    setMsg({ ok: true, text: "Pago en línea desconectado. El botón de pagar ya no aparece en los portales." });
   }
 
   async function addUnitsFromText() {
@@ -249,7 +280,7 @@ export default function ResidentesPage() {
       }
       setBulkErr(false);
       setBulkMsg(
-        `${data.created} agregadas${data.skipped ? ` · ${data.skipped} omitidas (duplicadas)` : ""}`
+        `${data.created} ${data.created === 1 ? "agregada" : "agregadas"}${data.skipped ? ` · ${data.skipped} ya existían y no se cambiaron: corrígelas con «Editar datos», en «Más»` : ""}`
       );
       setBulkText("");
       await load(propertyId);
@@ -264,59 +295,56 @@ export default function ResidentesPage() {
   const load = useCallback(async (pid: string) => {
     if (!pid) return;
     const seq = ++reqSeq.current;
-    setLoadError(false);
-    try {
-      const res = await fetch(`/api/portal/tokens?propertyId=${pid}`);
-      const data = await res.json().catch(() => ({}));
-      if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad
-      if (res.status === 403 && data.code === "plan_upgrade") {
-        setUpgrade(true);
-        return;
-      }
-      if (!res.ok) {
-        setLoadError(true);
-        return;
-      }
-      setUpgrade(false);
-      setUnits(data.units || []);
-      setLoadedFor(pid);
-      setWhatsapp(data.whatsapp || "");
-      setWaDirty(false);
-    } catch {
-      if (seq === reqSeq.current) setLoadError(true);
+    setFallo(null);
+    const r = await pedirDatos<{ units?: UnitRow[]; whatsapp?: string }>(`/api/portal/tokens?propertyId=${pid}`);
+    if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad
+    if (!r.ok) {
+      setFallo(r.fallo);
+      return;
     }
+    setUnits(r.datos.units || []);
+    setLoadedFor(pid);
+    setWhatsapp(r.datos.whatsapp || "");
+    setWaDirty(false);
   }, []);
 
   async function saveWhatsapp() {
-    setWaSaving(true);
-    try {
-      const res = await fetch("/api/properties", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: propertyId, whatsapp }),
-      });
-      if (res.ok) {
-        setWaDirty(false);
-        setMsg({ ok: true, text: "Número de WhatsApp guardado. Ya aparece en el portal de tus residentes." });
-      } else {
-        setMsg({ ok: false, text: "No se pudo guardar el número." });
-      }
-    } finally {
-      setWaSaving(false);
+    const numero = whatsapp.trim();
+    // Un número que WhatsApp no puede abrir se guardaba igual, y el botón nunca aparecía en el portal.
+    if (numero && !waLink(numero, "")) {
+      setMsg({ ok: false, text: "Ese número no sirve para WhatsApp. Escríbelo completo, por ejemplo 300 123 4567." });
+      return;
     }
+    setWaSaving(true);
+    const r = await pedir("/api/properties", "PUT", { id: propertyId, whatsapp: numero });
+    setWaSaving(false);
+    if (!r.ok) {
+      setMsg({ ok: false, text: `No se guardó el número de WhatsApp. ${r.error}` });
+      return;
+    }
+    setWaDirty(false);
+    setMsg({
+      ok: true,
+      text: numero
+        ? "Número de WhatsApp guardado. Ya aparece en el portal de tus residentes."
+        : "Número de WhatsApp quitado. El portal ya no muestra ese botón.",
+    });
   }
 
   useEffect(() => {
-    fetch("/api/properties")
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
-          setPropertyId(data[0].id);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    pedirDatos<Property[]>("/api/properties").then((r) => {
+      setLoading(false);
+      // «No se pudo cargar» no es «no tienes copropiedades»: invitaba a crear otra vez la que ya existe.
+      if (!r.ok) {
+        setPropsFallo(r.fallo);
+        return;
+      }
+      setProperties(r.datos.map((p) => ({ id: p.id, name: p.name })));
+      const inicial = propiedadInicial(r.datos);
+      // Si vino en la dirección, se recuerda para las demás pantallas.
+      if (inicial && inicial === propiedadRecordada()) recordarPropiedad(inicial);
+      setPropertyId(inicial);
+    });
   }, []);
 
   useEffect(() => {
@@ -357,39 +385,30 @@ export default function ResidentesPage() {
 
   // La confirmación («¿Generar un enlace nuevo? El enlace anterior dejará de
   // funcionar de inmediato.») la pide el <Modal> antes de llamar aquí.
-  async function rotate(unitId: string) {
+  async function rotate(u: UnitRow) {
     setBusy(true);
-    try {
-      const res = await fetch("/api/portal/tokens", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ unitId, action: "rotate" }),
-      });
-      if (res.ok) {
-        setMsg({ ok: true, text: "Enlace regenerado." });
-        await load(propertyId);
-      }
-    } finally {
-      setBusy(false);
-    }
+    const r = await pedir("/api/portal/tokens", "PATCH", { unitId: u.id, action: "rotate" });
+    // Un fallo aquí no puede pasar en silencio: el administrador creería cortado un enlace que sigue abierto.
+    setMsg(
+      r.ok
+        ? { ok: true, text: `Enlace nuevo para ${u.label}. El anterior ya no abre: compártele este al residente.` }
+        : { ok: false, text: `No se cambió el enlace de ${u.label}: el anterior sigue abriendo su portal. ${r.error}` },
+    );
+    if (r.ok) await load(propertyId);
+    setBusy(false);
   }
 
   // Confirmado en el <Modal> («¿Desactivar el portal…? El residente perderá el acceso.»).
-  async function revoke(unitId: string) {
+  async function revoke(u: UnitRow) {
     setBusy(true);
-    try {
-      const res = await fetch("/api/portal/tokens", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ unitId, action: "revoke" }),
-      });
-      if (res.ok) {
-        setMsg({ ok: true, text: "Portal desactivado." });
-        await load(propertyId);
-      }
-    } finally {
-      setBusy(false);
-    }
+    const r = await pedir("/api/portal/tokens", "PATCH", { unitId: u.id, action: "revoke" });
+    setMsg(
+      r.ok
+        ? { ok: true, text: `Portal de ${u.label} desactivado.` }
+        : { ok: false, text: `No se desactivó el portal de ${u.label}: su enlace sigue funcionando. ${r.error}` },
+    );
+    if (r.ok) await load(propertyId);
+    setBusy(false);
   }
 
   // Confirmado en el <Modal> (cuota mensual de correos).
@@ -432,29 +451,59 @@ export default function ResidentesPage() {
     }
   }
 
-  async function sendOne(unitId: string) {
+  async function sendOne(u: UnitRow) {
     setBusy(true);
-    setMsg(null);
-    try {
-      const res = await fetch("/api/portal/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ propertyId, unitId }),
-      });
-      const data = await res.json();
-      setMsg(res.ok ? { ok: true, text: "Enlace enviado por correo." } : { ok: false, text: data.error || "No se pudo enviar." });
-      if (res.ok) await load(propertyId);
-    } finally {
-      setBusy(false);
-    }
+    const r = await pedir("/api/portal/send", "POST", { propertyId, unitId: u.id });
+    setMsg(r.ok ? { ok: true, text: `Enlace de ${u.label} enviado por correo.` } : { ok: false, text: `No se envió el enlace de ${u.label}. ${r.error}` });
+    if (r.ok) await load(propertyId);
+    setBusy(false);
   }
 
   // Generar el enlace de UNA unidad sin enlace (mismo POST que ya hacía el botón «Generar» de la fila).
-  async function generateOne(unitId: string) {
+  async function generateOne(u: UnitRow) {
     setBusy(true);
-    await fetch("/api/portal/tokens", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ propertyId, unitId }) }).catch(() => {});
-    await load(propertyId);
+    const r = await pedir("/api/portal/tokens", "POST", { propertyId, unitId: u.id });
+    setMsg(r.ok ? { ok: true, text: `Enlace de ${u.label} generado.` } : { ok: false, text: `No se generó el enlace de ${u.label}. ${r.error}` });
+    if (r.ok) await load(propertyId);
     setBusy(false);
+  }
+
+  function abrirEdicion(u: UnitRow) {
+    setErrorEdicion("");
+    setEditando({ unidad: u, label: u.label, residentName: u.residentName ?? "", email: u.email ?? "", phone: u.phone ?? "" });
+  }
+
+  async function guardarEdicion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editando || guardandoEdicion) return;
+    const { unidad: u } = editando;
+    // Solo lo que cambió: lo demás no se toca.
+    const cambios: Record<string, string> = {};
+    for (const campo of ["label", "residentName", "email", "phone"] as const) {
+      const valor = editando[campo].trim();
+      if (valor !== (u[campo] ?? "")) cambios[campo] = valor;
+    }
+    if (Object.keys(cambios).length === 0) {
+      setEditando(null);
+      return;
+    }
+    setGuardandoEdicion(true);
+    setErrorEdicion("");
+    const r = await pedir(`/api/properties/${propertyId}/units`, "PATCH", { id: u.id, ...cambios });
+    setGuardandoEdicion(false);
+    if (!r.ok) {
+      setErrorEdicion(r.error);
+      return;
+    }
+    setEditando(null);
+    const quizaOtroResidente = Boolean(u.portalToken) && ("residentName" in cambios || "email" in cambios);
+    avisar({
+      tipo: "ok",
+      titulo: `Datos de ${cambios.label ?? u.label} guardados.`,
+      texto: quizaOtroResidente ? "¿Es otro residente? El enlace de antes sigue abriendo esta cuenta." : undefined,
+      accion: quizaOtroResidente ? { etiqueta: "Cambiar enlace", alElegir: () => setConfirmar({ tipo: "rotar", unidad: u }) } : undefined,
+    });
+    await load(propertyId);
   }
 
   /**
@@ -548,8 +597,9 @@ export default function ResidentesPage() {
     const c = confirmar;
     setConfirmar(null);
     if (!c) return;
-    if (c.tipo === "rotar") rotate(c.unidad.id);
-    else if (c.tipo === "desactivar") revoke(c.unidad.id);
+    if (c.tipo === "rotar") rotate(c.unidad);
+    else if (c.tipo === "desactivar") revoke(c.unidad);
+    else if (c.tipo === "desconectarPago") desconectarPago();
     else if (c.tipo === "enviarTodos") sendAll();
     else if (c.tipo === "enviarLote") sendSelection(c.ids);
     else if (c.tipo === "rotarLote") rotateSelection(c.ids);
@@ -571,8 +621,8 @@ export default function ResidentesPage() {
   const propiedad = properties.find((p) => p.id === propertyId);
   const nombre = propiedad?.name ?? "";
   const corto = nombre ? nombreCorto(nombre) : "";
-  const cargandoUnidades = !!propertyId && !loadError && loadedFor !== propertyId;
-  const listas = !!propertyId && !loadError && loadedFor === propertyId;
+  const cargandoUnidades = !!propertyId && !fallo && loadedFor !== propertyId;
+  const listas = !!propertyId && !fallo && loadedFor === propertyId;
 
   const conteoFiltro: Record<Filtro, number> = {
     todas: units.length,
@@ -605,6 +655,8 @@ export default function ResidentesPage() {
     sinCorreo: "Sin correo",
   };
 
+  const editar = (u: UnitRow): ItemMenu => ({ etiqueta: "Editar datos", icono: PenLine, tono: "violet", alElegir: () => abrirEdicion(u) });
+
   const columnas: ColumnaTabla<UnitRow>[] = [
     { id: "u", titulo: "Unidad", ancho: "minmax(0, 1.25fr)", principal: true, claseCelda: "k-c-id", celda: (u) => <EtiquetaUnidad label={u.label} /> },
     {
@@ -622,7 +674,7 @@ export default function ResidentesPage() {
       celda: (u) => (u.email ? <span title={u.email}>{u.email}</span> : <Estado tipo="falta" tamLetra={14}>Sin correo</Estado>),
     },
     {
-      id: "p", titulo: "Portal", ancho: "minmax(0, 1.3fr)",
+      id: "p", titulo: "Portal", ancho: "minmax(118px, 1.3fr)",
       celda: (u) => (u.portalToken ? <Estado tipo="ok" tamLetra={14}>Activo</Estado> : <Estado tipo="sin" tamLetra={14}>Sin enlace</Estado>),
     },
     {
@@ -631,9 +683,10 @@ export default function ResidentesPage() {
         if (!u.portalToken) {
           return (
             <AccionesFila>
-              <BotonFila onClick={() => generateOne(u.id)} disabled={busy} aria-label={`Generar enlace: ${u.label}`}>
+              <BotonFila onClick={() => generateOne(u)} disabled={busy} aria-label={`Generar enlace: ${u.label}`}>
                 Generar enlace
               </BotonFila>
+              <MenuMas etiquetaAccesible={`Más acciones · ${u.label}`} items={[editar(u)]} />
             </AccionesFila>
           );
         }
@@ -641,9 +694,10 @@ export default function ResidentesPage() {
           ? waLink(u.phone, portalLinkMessage({ propertyName: nombre || "la copropiedad", unitLabel: u.label, portalUrl: `${origin}/u/${u.portalToken}` }))
           : null;
         const items: ItemMenu[] = [
+          editar(u),
           { etiqueta: "Abrir el portal de la unidad", href: `/u/${u.portalToken}`, nuevaPestana: true },
           u.email
-            ? { etiqueta: "Enviar enlace por correo", alElegir: () => sendOne(u.id), deshabilitado: busy }
+            ? { etiqueta: "Enviar enlace por correo", alElegir: () => sendOne(u), deshabilitado: busy }
             : { etiqueta: "Enviar enlace por correo", nota: "sin correo", deshabilitado: true },
           wa
             ? { etiqueta: "Enviar enlace por WhatsApp", href: wa, nuevaPestana: true }
@@ -701,6 +755,13 @@ export default function ResidentesPage() {
         texto: `Se envía solo a las seleccionadas que tienen enlace y correo. Consumirá parte de tu cuota mensual de correos.`,
         acciones: <>{cancelar}<Boton onClick={ejecutarConfirmacion}>Enviar a {plural(c.ids.length, "unidad", "unidades")}</Boton></>,
       };
+    if (c.tipo === "desconectarPago")
+      return {
+        icono: CreditCard as LucideIcon, tono: "red" as Tono,
+        titulo: "¿Desconectar el pago en línea?",
+        texto: "Tus residentes dejarán de ver el botón de pagar, en todas tus copropiedades. Los pagos que ya están en camino se abonan igual. Para volver a cobrar en línea tendrás que ingresar otra vez tu Public Key.",
+        acciones: <>{cancelar}<Boton variante="peligro" lleno onClick={ejecutarConfirmacion}>Desconectar</Boton></>,
+      };
     return {
       icono: RefreshCw as LucideIcon, tono: "amber" as Tono,
       titulo: `¿Generar enlaces nuevos para ${plural(c.ids.length, "unidad", "unidades")}?`,
@@ -709,7 +770,8 @@ export default function ResidentesPage() {
     };
   })();
 
-  const hayPropiedades = !loading && !upgrade && properties.length > 0;
+  const sinPlan = fallo?.salida === "planes";
+  const hayPropiedades = !loading && !sinPlan && properties.length > 0;
 
   return (
     <div className="res">
@@ -735,18 +797,19 @@ export default function ResidentesPage() {
 
           {loading && <Esqueleto variante="completo" filas={6} etiquetaAccesible="Cargando las copropiedades…" />}
 
-          {!loading && upgrade && (
-            <Aviso
-              enLinea
-              rol={null}
-              tipo="info"
-              titulo="El portal de residentes es una función de los planes Business y Élite."
-              texto="Cada unidad recibe un enlace privado para ver su estado de cuenta, los comunicados y los documentos, sin registro ni contraseñas."
-              accion={{ etiqueta: "Ver planes", href: "/dashboard/suscripcion" }}
+          {/* Sin plan vigente no hay nada que hacer en esta pantalla: ni la tabla ni los ajustes se pueden usar. */}
+          {sinPlan && fallo && (
+            <FalloDeCarga
+              fallo={fallo}
+              titulo="No pudimos cargar las unidades."
+              alReintentar={() => load(propertyId)}
+              sobreElPlan="Tus unidades y sus enlaces siguen guardados: vuelven a aparecer cuando tengas un plan vigente."
             />
           )}
 
-          {!loading && !upgrade && properties.length === 0 && (
+          {propsFallo && <FalloDeCarga fallo={propsFallo} titulo="No pudimos cargar tus copropiedades." alReintentar={() => window.location.reload()} />}
+
+          {!loading && !propsFallo && properties.length === 0 && (
             <Vacio
               titulo="Aún no tienes copropiedades."
               texto="Crea una propiedad primero para activar el portal de residentes."
@@ -759,7 +822,10 @@ export default function ResidentesPage() {
               <PestanasUnidas
                 etiquetaAccesible="Copropiedad"
                 valor={propertyId}
-                alCambiar={setPropertyId}
+                alCambiar={(id) => {
+                  recordarPropiedad(id);
+                  setPropertyId(id);
+                }}
                 items={properties.map((p) => ({
                   id: p.id,
                   etiqueta: p.name,
@@ -777,7 +843,7 @@ export default function ResidentesPage() {
                       modo="zona"
                       propertyId={propertyId}
                       onImported={(n) => {
-                        setMsg({ ok: true, text: `${n} ${n === 1 ? "unidad importada" : "unidades importadas"}.` });
+                        if (n > 0) setMsg({ ok: true, text: `${n} ${n === 1 ? "unidad importada" : "unidades importadas"}.` });
                         setShowImport(false);
                         load(propertyId);
                       }}
@@ -804,12 +870,8 @@ export default function ResidentesPage() {
                 </div>
               )}
 
-              {loadError ? (
-                <ErrorCarga
-                  titulo="No pudimos cargar las unidades."
-                  texto="Es un problema de conexión, no que la propiedad esté vacía. No importes de nuevo el listado: podrías duplicar unidades."
-                  acciones={<Boton variante="secundario" onClick={() => load(propertyId)}>Reintentar</Boton>}
-                />
+              {fallo ? (
+                <FalloDeCarga fallo={fallo} titulo="No pudimos cargar las unidades. Siguen guardadas: no vuelvas a importar el listado." alReintentar={() => load(propertyId)} />
               ) : cargandoUnidades ? (
                 <Esqueleto variante="tabla" filas={6} etiquetaAccesible="Cargando las unidades…" />
               ) : units.length === 0 ? (
@@ -947,6 +1009,13 @@ export default function ResidentesPage() {
                       <div className="res-pago">
                         {!payConfigured && payConsulta === "cargando" ? (
                           <p className="k-meta res-p">Consultando la configuración…</p>
+                        ) : payConsulta === "plan" ? (
+                          <>
+                            <Estado tipo="sin">En los planes Business y Élite</Estado>
+                            <p className="k-apoyo res-p">
+                              Con Cartera, tus residentes pagan la administración desde su portal y el dinero llega a tu cuenta de ePayco.
+                            </p>
+                          </>
                         ) : (
                           <>
                             {payConfigured ? (
@@ -976,12 +1045,34 @@ export default function ResidentesPage() {
                             </p>
                           </>
                         )}
-                        <Boton variante="secundario" tam={40} aria-expanded={showPay} aria-controls="res-pago-form"
-                          onClick={() => setShowPay((v) => !v)}>
-                          {showPay ? "Ocultar las llaves" : payConfigured ? "Cambiar las llaves" : "Configurar las llaves"}
-                        </Boton>
+                        {payConsulta === "plan" && <Boton variante="secundario" tam={40} href="/dashboard/suscripcion">Ver planes</Boton>}
+                        {payConsulta === "error" && (
+                          <Boton
+                            variante="secundario"
+                            tam={40}
+                            onClick={() => {
+                              setPayConsulta("cargando");
+                              void cargarPago();
+                            }}
+                          >
+                            Reintentar
+                          </Boton>
+                        )}
+                        {payConsulta === "lista" && (
+                          <div className="res-pago-botones">
+                            <Boton variante="secundario" tam={40} aria-expanded={showPay} aria-controls="res-pago-form"
+                              onClick={() => setShowPay((v) => !v)}>
+                              {showPay ? "Ocultar las llaves" : payConfigured ? "Cambiar las llaves" : "Configurar las llaves"}
+                            </Boton>
+                            {payConfigured && (
+                              <Boton variante="fantasma" tam={40} disabled={paySaving} onClick={() => setConfirmar({ tipo: "desconectarPago" })}>
+                                Desconectar
+                              </Boton>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      {showPay && (
+                      {showPay && payConsulta === "lista" && (
                         <div id="res-pago-form" className="res-pago-form">
                           <p className="k-apoyo res-p">
                             Ingresa las llaves de <b>tu propia cuenta ePayco</b>. Los pagos de los residentes llegan{" "}
@@ -1077,6 +1168,45 @@ export default function ResidentesPage() {
           ))}
       </Modal>
 
+      {/* Editar datos: el residente cambió, o el correo tenía un error. */}
+      <Modal
+        abierto={!!editando}
+        alCerrar={() => setEditando(null)}
+        ancho={560}
+        cerrarConVelo={false}
+        icono={PenLine}
+        tono="violet"
+        titulo={editando ? `¿Qué datos de ${editando.unidad.label} quieres corregir?` : ""}
+        acciones={
+          <>
+            <Boton variante="secundario" onClick={() => setEditando(null)}>Cancelar</Boton>
+            <Boton type="submit" form="res-editar" cargando={guardandoEdicion} textoCargando="Guardando…">Guardar cambios</Boton>
+          </>
+        }
+      >
+        {editando && (
+          <form id="res-editar" onSubmit={guardarEdicion}>
+            <Campo id="res-ed-nombre" etiqueta="Residente">
+              <Entrada id="res-ed-nombre" data-autofocus value={editando.residentName} maxLength={100} autoComplete="off"
+                onChange={(e) => setEditando({ ...editando, residentName: e.target.value })} />
+            </Campo>
+            <Campo id="res-ed-correo" etiqueta="Correo">
+              <Entrada id="res-ed-correo" inputMode="email" value={editando.email} maxLength={120} autoComplete="off"
+                onChange={(e) => setEditando({ ...editando, email: e.target.value })} />
+            </Campo>
+            <Campo id="res-ed-tel" etiqueta="Teléfono" ayuda="Un solo número. Con él puedes escribirle por WhatsApp.">
+              <Entrada id="res-ed-tel" inputMode="tel" value={editando.phone} maxLength={30} autoComplete="off"
+                onChange={(e) => setEditando({ ...editando, phone: e.target.value })} />
+            </Campo>
+            <Campo id="res-ed-unidad" etiqueta="Nombre de la unidad">
+              <Entrada id="res-ed-unidad" value={editando.label} maxLength={60} autoComplete="off"
+                onChange={(e) => setEditando({ ...editando, label: e.target.value })} />
+            </Campo>
+            {errorEdicion && <p className="k-err res-bulk-err" role="alert">{errorEdicion}</p>}
+          </form>
+        )}
+      </Modal>
+
       <Modal
         abierto={!!modal}
         alCerrar={() => setConfirmar(null)}
@@ -1108,6 +1238,7 @@ const estilos = `
   .res .res-wa > .k-fld { flex: 1 1 220px; margin-bottom: 0; }
   .res .res-pago { display: grid; justify-items: start; gap: 10px; }
   .res .res-pago .res-p { margin: 0 0 6px; }
+  .res .res-pago-botones { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
   .res .res-pago-form { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
   .res .res-pago-acc { margin-top: 16px; }
   .res-mono { font-family: var(--f-mono); font-size: 15px; }

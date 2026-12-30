@@ -9,7 +9,7 @@ const { sesion, db } = vi.hoisted(() => {
   delete process.env.DEMO_MODE;
   return {
     sesion: { current: { user: { id: "u1", email: "ana@x.co" } } as null | { user: { id: string; email: string } } },
-    db: { ticket: { findFirst: vi.fn() } },
+    db: { ticket: { findFirst: vi.fn(), updateMany: vi.fn() } },
   };
 });
 vi.mock("@/lib/auth", () => ({ auth: async () => sesion.current }));
@@ -47,9 +47,27 @@ beforeEach(() => {
   vi.unstubAllEnvs();
   sesion.current = { user: { id: "u1", email: "ana@x.co" } };
   conTicketDe("u1");
+  db.ticket.updateMany.mockResolvedValue({ count: 1 });
 });
 
 describe("GET /api/tickets/[id]", () => {
+  it("abrirlo lo marca como leído (solo el propio) sin mover su fecha de actividad; si eso falla, el ticket se ve igual", async () => {
+    await GET({} as NextRequest, ctx());
+    const [a] = db.ticket.updateMany.mock.calls[0];
+    expect(a.where).toEqual({ id: "t1", userId: "u1" });
+    expect(a.data.userSeenAt).toBeInstanceOf(Date);
+    expect(a.data.updatedAt).toEqual(FECHA);
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.ticket.updateMany.mockRejectedValueOnce(new Error("sin base"));
+    expect((await GET({} as NextRequest, ctx())).status).toBe(200);
+
+    db.ticket.updateMany.mockClear();
+    conTicketDe("otro");
+    expect((await GET({} as NextRequest, ctx())).status).toBe(404);
+    expect(db.ticket.updateMany).not.toHaveBeenCalled();
+  });
+
   it("devuelve el ticket del dueño sin userId", async () => {
     const r = await GET({} as NextRequest, ctx());
     expect(r.status).toBe(200);

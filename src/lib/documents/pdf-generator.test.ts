@@ -3,7 +3,7 @@ import { generatePdfHtml, markdownToSimpleHtml } from "./pdf-generator";
 
 const celdasDeFilas = (html: string) =>
   [...html.matchAll(/<tr>((?:<td>.*?<\/td>)+)<\/tr>/g)].map((m) =>
-    [...m[1].matchAll(/<td>(.*?)<\/td>/g)].map((c) => c[1])
+    [...m[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((c) => c[1])
   );
 
 describe("tablas", () => {
@@ -122,5 +122,37 @@ describe("escape del contenido (informes y actas de la IA o de terceros)", () =>
     });
     expect(html).toContain("Punto &amp; cierre");
     expect(html).not.toContain("&amp;amp;");
+  });
+});
+
+describe("la IA escribe todo pegado", () => {
+  const PEGADO = "## Presupuesto\n| Rubro | Valor |\n|---|---|\n| **Aseo** | $5.980.000 |\n| Ajuste | -$20.000 |\nEl gasto fue **menor**.\n### Pendientes\n- Uno\n- Dos\n#### Nota\nFin";
+  it("títulos, tablas, listas y negritas salen formateados aunque no haya líneas en blanco", () => {
+    expect(markdownToSimpleHtml(PEGADO).replace(/\n/g, "")).toBe(
+      '<h2>Presupuesto</h2><table><thead><tr><th>Rubro</th><th class="n">Valor</th></tr></thead><tbody><tr><td><strong>Aseo</strong></td><td class="n">$5.980.000</td></tr><tr><td>Ajuste</td><td class="n">-$20.000</td></tr></tbody></table>' +
+        "<p>El gasto fue <strong>menor</strong>.</p><h3>Pendientes</h3><ul><li>Uno</li><li>Dos</li></ul><h3>Nota</h3><p>Fin</p>",
+    );
+  });
+  it("una multiplicación no se vuelve cursiva", () => {
+    expect(markdownToSimpleHtml("Son 5 * 3 cuotas y 2 * 4 multas")).toBe("<p>Son 5 * 3 cuotas y 2 * 4 multas</p>");
+  });
+});
+
+describe("el documento", () => {
+  const doc = (mas: Partial<Parameters<typeof generatePdfHtml>[0]> = {}) =>
+    generatePdfHtml({ title: "Acta de reunión", propertyName: "Los Cedros", period: "Diciembre 2026", content: "# ACTA DE REUNIÓN\n\nPresentes: 12.", type: "acta", ...mas });
+  it("no repite el título que ya va en la portada", () => {
+    expect(doc().match(/<h1/g)).toHaveLength(1);
+    expect(doc({ content: "# Asamblea del 12 de marzo\n\nTexto" }).match(/<h1/g)).toHaveLength(2);
+  });
+  it("un color de empresa que no se lee sobre blanco solo se usa en la línea del membrete", () => {
+    const h = doc({ brandColor: "#FFE066" });
+    expect(h).toContain("--tinta: #1C3160; --marca: #FFE066");
+    expect(doc({ brandColor: "#7A1F2B" })).toContain("--tinta: #7A1F2B; --marca: #7A1F2B");
+  });
+  it("el nombre de la copropiedad no puede salirse de la hoja de estilos ni del documento", () => {
+    const h = doc({ propertyName: '"} </style><script>alert(1)</script>' });
+    expect(h).not.toContain("<script>");
+    expect(h.match(/<\/style>/g)).toHaveLength(1);
   });
 });

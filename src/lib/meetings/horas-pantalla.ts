@@ -49,3 +49,29 @@ export function horasEnPantalla(h: HorasDeReunionesDTO): HorasEnPantalla {
     totalHoras: h.limiteMs / HORA_MS,
   };
 }
+
+/** Lo que se le dice a la persona ANTES de grabar o subir. */
+export type AvisoDeHoras = { tipo: "info" | "poco" | "bloqueo"; texto: string };
+
+const UNA_REUNION_MS = 2 * HORA_MS;
+/** Estados en los que la reunión se guarda pero no se procesa. */
+const SIN_PLAN = new Set(["trial_expired", "expired", "canceled", "past_due", "inactive", "none"]);
+
+/**
+ * Cuántas horas quedan, para decirlo antes de subir tres horas de audio: el cupo solo se comprobaba al final, cuando la reunión ya no se
+ * podía procesar. Null si no hay tope o no se sabe. `bloqueo`: se puede grabar igual (el audio se guarda), pero no se va a transcribir.
+ */
+export function avisoDeHoras(uso: { planStatus?: string; reuniones?: HorasDeReunionesDTO | null } | null | undefined): AvisoDeHoras | null {
+  if (!uso) return null;
+  if (SIN_PLAN.has(uso.planStatus ?? "")) {
+    return { tipo: "bloqueo", texto: "Tu plan no está vigente. Puedes grabar o subir la reunión y la guardamos, pero solo la transcribimos cuando tengas un plan." };
+  }
+  const h = uso.reuniones;
+  if (!h || h.ilimitado || h.limiteMs === null) return null;
+  const restan = h.restanMs ?? Math.max(0, h.limiteMs - h.usadoMs);
+  const periodo = h.periodo === "mes" ? "este mes" : "en tu prueba gratis";
+  if (restan <= 0) {
+    return { tipo: "bloqueo", texto: `Ya usaste las ${horas(h.limiteMs)} de reuniones ${h.periodo === "mes" ? "de este mes" : "de tu prueba gratis"}. Puedes grabar o subir esta y la guardamos, pero se transcribe cuando tengas horas.` };
+  }
+  return { tipo: restan < UNA_REUNION_MS ? "poco" : "info", texto: `Te quedan ${horas(restan)} de reuniones ${periodo}.${restan < UNA_REUNION_MS ? " Una reunión más larga queda guardada hasta que tengas horas." : ""}` };
+}

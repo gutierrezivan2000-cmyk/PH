@@ -39,6 +39,20 @@ const CUOTA_MAXIMA = 100_000_000;
  * todas las unidades sin correo (y sus cuotas al causar), y el segundo apartamento de un mismo dueño se omitía por tener su correo.
  */
 const claveDeUnidad = (label: string) => label.trim().toLowerCase().replace(/\s+/g, " ");
+const YA_EXISTE = "Ya hay otra unidad con ese nombre en esta copropiedad.";
+
+/**
+ * El teléfono de una celda, en dígitos: el mismo que guardan las importaciones. null si la celda está vacía y undefined si no es UN
+ * teléfono (dos números pegados formaban uno que no existe).
+ */
+function telefonoDe(raw: unknown): string | null | undefined {
+  const t = raw === null || raw === undefined ? "" : String(raw).trim();
+  if (!t) return null;
+  const nacional = parseTelefono(t);
+  if (nacional) return nacional;
+  const digitos = t.replace(/[^\d]/g, "");
+  return digitos.length >= 7 && digitos.length <= 15 && /^[+\d\s().-]+$/.test(t) ? digitos : undefined;
+}
 
 async function ownedProperty(propertyId: string, userId: string) {
   return db.property.findFirst({
@@ -263,7 +277,7 @@ export async function POST(
   }
 }
 
-/** Edit a single unit (inline edits from the cartera table). */
+/** Edit a single unit: la cuota y el coeficiente desde Cartera; el nombre, el residente y sus datos de contacto desde Residentes. */
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ propertyId: string }> }
@@ -288,17 +302,18 @@ export async function PATCH(
     }
 
     const body = await req.json().catch(() => ({}));
-    const { id, label, residentName, email, monthlyFee, coeficiente } = body as {
+    const { id, label, residentName, email, phone, monthlyFee, coeficiente } = body as {
       id?: string;
       label?: string;
       residentName?: string | null;
       email?: string | null;
+      phone?: string | null;
       monthlyFee?: number | null;
       coeficiente?: number | null;
     };
     if (!id) return NextResponse.json({ error: "ID requerido" }, { status: 400 });
 
-    const unit = await db.unit.findFirst({ where: { id, propertyId }, select: { id: true } });
+    const unit = await db.unit.findFirst({ where: { id, propertyId }, select: { id: true, label: true } });
     if (!unit) {
       return NextResponse.json({ error: "Unidad no encontrada" }, { status: 404 });
     }
@@ -307,6 +322,11 @@ export async function PATCH(
     if (label !== undefined) {
       const l = String(label).trim().slice(0, 60);
       if (!l) return NextResponse.json({ error: "El nombre de la unidad no puede quedar vacío." }, { status: 400 });
+      // El nombre identifica a la unidad: dos iguales harían que una importación o un pago cayera en la que no es.
+      if (claveDeUnidad(l) !== claveDeUnidad(unit.label ?? "")) {
+        const otras = await db.unit.findMany({ where: { propertyId, id: { not: id } }, select: { label: true } });
+        if (otras.some((u) => claveDeUnidad(u.label) === claveDeUnidad(l))) return NextResponse.json({ error: YA_EXISTE }, { status: 409 });
+      }
       data.label = l;
     }
     if (residentName !== undefined) {
@@ -319,6 +339,13 @@ export async function PATCH(
         return NextResponse.json({ error: "Correo inválido." }, { status: 400 });
       }
       data.email = e;
+    }
+    if (phone !== undefined) {
+      const tel = telefonoDe(phone);
+      if (tel === undefined) {
+        return NextResponse.json({ error: "Teléfono inválido. Escribe un solo número, por ejemplo 300 123 4567." }, { status: 400 });
+      }
+      data.phone = tel;
     }
     if (monthlyFee !== undefined) {
       if (monthlyFee === null) {
@@ -344,6 +371,17 @@ export async function PATCH(
     }
 
     const updated = await db.unit.update({ where: { id }, data });
+    if (["label", "residentName", "email", "phone"].some((c) => c in data)) {
+      await registrarEvento({
+        userId: session.user.id,
+        propertyId,
+        modulo: "residentes",
+        accion: "unidad_editada",
+        resumen: `Datos de ${updated.label ?? unit.label ?? "una unidad"} actualizados`,
+        refType: "Unit",
+        refId: id,
+      });
+    }
     return NextResponse.json(updated);
   } catch (error) {
     console.error("[api/units PATCH]", error);
@@ -398,7 +436,7 @@ export async function DELETE(
       const who = unitId ? `La unidad ${targets[0].label}` : "Algunas unidades";
       return NextResponse.json(
         {
-          error: `${who} tiene movimientos de cartera (${chargeCount} cobros y ${paymentCount} pagos). No se puede eliminar sin borrar su historial financiero, que respalda los estados de cuenta. Si el residente cambió, edita la unidad en vez de eliminarla.`,
+          error: `${who} tiene movimientos de cartera (${chargeCount} cobros y ${paymentCount} pagos). No se puede eliminar sin borrar su historial financiero, que respalda los estados de cuenta. Si el residente cambió, usa «Editar datos» en Residentes en vez de eliminarla.`,
           code: "unit_has_cartera",
         },
         { status: 409 }

@@ -6,6 +6,10 @@ import { urlBase } from "@/lib/app-url";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
+const ERROR_SIN_LLAVES = "El pago en línea aún no está disponible. Escríbenos a soporte@sophiagrouph.com.";
+/** Sin la pública no abre el checkout; sin las otras dos ePayco cobra pero el pago no se puede comprobar ni activar el plan. */
+const LLAVES_PARA_COBRAR = ["EPAYCO_PUBLIC_KEY", "EPAYCO_P_CUST_ID", "EPAYCO_P_KEY"];
+
 const ERROR_SIN_DIRECCION = "El pago en línea no está disponible en este momento. Intenta de nuevo más tarde.";
 
 /**
@@ -61,6 +65,12 @@ export async function POST(req: NextRequest) {
     }
   } catch (e) {
     console.error("[CHECKOUT] DB check failed, proceeding:", e);
+  }
+
+  const faltan = LLAVES_PARA_COBRAR.filter((v) => !process.env[v]?.trim());
+  if (faltan.length > 0) {
+    console.error("[CHECKOUT] ePayco sin configurar; no se abre el pago. Faltan:", faltan.join(", "));
+    return NextResponse.json({ error: ERROR_SIN_LLAVES }, { status: 503 });
   }
 
   const appUrl = direccionPublica();

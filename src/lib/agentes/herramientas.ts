@@ -24,7 +24,8 @@ export const HERRAMIENTAS_OPERACION: Anthropic.Tool[] = [
         propertyId: { type: "string", description: "Id de la copropiedad. Si falta, se usa la que está en foco." },
         unidad: { type: "string", description: "Etiqueta de la unidad, p. ej. «Apto 502» (sección «unidad»)." },
         anio: { type: "integer", description: "Año del presupuesto (por defecto, el actual)." },
-        estado: { type: "string", description: "Para «pqrs»: «abiertas» (por defecto) o «todas»." },
+        estado: { type: "string", description: "Para «pqrs»: «abiertas» (por defecto, primero la que antes vence) o «todas»." },
+        codigo: { type: "string", description: "Para «pqrs»: el código de una solicitud (PQR-XXXXXX) para leerla completa, con todos sus mensajes." },
         dias: { type: "integer", description: "Ventana en días para «calendario» (7–180) y «actividad» (1–60)." },
         consulta: { type: "string", description: "Para «reglamento»: el tema o pregunta a buscar." },
         reunionId: { type: "string", description: "Id de una reunión para ver sus decisiones, compromisos y votaciones." },
@@ -58,7 +59,7 @@ export const HERRAMIENTAS_OPERACION: Anthropic.Tool[] = [
         datos: {
           type: "object",
           description:
-            "registrar_pago: {unidad, monto (pesos), metodo (efectivo|transferencia|consignacion|otro), referencia?, fecha? (AAAA-MM-DD)}. registrar_movimiento_presupuesto: {concepto, tipo (ingreso|gasto|fondo_aporte|fondo_retiro), monto, fecha?, rubro?}. responder_pqrs: {codigo (PQR-XXXXXX), respuesta, estado? (en_proceso|resuelto|cerrado)}. agregar_a_bitacora: {nombre, tipo (poliza|zona_comun), fecha (AAAA-MM-DD), proveedor?, referencia?, recurrenciaMeses?}.",
+            "registrar_pago: {unidad, monto (pesos), metodo (efectivo|transferencia|consignacion|otro), referencia?, fecha? (AAAA-MM-DD)}. registrar_movimiento_presupuesto: {concepto, tipo (ingreso|gasto|fondo_aporte|fondo_retiro), monto, fecha?, rubro?}. responder_pqrs: {codigo (PQR-XXXXXX), respuesta (lo que leerá el residente), estado? (en_proceso|resuelto|cerrado), avisar? (true por defecto: si dejó correo, también le llega ahí)}. Lee antes la solicitud completa con consultar_operacion, sección «pqrs» y su codigo. agregar_a_bitacora: {nombre, tipo (poliza|zona_comun), fecha (AAAA-MM-DD), proveedor?, referencia?, recurrenciaMeses?}.",
         },
       },
       required: ["tipo", "propertyId", "datos"],

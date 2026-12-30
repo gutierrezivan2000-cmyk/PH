@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
       }
       if (!unit.email) {
         return NextResponse.json(
-          { error: "Esta unidad no tiene correo registrado. Agrégalo en Comunicados → Destinatarios." },
+          { error: "Esta unidad no tiene correo registrado. Agrégalo en Residentes, con «Editar datos»." },
           { status: 400 }
         );
       }

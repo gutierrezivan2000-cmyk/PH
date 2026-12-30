@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { verifyTransaction } from "@/lib/epayco";
 import { conciliarConEpayco } from "@/lib/pagos-residentes";
+import { conciliarPlanesPendientes } from "@/lib/pagos-suscripcion";
 
 // Safety net for resident online payments: a callback can be lost (ePayco's
 // validation API down during all retries, admin rotated their keys mid-flight,
@@ -16,6 +17,9 @@ import { conciliarConEpayco } from "@/lib/pagos-residentes";
 // directly what happened: first with the reference ePayco itself gave us (when
 // the resident came back, or in a callback we could not verify) and, as a last
 // resort, with the order's own invoice.
+//
+// The same sweep covers plan payments (PendingOrder): a PSE or cash payment is
+// approved hours later, when nobody is looking at the response page.
 
 const STALE_MINUTES = 20;
 const MAX_AGE_HOURS = 72; // beyond this ePayco won't have a live reference
@@ -26,6 +30,8 @@ const PAGE_SIZE = 25;
 const TIME_BUDGET_MS = 90_000;
 const VERIFY_TIMEOUT_MS = 6_000; // una consulta lenta no puede consumir todo el presupuesto
 const CONCURRENCY = 5;
+/** Los planes van primero, con su propia porción del tiempo: son pocos y nunca dejan sin turno a los pagos de los residentes. */
+const PLANES_BUDGET_MS = 25_000;
 
 // Una orden en revisión por estos motivos aún puede resolverse sola (p. ej. el administrador ya corrigió su P_KEY, o el aviso con la
 // firma mala era falso): se sigue preguntando a ePayco. Las demás esperan la decisión del administrador.
@@ -69,6 +75,14 @@ export async function GET(req: NextRequest) {
   let checked = 0;
   let reconciled = 0;
   let expired = 0;
+
+  // Aparte: si falla la de los planes, la de los residentes corre igual.
+  let planes = { revisadas: 0, activadas: 0 };
+  try {
+    planes = await conciliarPlanesPendientes(verificarConTope, { hasta: now + PLANES_BUDGET_MS });
+  } catch (error) {
+    console.error("[reconcile-payments] planes", error);
+  }
 
   try {
     type Order = Awaited<ReturnType<typeof db.unitPaymentOrder.findMany>>[number];
@@ -137,7 +151,7 @@ export async function GET(req: NextRequest) {
     });
     expired = avisadas.count + stuck.count;
 
-    return NextResponse.json({ ok: true, checked, reconciled, expired });
+    return NextResponse.json({ ok: true, checked, reconciled, expired, planes });
   } catch (error) {
     console.error("[reconcile-payments]", error);
     return NextResponse.json({ error: "Error en la conciliación" }, { status: 500 });

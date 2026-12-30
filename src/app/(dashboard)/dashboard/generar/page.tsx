@@ -17,6 +17,9 @@ import {
 } from "@/lib/upload-limits";
 import { Header } from "@/components/dashboard/Header";
 import { pedirJSON, URL_GENERACIONES } from "@/components/dashboard/datosIndice";
+import { propiedadRecordada, recordarPropiedad } from "@/components/dashboard/propiedadElegida";
+import { VER_PLANES, bloqueoPorUso, esLimiteDePlan } from "@/lib/limite-de-plan";
+import { esWordAntiguo, mensajeDeWordAntiguo } from "@/lib/parsers/lectura";
 import { DOC_KIND_LABELS, type DocKind } from "@/lib/generation/doc-kind";
 import {
   AreaTexto,
@@ -94,6 +97,22 @@ const MESES_CORTOS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "S
 const ANIO_ACTUAL = new Date().getFullYear();
 const ANIOS = Array.from({ length: Math.max(2030, ANIO_ACTUAL) - 2020 + 1 }, (_, i) => 2020 + i);
 
+/** Un archivo que ya está subido: el de una generación que falló y se está reintentando. */
+type ArchivoPrevio = { url: string; name: string; type: string; size: number };
+
+/** GET /api/jobs/<id>, lo que hace falta para volver a llenar el formulario. */
+interface GeneracionFallida {
+  id: string;
+  status: string;
+  type?: string;
+  propertyId?: string;
+  month: number;
+  year: number;
+  inputText?: string | null;
+  inputFiles?: Partial<ArchivoPrevio>[] | null;
+  outputFiles?: { pptxRequested?: string } | null;
+}
+
 const DOCUMENTOS: { kind: DocKind; desc: string }[] = [
   { kind: "informe", desc: "Resumen ejecutivo de la gestión mensual de la copropiedad." },
   { kind: "acta", desc: "Acta de reunión del Consejo de Administración con formato legal." },
@@ -149,6 +168,7 @@ const CSS_GENERAR = `
 .gen-guia h4::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c-sky-a); }
 .gen-guia .mas { margin-top: 12px; font-size: 14px; color: var(--ink-3); }
 .gen-aviso { margin-top: 16px; }
+.gen-retoma { margin-bottom: 24px; }
 /* En 7 columnas junto al menú lateral, la barra y el estado de la fila de
    archivo ceden ancho al nombre. En ≤ 1180 manda el kit. */
 @media (min-width: 1181px) {
@@ -224,6 +244,13 @@ export default function GenerarPage() {
   // Dónde se pinta el error: junto a la zona de subida (al elegir archivos) o
   // junto al botón (al enviar). Antes salía arriba del todo, fuera de la vista.
   const [errorEn, setErrorEn] = useState<"archivos" | "envio">("envio");
+  // El error se arregla cambiando de plan: el aviso lleva «Ver planes».
+  const [errorPorPlan, setErrorPorPlan] = useState(false);
+  // Al reintentar una generación fallida: de cuál viene y los archivos que ya están subidos (no se vuelven a subir).
+  const [reintentoDe, setReintentoDe] = useState<string | null>(null);
+  // Son de la bandeja del documento que falló (`tipo` null: una generación de antes, que no guardaba cuál era).
+  const [previosDe, setPreviosDe] = useState<{ tipo: DocKind | null; archivos: ArchivoPrevio[] }>({ tipo: null, archivos: [] });
+  const previos = previosDe.tipo === null || previosDe.tipo === docKind ? previosDe.archivos : [];
   // Archivo que se está subiendo y su porcentaje (el mismo dato que ya se
   // escribía en uploadStatus), para pintarlo en su fila.
   const [subida, setSubida] = useState<{ i: number; pct: number } | null>(null);
@@ -237,8 +264,16 @@ export default function GenerarPage() {
       fetch("/api/properties")
         .then((res) => res.json())
         .then((data) => {
-          if (Array.isArray(data)) setProperties(data);
-          else setErrorProps(true);
+          if (!Array.isArray(data)) {
+            setErrorProps(true);
+            return;
+          }
+          setProperties(data);
+          // La que pide la dirección (Inicio enlaza a una en concreto), la última con la que se trabajó o la única que hay.
+          const lista = data as Property[];
+          const recordada = propiedadRecordada();
+          const inicial = lista.find((p) => p.id === recordada)?.id ?? (lista.length === 1 ? lista[0].id : "");
+          setSelectedProperty((actual) => actual || inicial);
         })
         .catch((e) => {
           console.error(e);
@@ -286,6 +321,39 @@ export default function GenerarPage() {
     });
   }, [pedirPropiedades]);
 
+  // «Intentar de nuevo» (?reintentar=<id>): vuelve a llenar el formulario con lo que se había enviado. No se relanza solo porque casi
+  // siempre hay algo que cambiar (el archivo que no se pudo leer). ?documento=acta llega de los enlaces que ya saben qué se necesita.
+  useEffect(() => {
+    const pedidos = new URLSearchParams(window.location.search);
+    if (pedidos.get("documento") === "acta") setDocKind("acta");
+    const id = pedidos.get("reintentar");
+    if (!id) return;
+    let vivo = true;
+    fetch(`/api/jobs/${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((g: GeneracionFallida | null) => {
+        if (!vivo || !g || g.status !== "failed") return;
+        const kind: DocKind = g.type === "acta" ? "acta" : "informe";
+        setReintentoDe(g.id);
+        setDocKind(kind);
+        setIncludePptx(kind === "informe" && Boolean(g.outputFiles?.pptxRequested));
+        if (g.propertyId) setSelectedProperty(g.propertyId);
+        setMonth(g.month);
+        setYear(g.year);
+        setAdditionalText(g.inputText ?? "");
+        setPreviosDe({
+          tipo: g.type === "acta" || g.type === "informe" ? g.type : null,
+          archivos: (g.inputFiles ?? []).flatMap((f) =>
+            f.url && f.name && !esWordAntiguo(f.name) ? [{ url: f.url, name: f.name, type: f.type || "", size: f.size ?? 0 }] : [],
+          ),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
   // En móvil la fila de años hace scroll: el año elegido se centra dentro de
   // su propia fila (sin mover la página) para que se vea al llegar.
   useEffect(() => {
@@ -308,19 +376,20 @@ export default function GenerarPage() {
     (incoming: File[]) => {
       setFilesByKind((prev) => {
         const merged = [...prev[docKind], ...incoming];
+        const cupo = Math.max(0, fileLimits.maxFiles - previos.length);
         // Recortar en silencio hacía desaparecer archivos sin que el usuario
         // se enterara; ahora se dice cuántos quedaron fuera.
-        if (merged.length > fileLimits.maxFiles) {
-          const sobran = merged.length - fileLimits.maxFiles;
+        if (merged.length > cupo) {
+          const sobran = merged.length - cupo;
           setError(
             `Tu plan permite hasta ${fileLimits.maxFiles} archivos por generación: ` +
               (sobran === 1 ? "no se agregó el último." : `no se agregaron los últimos ${sobran}.`)
           );
         }
-        return { ...prev, [docKind]: merged.slice(0, fileLimits.maxFiles) };
+        return { ...prev, [docKind]: merged.slice(0, cupo) };
       });
     },
-    [docKind, fileLimits.maxFiles]
+    [docKind, fileLimits.maxFiles, previos.length]
   );
 
   // Elegidos con el selector o soltados en la zona: la misma validación de
@@ -328,6 +397,12 @@ export default function GenerarPage() {
   const elegirArchivos = useCallback(
     (newFiles: File[]) => {
       setErrorEn("archivos");
+      setErrorPorPlan(false);
+      const antiguo = newFiles.find((f) => esWordAntiguo(f.name));
+      if (antiguo) {
+        setError(mensajeDeWordAntiguo(antiguo.name));
+        return;
+      }
       const oversized = newFiles.find((f) => f.size > limiteMbPara(f.name) * 1024 * 1024);
       if (oversized) {
         setError(mensajeDeTamano(oversized));
@@ -351,13 +426,16 @@ export default function GenerarPage() {
 
   // La bandeja activa es la del documento seleccionado.
   const files = filesByKind[docKind];
+  const nArchivos = files.length + previos.length;
   const otherKind: DocKind = docKind === "informe" ? "acta" : "informe";
   const otherCount = filesByKind[otherKind].length;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setErrorEn("envio");
     setError("");
+    setErrorPorPlan(false);
     setUploadStatus("");
 
     if (!selectedProperty) {
@@ -366,7 +444,7 @@ export default function GenerarPage() {
     }
 
     const isDemo = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-    if (!isDemo && files.length === 0 && !additionalText.trim()) {
+    if (!isDemo && nArchivos === 0 && !additionalText.trim()) {
       setError("Debes subir al menos un archivo o escribir información.");
       return;
     }
@@ -375,8 +453,9 @@ export default function GenerarPage() {
     // /api/generate/full rechazaba por plan: los archivos quedaban huérfanos
     // en el store (facturados) y el usuario había esperado la subida entera
     // para recibir un 400.
-    if (files.length > fileLimits.maxFiles) {
-      setError(`Tu plan permite hasta ${fileLimits.maxFiles} archivos por generación. Quita ${files.length - fileLimits.maxFiles}.`);
+    if (nArchivos > fileLimits.maxFiles) {
+      setError(`Tu plan permite hasta ${fileLimits.maxFiles} archivos por generación. Quita ${nArchivos - fileLimits.maxFiles}.`);
+      setErrorPorPlan(true);
       return;
     }
     const tooBig = files.find((f) => f.size > limiteMbPara(f.name) * 1024 * 1024);
@@ -388,7 +467,17 @@ export default function GenerarPage() {
     setLoading(true);
 
     try {
-      const blobFiles: { url: string; name: string; type: string; size: number }[] = [];
+      // El cupo se mira ANTES de subir: con 200 MB de audio, el «ya no te quedan generaciones» llegaba después de esperar toda la subida.
+      const ahora = (await fetch("/api/usage").then((r) => (r.ok ? r.json() : null)).catch(() => null)) as UsoPlan | null;
+      if (ahora && Number.isFinite(ahora.monthlyGenerations)) setUso(ahora);
+      const bloqueo = isDemo ? null : bloqueoPorUso(ahora);
+      if (bloqueo) {
+        setError(bloqueo);
+        setErrorPorPlan(true);
+        return;
+      }
+
+      const blobFiles: { url: string; name: string; type: string; size: number }[] = [...previos];
       // La ruta de subida lleva el id de quien sube (el servidor solo autoriza `subidas/<tu id>/…`): se resuelve una vez, no por archivo.
       const usuarioId = files.length > 0 ? await idDeUsuarioActual() : "";
       for (let i = 0; i < files.length; i++) {
@@ -413,7 +502,7 @@ export default function GenerarPage() {
         blobFiles.push({
           url: result.url,
           name: file.name,
-          type: file.type || "application/octet-stream",
+          type: tipoDeArchivo(file),
           size: file.size,
         });
       }
@@ -428,8 +517,9 @@ export default function GenerarPage() {
           propertyId: selectedProperty,
           month,
           year,
-          type: "custom",
+          type: docKind,
           docKind,
+          reintentoDe: reintentoDe ?? undefined,
           includePptx,
           additionalText: additionalText.trim() || undefined,
           blobFiles,
@@ -446,6 +536,7 @@ export default function GenerarPage() {
 
       if (!res.ok) {
         setError(data.error || "Error al generar documentos.");
+        setErrorPorPlan(esLimiteDePlan(data));
         return;
       }
 
@@ -512,22 +603,25 @@ export default function GenerarPage() {
       valor: docKind === "acta" ? "Acta" : includePptx ? "Informe y PPTX" : "Informe",
       href: "#g-documentos",
     },
-    { nombre: "Archivos", icono: Upload, valor: files.length ? plural(files.length, "archivo", "archivos") : "Opcional", href: "#g-archivos" },
+    { nombre: "Archivos", icono: Upload, valor: nArchivos ? plural(nArchivos, "archivo", "archivos") : "Opcional", href: "#g-archivos" },
     { nombre: "Notas", icono: PenLine, valor: additionalText.trim() ? "Con notas" : "Opcional", href: "#g-notas" },
   ];
 
-  const pesoTotal = files.reduce((s, f) => s + f.size, 0);
+  const pesoTotal = files.reduce((s, f) => s + f.size, 0) + previos.reduce((s, f) => s + f.size, 0);
 
-  // Uso del plan con la misma respuesta de /api/usage. Solo con plan activo (o
-  // en el demo): en la prueba gratis el tope es TOTAL, no mensual, y los
-  // probadores beta no tienen topes, así que el medidor diría algo falso.
+  // Uso del plan con la misma respuesta de /api/usage. En la prueba gratis el
+  // tope es TOTAL, no mensual (el rótulo lo dice). Los probadores beta no
+  // tienen topes, así que el medidor diría algo falso.
   const lim = uso?.limits;
   const usoVisible =
     uso &&
     lim &&
     Number.isFinite(lim.generationsPerDay) &&
     Number.isFinite(lim.generationsPerMonth) &&
-    (!uso.planStatus || uso.planStatus === "active" || uso.planStatus === "grace");
+    (!uso.planStatus || uso.planStatus === "active" || uso.planStatus === "grace" || uso.planStatus === "trialing");
+  const enPrueba = uso?.planStatus === "trialing";
+  // Se avisa al entrar, no después de llenar todo el formulario.
+  const sinCupo = IS_DEMO ? null : bloqueoPorUso(uso);
   const porDia = lim?.generationsPerDay ?? 0;
   const porMes = lim?.generationsPerMonth ?? 0;
   const libresHoy = uso ? Math.max(0, Math.min(porDia - uso.dailyGenerations, porMes - uso.monthlyGenerations)) : 0;
@@ -542,24 +636,40 @@ export default function GenerarPage() {
     return { estado: "espera" };
   };
 
-  const avisoError = error ? <Aviso tipo="error" enLinea titulo={error} className="gen-aviso" /> : null;
+  const avisoError = error ? (
+    <Aviso tipo="error" enLinea titulo={error} accion={errorPorPlan ? VER_PLANES : undefined} className="gen-aviso" />
+  ) : null;
 
   return (
     <div>
       <style href="k-generar-local" precedence="default">
         {CSS_GENERAR}
       </style>
-      <Header title="Generar documentos" />
+      <Header title="Crear informe o acta" />
 
       <Pagina>
         <Pieza>
           <CabeceraPieza
             nn="02"
-            titulo="Generar documentos"
+            titulo="Crear informe o acta"
             subtitulo={`Paso ${actual} de 5 · ${prop ? prop.name : "elige la copropiedad"} · ${periodo.toLowerCase()}`}
           />
 
           <Pasos actual={actual} pasos={pasos} etiquetaAccesible="Pasos para generar documentos" />
+
+          {reintentoDe && (
+            <Aviso
+              enLinea
+              rol={null}
+              tipo="info"
+              titulo="Retomamos lo que habías enviado."
+              texto="Tu copropiedad, periodo, notas y archivos siguen aquí. Cambia lo que haga falta y vuelve a generar."
+              className="gen-retoma"
+            />
+          )}
+          {sinCupo && !error && (
+            <Aviso enLinea rol={null} tipo="aviso" titulo={sinCupo} accion={VER_PLANES} className="gen-retoma" />
+          )}
 
           <form onSubmit={handleSubmit}>
             {/* ── 1 · Propiedad ── */}
@@ -616,7 +726,10 @@ export default function GenerarPage() {
                                 : undefined
                             }
                             checked={selectedProperty === p.id}
-                            onChange={() => setSelectedProperty(p.id)}
+                            onChange={() => {
+                              setSelectedProperty(p.id);
+                              recordarPropiedad(p.id);
+                            }}
                           />
                         );
                       })}
@@ -734,7 +847,7 @@ export default function GenerarPage() {
                     texto="o haz clic para elegirlos."
                     formatos={
                       <>
-                        PDF, Word, Excel e imágenes · hasta {fileLimits.maxFiles} archivos · audio hasta{" "}
+                        PDF, Word (.docx), Excel e imágenes · hasta {fileLimits.maxFiles} archivos · audio hasta{" "}
                         {MAX_AUDIO_MB}&nbsp;MB
                       </>
                     }
@@ -745,8 +858,17 @@ export default function GenerarPage() {
                     deshabilitado={loading}
                   />
                   {errorEn === "archivos" && avisoError}
-                  {files.length > 0 && (
+                  {nArchivos > 0 && (
                     <ListaArchivos etiquetaAccesible={`Archivos para el ${docLabelMin}`}>
+                      {previos.map((f) => (
+                        <FilaArchivo
+                          key={f.url}
+                          nombre={f.name}
+                          detalle={f.size ? `${pesoLegible(f.size)} · ya estaba subido` : "Ya estaba subido"}
+                          estado="listo"
+                          alQuitar={loading ? undefined : () => setPreviosDe((d) => ({ ...d, archivos: d.archivos.filter((x) => x.url !== f.url) }))}
+                        />
+                      ))}
                       {files.map((file, i) => {
                         const est = estadoArchivo(i);
                         return (
@@ -782,7 +904,7 @@ export default function GenerarPage() {
                       </p>
                     )}
                     <p className="mas">
-                      {`También puedes subir: PDF, documentos Word, archivos de texto, hojas de cálculo e imágenes de hasta ${MAX_DOC_MB} MB, y grabaciones de audio de hasta ${MAX_AUDIO_MB} MB.`}
+                      {`También puedes subir: PDF, documentos Word (.docx), archivos de texto, hojas de cálculo e imágenes de hasta ${MAX_DOC_MB} MB, y grabaciones de audio de hasta ${MAX_AUDIO_MB} MB.`}
                     </p>
                   </Panel>
                 </div>
@@ -798,7 +920,7 @@ export default function GenerarPage() {
                     etiqueta="Notas para la IA"
                     // La misma regla que valida el envío: sin archivos, hace falta texto.
                     ayuda={
-                      !IS_DEMO && files.length === 0
+                      !IS_DEMO && nArchivos === 0
                         ? "Si no subes archivos, escribe aquí lo que pasó en el periodo."
                         : undefined
                     }
@@ -828,8 +950,8 @@ export default function GenerarPage() {
                       },
                       {
                         etiqueta: "Archivos",
-                        valor: files.length
-                          ? `${plural(files.length, "archivo", "archivos")} · ${pesoLegible(pesoTotal)}`
+                        valor: nArchivos
+                          ? `${plural(nArchivos, "archivo", "archivos")} · ${pesoLegible(pesoTotal)}`
                           : "Ninguno",
                       },
                       { etiqueta: "Notas", valor: additionalText.trim() ? "Con notas" : "Sin notas" },
@@ -841,7 +963,7 @@ export default function GenerarPage() {
                       <span className="gen-lb">Uso de tu plan</span>
                       <Medidor
                         filas={[
-                          { etiqueta: "Este mes", usado: uso.monthlyGenerations, total: porMes },
+                          { etiqueta: enPrueba ? "En tu prueba" : "Este mes", usado: uso.monthlyGenerations, total: porMes },
                           { etiqueta: "Hoy", usado: uso.dailyGenerations, total: porDia },
                         ]}
                         libres={libresHoy}

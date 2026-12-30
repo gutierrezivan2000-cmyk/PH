@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     const units = conCorreo.filter((u) => correoEnviable(u.email));
     if (units.length === 0) {
       return NextResponse.json(
-        { error: conCorreo.length ? "El correo registrado está mal escrito. Corrígelo antes de enviar el enlace." : "No hay unidades con correo registrado para enviar el enlace." },
+        { error: conCorreo.length ? "El correo registrado está mal escrito. Corrígelo con «Editar datos» y vuelve a enviar el enlace." : "No hay unidades con correo registrado para enviar el enlace." },
         { status: 400 }
       );
     }

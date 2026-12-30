@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { LIMITES, colorHex, cuerpoComoObjeto, textoAcotado, urlHttps } from "@/lib/validar-entrada";
 import { blobAutorizado } from "@/lib/blob-owner";
+import { direccionDelLogo, esBlobPrivado, leerLogo } from "@/lib/logo";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -29,6 +30,7 @@ type DatosDelPerfil = {
   onboarded?: boolean;
   brandColor?: string | null;
   logoUrl?: string | null;
+  logoBlobUrl?: string | null;
 };
 
 /**
@@ -182,7 +184,7 @@ export async function PUT(req: NextRequest) {
     await ensureAdminSchema();
 
     // Find or create user by email
-    let user = await db.user.findUnique({ where: { email: session.user.email! }, select: { id: true, logoUrl: true } });
+    let user: { id: string; logoUrl: string | null; logoBlobUrl?: string | null } | null = await db.user.findUnique({ where: { email: session.user.email! }, select: { id: true, logoUrl: true, logoBlobUrl: true } });
 
     // El token de subida usa el id de la sesión; el de la fila solo difiere en sesiones viejas que se resuelven por correo.
     const idsDelUsuario = [...new Set([session.user.id, user?.id].filter((id): id is string => typeof id === "string" && id !== ""))];
@@ -202,13 +204,33 @@ export async function PUT(req: NextRequest) {
       });
     }
 
+    // Un logo nuevo llega como archivo privado: se comprueba que sea una imagen y lo que se guarda como `logoUrl` es la dirección
+    // pública que lo sirve (lib/logo.ts). Los de un almacén público se guardan con la suya, como antes.
+    const logoAnterior = user.logoBlobUrl ?? null;
+    if (typeof v.datos.logoUrl === "string" && esBlobPrivado(v.datos.logoUrl)) {
+      const archivo = v.datos.logoUrl;
+      if (!(await leerLogo(archivo))) {
+        return NextResponse.json({ error: "No pudimos leer esa imagen. Sube el logo en PNG, JPG o WebP, de hasta 4 MB." }, { status: 400 });
+      }
+      v.datos.logoBlobUrl = archivo;
+      v.datos.logoUrl = direccionDelLogo(user.id, archivo);
+    } else if (v.datos.logoUrl !== undefined && logoAnterior) {
+      v.datos.logoBlobUrl = null; // se quitó, o se cambió por uno público
+    }
+
     await db.user.update({
       where: { id: user.id },
       data: v.datos,
       select: { id: true },
     });
 
-    return NextResponse.json({ ok: true });
+    // El archivo del logo anterior ya no lo usa nadie: los documentos apuntan a la dirección pública, no a él.
+    if (logoAnterior && v.datos.logoBlobUrl !== undefined && v.datos.logoBlobUrl !== logoAnterior) {
+      const { borrarBlobsPropios } = await import("@/lib/blob-owner-server");
+      await borrarBlobsPropios([logoAnterior], idsDelUsuario, { etiqueta: "profile/logo" });
+    }
+
+    return NextResponse.json(v.datos.logoUrl === undefined ? { ok: true } : { ok: true, logoUrl: v.datos.logoUrl ?? "" });
   } catch (error) {
     // El detalle va al log; al cliente no se le devuelve el texto del error de la base.
     console.error("[PROFILE PUT]", error instanceof Error ? error.message : String(error), error);

@@ -11,9 +11,11 @@ import { formatearRestante, formatearVelocidad } from "@/lib/meetings/formato";
 import type { Gestor, ItemSubida } from "@/lib/meetings/gestor-subidas";
 import { TEXTO_DE_RETENCION } from "@/lib/meetings/tipos";
 import { ACCEPT_REUNION, formatoTamano } from "@/lib/upload-limits";
+import { HorasDisponibles } from "./HorasDisponibles";
 import { useSubidas } from "./useSubidas";
 
 const CSS = `
+.re-sub-horas { margin: 0 0 14px; }
 .re-sub-avisos { display: grid; gap: 10px; margin: 14px 0 0; }
 .re-fila { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto; column-gap: 14px; align-items: center; padding: 12px 14px;
   background: var(--surface-1); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--sh-1); }
@@ -174,6 +176,8 @@ export function SubidaReunion({
       <style href="k-reuniones-subida-local" precedence="default">
         {CSS}
       </style>
+
+      <HorasDisponibles className="re-sub-horas" />
 
       <ZonaSubida
         titulo="Suelta aquí la grabación"

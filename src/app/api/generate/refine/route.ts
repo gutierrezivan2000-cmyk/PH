@@ -14,6 +14,12 @@ import { configDeFuncion, esErrorDeEsfuerzo, parametroDeEsfuerzo } from "@/lib/i
 import { generatePdfHtml } from "@/lib/documents/pdf-generator";
 import { rateLimit } from "@/lib/rate-limit";
 import { MENSAJE_BLOB_AJENO, primerBlobAjeno } from "@/lib/blob-owner";
+import { leerMarca } from "@/lib/documents/marca";
+import { fechaDelActa } from "@/lib/meetings/acta";
+import { blobRefToFile } from "@/lib/generation/run";
+import { CODIGO_LIMITE_DE_PLAN } from "@/lib/limite-de-plan";
+import { REGLA_DE_MARCADORES, carasDelActa, pendientesGuardadosTrasCorregir, textoParaCorregir } from "@/lib/meetings/acta-corregida";
+import { motivoDeNoLectura, sinContenidoLegible, type ArchivoNoLeido } from "@/lib/parsers/lectura";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
@@ -53,6 +59,19 @@ interface DocToRefine {
   type: "informe" | "acta";
   content: string;
   sourceType: "markdown" | "html";
+  /** El acta de una reunión: su texto lleva los marcadores que enlazan cada parte con el audio. */
+  conMarcadores?: boolean;
+}
+
+/** «15 de septiembre de 2026»; null si la reunión ya no existe. */
+async function fechaDeLaReunion(meetingId: string, userId: string): Promise<string | null> {
+  try {
+    const { db } = await import("@/lib/db");
+    const m = await db.meeting.findFirst({ where: { id: meetingId, userId }, select: { date: true } });
+    return m ? fechaDelActa(m.date) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -119,42 +138,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Parse any additional uploaded files into text context
-    let additionalContent = "";
-    if (blobFiles.length > 0) {
-      const fileParts: string[] = [];
-      for (const ref of blobFiles) {
-        try {
-          const { get: getBlob } = await import("@vercel/blob");
-          const result = await getBlob(ref.url, { access: "private" }).catch(() => null);
-          if (!result) continue;
-          const buffer = await new Response(result.stream).arrayBuffer();
-          const file = new File([buffer], ref.name, { type: ref.type || "application/octet-stream" });
-          if (file.type.startsWith("text/") || file.name.endsWith(".txt") || file.name.endsWith(".csv")) {
-            fileParts.push(`[Archivo adicional: ${file.name}]\n${await file.text()}`);
-          } else {
-            const { consolidateFiles } = await import("@/lib/parsers");
-            const parsed = await conConsumo({ userId: session.user.id, ref: { tipo: "generacion", id: generationId } }, () => consolidateFiles([file]));
-            fileParts.push(parsed);
-          }
-        } catch (e) {
-          console.error(`[generate/refine] Failed to parse ${ref.name}:`, e);
-        }
-      }
-      if (fileParts.length > 0) {
-        additionalContent = "\n\nINFORMACION ADICIONAL DE ARCHIVOS SUBIDOS:\n---\n" + fileParts.join("\n\n---\n\n");
-        if (additionalContent.length > MAX_EXTRA_CHARS) {
-          additionalContent =
-            additionalContent.slice(0, MAX_EXTRA_CHARS) +
-            "\n\n[Adjuntos recortados por tamaño: no cabía todo el contenido]";
-        }
-      }
-    }
-
     let outputFiles: Record<string, string> | null = null;
     let propertyName = "";
     let month = 0;
     let year = 0;
+    let meetingId: string | null = null;
 
     if (IS_DEMO) {
       const { getGenerationById, DEMO_USER } = await import("@/lib/demo-store");
@@ -175,6 +163,48 @@ export async function POST(req: NextRequest) {
       propertyName = gen.property.name;
       month = gen.month;
       year = gen.year;
+      meetingId = gen.meetingId ?? null;
+    }
+
+    // Los adjuntos se leen DESPUÉS de comprobar que la generación existe: leerlos cuesta (audios, fotos).
+    let additionalContent = "";
+    const noLeidos: ArchivoNoLeido[] = [];
+    if (blobFiles.length > 0) {
+      const fileParts: string[] = [];
+      for (const ref of blobFiles) {
+        try {
+          const file = await blobRefToFile(ref, { userId: session.user.id });
+          let texto: string;
+          if (file.type.startsWith("text/") || file.name.endsWith(".txt") || file.name.endsWith(".csv")) {
+            texto = `[Archivo adicional: ${file.name}]\n${await file.text()}`;
+          } else {
+            const { consolidateFiles } = await import("@/lib/parsers");
+            texto = await conConsumo({ userId: session.user.id, ref: { tipo: "generacion", id: generationId } }, () => consolidateFiles([file]));
+          }
+          if (sinContenidoLegible(texto)) noLeidos.push({ nombre: ref.name, motivo: motivoDeNoLectura(ref.name, texto) });
+          else fileParts.push(texto);
+        } catch (e) {
+          // Sin minutos de audio no se corrige con la mitad del material: se dice el motivo y no se cobra nada.
+          if (e instanceof Error && e.name === "CupoDeAudioAgotado") {
+            return NextResponse.json({ error: e.message, code: CODIGO_LIMITE_DE_PLAN }, { status: 429 });
+          }
+          console.error(`[generate/refine] Failed to parse ${ref.name}:`, e);
+          noLeidos.push({ nombre: ref.name, motivo: "no pudimos abrirlo" });
+        }
+      }
+      // Antes un adjunto ilegible se saltaba en silencio y la respuesta decía «actualizado exitosamente».
+      if (fileParts.length === 0) {
+        return NextResponse.json(
+          { error: `No pudimos leer ${noLeidos.map((f) => `«${f.nombre}» (${f.motivo})`).join(", ")}. No cambiamos el documento.`, noLeidos },
+          { status: 422 }
+        );
+      }
+      additionalContent = "\n\nINFORMACION ADICIONAL DE ARCHIVOS SUBIDOS:\n---\n" + fileParts.join("\n\n---\n\n");
+      if (additionalContent.length > MAX_EXTRA_CHARS) {
+        additionalContent =
+          additionalContent.slice(0, MAX_EXTRA_CHARS) +
+          "\n\n[Adjuntos recortados por tamaño: no cabía todo el contenido]";
+      }
     }
 
     const { get } = await import("@vercel/blob");
@@ -207,7 +237,18 @@ export async function POST(req: NextRequest) {
     if (outputFiles?.actaMarkdown || outputFiles?.actaHtml) {
       let content = "";
       let sourceType: "markdown" | "html" = "html";
-      if (outputFiles.actaMarkdown) {
+      let conMarcadores = false;
+      // El acta de una reunión se corrige sobre la versión que lleva los minutos: de ella sale la que se exporta (acta-corregida.ts).
+      if (outputFiles.actaReferencias) {
+        const blob = await get(outputFiles.actaReferencias, { access: "private" }).catch(() => null);
+        const texto = blob ? textoParaCorregir(await new Response(blob.stream).text()) : "";
+        if (texto.trim() && texto.length <= MAX_DOC_CHARS) {
+          content = texto;
+          sourceType = "markdown";
+          conMarcadores = true;
+        }
+      }
+      if (!content && outputFiles.actaMarkdown) {
         const blob = await get(outputFiles.actaMarkdown, { access: "private" }).catch(() => null);
         if (blob) {
           content = await new Response(blob.stream).text();
@@ -221,7 +262,7 @@ export async function POST(req: NextRequest) {
           sourceType = "html";
         }
       }
-      if (content) docs.push({ type: "acta", content, sourceType });
+      if (content) docs.push({ type: "acta", content, sourceType, conMarcadores });
     }
 
     if (docs.length === 0) {
@@ -255,7 +296,7 @@ export async function POST(req: NextRequest) {
 
     const results = await Promise.all(refinable.map(async (doc) => {
       const docLabel = doc.type === "informe" ? "Informe de Gestion" : "Acta Legal";
-      const userPrompt = `DOCUMENTO ORIGINAL (${doc.sourceType === "markdown" ? "Markdown" : "HTML"}, tipo: ${docLabel}):\n---\n${doc.content}\n---\n\nINSTRUCCION DEL USUARIO:\n${instruction}${additionalContent}\n\nSi la instruccion o la informacion adicional aplica a este documento (${docLabel}), integra los cambios solicitados. Si NO aplica a este tipo de documento, devuelve el documento exactamente como esta.\n\nDevuelve el documento COMPLETO en formato Markdown.`;
+      const userPrompt = `DOCUMENTO ORIGINAL (${doc.sourceType === "markdown" ? "Markdown" : "HTML"}, tipo: ${docLabel}):\n---\n${doc.content}\n---\n\nINSTRUCCION DEL USUARIO:\n${instruction}${additionalContent}\n\nSi la instruccion o la informacion adicional aplica a este documento (${docLabel}), integra los cambios solicitados. Si NO aplica a este tipo de documento, devuelve el documento exactamente como esta.\n\nDevuelve el documento COMPLETO en formato Markdown.${doc.conMarcadores ? ` ${REGLA_DE_MARCADORES}` : ""}`;
 
       const config = configDeFuncion(TIPOS.correccion);
       const peticion = {
@@ -288,7 +329,7 @@ export async function POST(req: NextRequest) {
       // Guardarlo sustituiría el documento bueno por uno mutilado, así que se
       // descarta y se le dice al usuario.
       const cut = response.stop_reason === "max_tokens";
-      return { type: doc.type, text, tokens, cut };
+      return { type: doc.type, text, tokens, cut, conMarcadores: doc.conMarcadores === true };
     }));
 
     const cutDocs = results.filter((r) => r.cut).map((r) => r.type);
@@ -299,6 +340,10 @@ export async function POST(req: NextRequest) {
       "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
     ];
     const period = `${monthNames[month - 1]} ${year}`;
+    // El acta de una reunión lleva su fecha completa, no el mes: la corrección no la cambia.
+    const periodoDelActa = meetingId ? ((await fechaDeLaReunion(meetingId, session.user.id)) ?? period) : period;
+    // La misma marca con que se generó: sin ella, la versión corregida perdía el nombre, el logo y el color de la empresa.
+    const marca = IS_DEMO ? null : await leerMarca(session.user.id);
 
     // Generate HTML and upload all corrected documents
     const { put } = await import("@vercel/blob");
@@ -312,12 +357,15 @@ export async function POST(req: NextRequest) {
       totalTokens += result.tokens;
       updatedDocs.push(result.type);
 
+      const caras = result.type === "acta" && result.conMarcadores ? carasDelActa(result.text) : null;
+      const contenido = caras?.limpia ?? result.text;
       const html = generatePdfHtml({
         title: result.type === "acta" ? "Acta de Reunion" : "Informe de Gestion",
         propertyName,
-        period,
-        content: result.text,
+        period: result.type === "acta" ? periodoDelActa : period,
+        content: contenido,
         type: result.type,
+        ...(marca ?? {}),
       });
 
       const blobKey = result.type === "acta" ? "actaHtml" : "informeHtml";
@@ -329,13 +377,28 @@ export async function POST(req: NextRequest) {
       // Save updated markdown
       const mdKey = result.type === "acta" ? "actaMarkdown" : "informeMarkdown";
       uploads.push(
-        put(`generations/${generationId}/${result.type}.md`, result.text, { access: "private", contentType: "text/markdown", addRandomSuffix: true })
+        put(`generations/${generationId}/${result.type}.md`, contenido, { access: "private", contentType: "text/markdown", addRandomSuffix: true })
           .then((blob) => { newUrls[mdKey] = blob.url; })
       );
+
+      // Lo que lee la pestaña «Acta» de Reuniones: sin actualizarlo, allí seguía el texto viejo con los pendientes viejos.
+      if (result.type === "acta" && outputFiles?.actaReferencias) {
+        newUrls.actaPendientes = pendientesGuardadosTrasCorregir(outputFiles.actaPendientes, result.text);
+        if (caras) {
+          uploads.push(
+            put(`generations/${generationId}/acta-referencias.md`, caras.conMarcadores, { access: "private", contentType: "text/markdown", addRandomSuffix: true })
+              .then((blob) => { newUrls.actaReferencias = blob.url; })
+          );
+        } else {
+          delete newUrls.actaReferencias; // sin minutos: Reuniones muestra el documento corregido (acta-estado.ts)
+        }
+      }
     }
 
     // Delete stale PPTX if informe was corrected — it will auto-regenerate
     if (updatedDocs.includes("informe")) {
+      // La pantalla la vuelve a armar si se había pedido; las de antes de guardar esa marca se perdían aquí.
+      if (newUrls.presentacionPptx) newUrls.pptxRequested = "1";
       delete newUrls.presentacionPptx;
     }
 
@@ -350,7 +413,7 @@ export async function POST(req: NextRequest) {
       try {
         const { analyzeActaRequirements } = await import("@/lib/ai/acta-requirements");
         const requirements = await conConsumo({ userId: session.user.id, ref: { tipo: "generacion", id: generationId } }, () =>
-          analyzeActaRequirements(actaResult.text),
+          analyzeActaRequirements(actaResult.conMarcadores ? carasDelActa(actaResult.text).limpia : actaResult.text),
         );
         newUrls.actaRequirements = JSON.stringify(requirements);
       } catch (e) {
@@ -369,6 +432,7 @@ export async function POST(req: NextRequest) {
     }
 
     const skipped = [
+      ...noLeidos.map((f) => `No pudimos leer «${f.nombre}» (${f.motivo}), así que no se tuvo en cuenta`),
       ...tooLong.map((d) => `${d.type === "acta" ? "El acta" : "El informe"} es demasiado extenso para corregirlo automáticamente`),
       ...cutDocs.map((t) => `La corrección ${t === "acta" ? "del acta" : "del informe"} no cupo completa y se descartó para no dañar el documento original`),
     ];

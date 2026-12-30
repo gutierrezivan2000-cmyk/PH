@@ -44,7 +44,7 @@ export default async function ConvocatoriaPage({
   const accent =
     admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor)
       ? admin.brandColor
-      : "#2F45E0";
+      : "#1C3160";
   const issuerName = admin?.company || admin?.name || "La Administración";
   const agenda = (Array.isArray(assembly.agenda) ? assembly.agenda : []) as string[];
   const isOrdinaria = assembly.type === "ordinaria";

@@ -9,6 +9,8 @@ import { registrarEvento } from "@/lib/agentes/eventos";
 import { blobAutorizado, primerBlobAjeno } from "@/lib/blob-owner";
 import { borrarBlobsPropios } from "@/lib/blob-owner-server";
 import { limiteBytesPara } from "@/lib/upload-limits";
+import { leerMarca } from "@/lib/documents/marca";
+import { esMarcadorDeFallo, motivoDeNoLectura, sinContenidoLegible, type ArchivoNoLeido } from "@/lib/parsers/lectura";
 
 export type BlobFileRef = { url: string; name: string; type: string; size: number };
 
@@ -231,18 +233,24 @@ async function ejecutarGeneracion(p: RunGenerationParams): Promise<void> {
     // redactaba igual: salía un acta completa —con asistentes, quórum y
     // decisiones inventados— marcada como «completada» y lista para descargar.
     // Un acta es un documento legal: es preferible fallar y decirlo.
-    const MARCADOR_FALLO = /—\s*(no se pudo procesar|Error al procesar)/i;
-    const ilegibles = fileContents.filter((f) => MARCADOR_FALLO.test(f.text)).map((f) => f.name);
+    // Y si solo falla ALGUNO, el documento sale, pero diciendo cuáles faltan (`archivosNoLeidos`): antes el resultado contaba como
+    // «usado» un .doc o un PDF escaneado que nadie había leído.
+    const noLeidos: ArchivoNoLeido[] = fileContents
+      .filter((f) => sinContenidoLegible(f.text))
+      .map((f) => ({ nombre: f.name, motivo: motivoDeNoLectura(f.name, f.text) }));
+    const ilegibles = noLeidos.map((f) => `${f.nombre}: ${f.motivo}`);
     const utiles = fileContents.filter(
-      (f) => !MARCADOR_FALLO.test(f.text) && f.text.replace(/\[[^\]]*\]/g, "").trim().length > 40
+      (f) => !esMarcadorDeFallo(f.text) && f.text.replace(/\[[^\]]*\]/g, "").trim().length > 40
     );
     const textoDelAdmin = (p.additionalText || "").trim();
 
     if (p.blobFiles.length > 0 && utiles.length === 0 && textoDelAdmin.length < 80) {
       throw new Error(
-        `No se pudo leer ninguno de los archivos subidos (${ilegibles.join(", ")}). ` +
+        (ilegibles.length > 0
+          ? `No se pudo leer ninguno de los archivos subidos (${ilegibles.join("; ")}). `
+          : "Los archivos subidos casi no traen información. ") +
           `No se generó el documento para no redactarlo sin información. ` +
-          `Revisa que el audio no esté dañado o sube la transcripción como archivo de texto.`
+          `Sube otra versión de los archivos o escribe lo que pasó en «Información adicional».`
       );
     }
 
@@ -251,7 +259,7 @@ async function ejecutarGeneracion(p: RunGenerationParams): Promise<void> {
     // acta que redactar: solo quedaría inventarla.
     if (p.includeActa && transcriptionParts.length === 0 && ilegibles.length > 0 && textoDelAdmin.length < 200) {
       throw new Error(
-        `La grabación no se pudo transcribir (${ilegibles.join(", ")}), así que no hay de dónde ` +
+        `La grabación no se pudo transcribir (${ilegibles.join("; ")}), así que no hay de dónde ` +
           `redactar el acta. Vuelve a subir el audio, o pega lo ocurrido en «Información adicional».`
       );
     }
@@ -280,14 +288,7 @@ async function ejecutarGeneracion(p: RunGenerationParams): Promise<void> {
     await updateProgress(60);
 
     // Per-administrator branding shown on the documents.
-    const brandUser = await db.user
-      .findUnique({ where: { id: p.userId }, select: { company: true, logoUrl: true, brandColor: true } })
-      .catch(() => null);
-    const branding = {
-      companyName: brandUser?.company ?? null,
-      logoUrl: brandUser?.logoUrl ?? null,
-      brandColor: brandUser?.brandColor ?? null,
-    };
+    const branding = await leerMarca(p.userId);
 
     const informeHtml = (informeText && p.includeInforme) ? generatePdfHtml({
       title: "Informe de Gestion", propertyName: p.propertyName, period, content: informeText, type: "informe", ...branding,
@@ -334,7 +335,7 @@ async function ejecutarGeneracion(p: RunGenerationParams): Promise<void> {
       try {
         const slidesData = parseMarkdownToSlides(informeText, p.propertyName, period);
         const { generatePptx } = await import("@/lib/documents/pptx-generator");
-        const pptxBuffer = await generatePptx(slidesData);
+        const pptxBuffer = await generatePptx(slidesData, { color: branding.brandColor, empresa: branding.companyName });
         const pptxBlob = await put(
           `generations/${p.generationId}/presentacion.pptx`,
           pptxBuffer,
@@ -346,6 +347,7 @@ async function ejecutarGeneracion(p: RunGenerationParams): Promise<void> {
       }
     }
     if (p.includePptx) blobUrls.pptxRequested = "1";
+    if (noLeidos.length > 0) blobUrls.archivosNoLeidos = JSON.stringify(noLeidos);
 
     await updateProgress(90);
 

@@ -6,12 +6,20 @@ import { db } from "@/lib/db";
 import { ensureAdminSchema } from "@/lib/ensure-admin-schema";
 import { rateLimit } from "@/lib/rate-limit";
 import { LIMITES, cuerpoComoObjeto, textoAcotado } from "@/lib/validar-entrada";
+import { tieneRespuestaNueva } from "@/lib/tickets";
 
 /** Tickets nuevos por persona: el tope por hora frena ráfagas y el diario, el goteo; un uso normal queda lejos de ambos. */
 const MAX_TICKETS_POR_HORA = 5;
 const MAX_TICKETS_POR_DIA = 20;
 
-export async function GET(_req: NextRequest) {
+/** La última respuesta del equipo que la persona puede leer (las notas internas no cuentan). */
+const ULTIMA_DEL_EQUIPO = { where: { internal: false, fromAdmin: true }, take: 1, orderBy: { createdAt: "desc" }, select: { createdAt: true } } as const;
+
+/**
+ * GET /api/tickets → { tickets }. Con `?conteo=1` → { nuevas }: cuántos tickets tienen una respuesta sin leer (para el menú).
+ */
+export async function GET(req: NextRequest) {
+  const soloConteo = new URL(req.url ?? "", "http://local").searchParams.get("conteo") === "1";
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
@@ -19,6 +27,7 @@ export async function GET(_req: NextRequest) {
 
   if (process.env.DEMO_MODE === "true") {
     const { getDemoTickets } = await import("@/lib/demo-store");
+    if (soloConteo) return NextResponse.json({ nuevas: 0 });
     return NextResponse.json({ tickets: getDemoTickets(session.user.id) });
   }
 
@@ -27,6 +36,16 @@ export async function GET(_req: NextRequest) {
   // input" instead of showing an error.
   try {
     await ensureAdminSchema();
+    if (soloConteo) {
+      const filas = await db.ticket.findMany({
+        where: { userId: session.user.id },
+        select: { status: true, userSeenAt: true, messages: ULTIMA_DEL_EQUIPO },
+        orderBy: { updatedAt: "desc" },
+        take: 50, // los más recientes: una respuesta nueva mueve el ticket arriba
+      });
+      const nuevas = filas.filter((t) => tieneRespuestaNueva({ ...t, ultimaDelEquipo: t.messages[0]?.createdAt ?? null })).length;
+      return NextResponse.json({ nuevas });
+    }
     const tickets = await db.ticket.findMany({
       where: { userId: session.user.id },
       // Solo lo que la pantalla muestra: ni el administrador asignado (assignedTo) ni quién escribió cada mensaje.
@@ -38,6 +57,7 @@ export async function GET(_req: NextRequest) {
         priority: true,
         createdAt: true,
         updatedAt: true,
+        userSeenAt: true,
         // El mismo filtro que el detalle («Never expose internal notes to
         // users»). Sin él, la nota interna que un administrador escribe con el
         // candado se convertía en el mensaje más reciente del ticket y su
@@ -52,7 +72,13 @@ export async function GET(_req: NextRequest) {
       },
       orderBy: { updatedAt: "desc" },
     });
-    return NextResponse.json({ tickets });
+    // El último mensaje solo dice si hay respuesta sin leer cuando es del equipo; si la persona escribió después, ya la leyó.
+    return NextResponse.json({
+      tickets: tickets.map(({ userSeenAt, ...t }) => ({
+        ...t,
+        nueva: tieneRespuestaNueva({ status: t.status, userSeenAt, ultimaDelEquipo: t.messages[0]?.fromAdmin ? t.messages[0].createdAt : null }),
+      })),
+    });
   } catch (error) {
     console.error("[api/tickets GET]", error);
     return NextResponse.json({ error: "Error al cargar los tickets" }, { status: 500 });

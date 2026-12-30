@@ -4,10 +4,8 @@ Actualizado el 24 de diciembre de 2026. La aplicación está lista para vender; 
 
 ## 1. Bloquea las ventas
 
-1. **Dominio.** `management.sophiagrouph.com` todavía apunta al parking del proveedor del dominio y muestra «Esta conexión no es privada».
-   En el panel de DNS: borra los registros **A** de `management` y crea un **CNAME** `management` → `a65182470c7f70f6.vercel-dns-017.com`
-   (o un **A** → `76.76.21.21`). Vercel emite el certificado solo, en minutos. Mientras tanto la app responde en `ph-lake.vercel.app`, pero
-   los enlaces de los correos y la entrada con Google usan el dominio propio.
+1. ~~**Dominio.**~~ Resuelto el 28 de diciembre de 2026: en Hostinger, `management` es un CNAME a `a65182470c7f70f6.vercel-dns-017.com`.
+   El certificado se renueva solo. Si algún día vuelve a salir «conexión no privada», revisa que ese registro siga así.
 2. **ePayco en producción** (Vercel → Settings → Environment Variables → Production): `EPAYCO_PUBLIC_KEY`, `EPAYCO_PRIVATE_KEY`,
    `EPAYCO_P_CUST_ID`, `EPAYCO_P_KEY` reales y **`EPAYCO_TEST` distinto de `true`**. Con `EPAYCO_TEST=true` nadie queda activado: los pagos
    de prueba no abren un plan. Después haz **una compra real** del plan Pro con otra cuenta y comprueba que quede activo.
@@ -19,7 +17,7 @@ Actualizado el 24 de diciembre de 2026. La aplicación está lista para vender; 
 - `NEXT_PUBLIC_WHATSAPP_SUPPORT_URL` (por ejemplo `https://wa.me/57…`): sin ella la página ofrece el correo de soporte.
 - `NEXT_PUBLIC_APP_URL=https://management.sophiagrouph.com`.
 - Que `DEMO_MODE` y `NEXT_PUBLIC_DEMO_MODE` no estén en `true` en Production, y que **`OPEN_TESTING` no exista** (o no valga `true`).
-- Que un abogado lea las guías de Themis (Asistente IA → Themis → «Lo que ya sabe»). La Ley 675 y el art. 382 del CGP se cotejaron con el
+- Que un abogado lea las guías de Themis (Agentes → Themis → «Lo que ya sabe»). La Ley 675 y el art. 382 del CGP se cotejaron con el
   texto oficial; las demás normas, con búsquedas y varias fuentes.
 
 ## 3. Qué cambió para quienes ya tenían cuenta

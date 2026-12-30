@@ -2,6 +2,7 @@ export const runtime = "nodejs";
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireElite } from "@/lib/elite-auth";
+import { rechazoSinVigencia } from "@/lib/elite-vigencia";
 import { db } from "@/lib/db";
 import { cupoMensualRestante } from "@/lib/generation/cupo-lote";
 import { primerBlobAjeno } from "@/lib/blob-owner";
@@ -108,6 +109,8 @@ export async function POST(req: NextRequest) {
       { status: 403 }
     );
   }
+  const rechazo = rechazoSinVigencia(elite);
+  if (rechazo) return rechazo;
 
   // Freno por usuario: cada lote encola trabajo de IA de pago. Cierra en falso si la base falla (sin contador no hay freno).
   const rl = await rateLimit(`empresa-batch:${elite.userId}`, { max: 20, windowMs: 10 * 60 * 1000, failClosed: true });

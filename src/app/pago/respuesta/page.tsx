@@ -2,6 +2,23 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 import { CheckCircle2, Clock, XCircle } from "lucide-react";
+import type { VistaDelPago } from "@/lib/pagos-residentes";
+import { VolverAlPortal } from "./VolverAlPortal";
+
+const VERDE = { color: "#15803d", bg: "#f0fdf4", border: "#bbf7d0" };
+const AMBAR = { color: "#b45309", bg: "#fffbeb", border: "#fde68a" };
+const ROJO = { color: "#b91c1c", bg: "#fef2f2", border: "#fecaca" };
+const GRIS = { color: "#4b5563", bg: "#f9fafb", border: "#e5e7eb" };
+
+const VISTAS: Record<VistaDelPago | "sin_referencia", { icon: typeof Clock; title: string; msg: string } & typeof GRIS> = {
+  aprobado: { icon: CheckCircle2, ...VERDE, title: "Pago aprobado", msg: "Tu pago fue procesado correctamente. Tu estado de cuenta se actualizará en unos minutos." },
+  por_revisar: { icon: CheckCircle2, ...VERDE, title: "Pago aprobado", msg: "ePayco aprobó tu pago y la administración debe revisarlo antes de abonarlo a tu cuenta. Guarda la referencia por si te la piden." },
+  prueba: { icon: Clock, ...AMBAR, title: "Fue un pago de prueba", msg: "No se cobró dinero y tu saldo no cambia. La administración todavía tiene el pago en línea en modo de pruebas." },
+  en_proceso: { icon: Clock, ...AMBAR, title: "Pago en proceso", msg: "Tu banco todavía no lo confirma. Tu saldo se actualizará solo cuando lo apruebe; no pagues otra vez mientras tanto." },
+  sin_cobro: { icon: XCircle, ...ROJO, title: "El pago no se completó", msg: "No se abonó nada a tu cuenta: el pago fue rechazado, cancelado o se venció. Vuelve a tu portal para intentarlo de nuevo." },
+  confirmando: { icon: Clock, ...GRIS, title: "Estamos confirmando tu pago", msg: "ePayco todavía no nos responde por este pago. Si se aprobó, tu estado de cuenta se actualizará solo. Revísalo en unos minutos." },
+  sin_referencia: { icon: Clock, ...GRIS, title: "No sabemos si pagaste", msg: "Llegaste aquí sin los datos del pago. Si alcanzaste a pagar, tu estado de cuenta se actualizará solo; si no, vuelve a tu portal e inténtalo de nuevo." },
+};
 
 // ePayco redirects the resident here with ?ref_payco=... after the checkout.
 export default async function PagoRespuestaPage({
@@ -11,32 +28,26 @@ export default async function PagoRespuestaPage({
 }) {
   const sp = await searchParams;
   const refRaw = sp.ref_payco ?? sp.x_ref_payco;
-  const ref = Array.isArray(refRaw) ? refRaw[0] : refRaw;
+  const refRecibida = Array.isArray(refRaw) ? refRaw[0] : refRaw;
+  // Si la persona cierra la ventana de pago, a veces llega la palabra «undefined» en lugar de una referencia.
+  const ref = refRecibida && /^[A-Za-z0-9-]{4,40}$/.test(refRecibida) && refRecibida !== "undefined" ? refRecibida : null;
 
-  let status: "approved" | "pending" | "rejected" | "unknown" = "unknown";
-  if (ref && /^[A-Za-z0-9-]{4,40}$/.test(ref) && process.env.DEMO_MODE !== "true") {
+  let vista: VistaDelPago | "sin_referencia" = ref ? "confirmando" : "sin_referencia";
+  if (ref && process.env.DEMO_MODE !== "true") {
     try {
       const { verifyTransaction } = await import("@/lib/epayco");
       const v = await verifyTransaction(ref);
       if (v.success) {
-        if (v.status === "approved") status = "approved";
-        else if (v.status === "pending") status = "pending";
-        else if (v.status === "rejected") status = "rejected";
         // Respaldo del aviso de ePayco: si es un pago de administración, se acredita (una sola vez) con esta misma consulta.
-        const { conciliarDesdeRespuesta } = await import("@/lib/pagos-residentes");
-        await conciliarDesdeRespuesta(v.data ?? {}, ref);
+        const { conciliarDesdeRespuesta, vistaDelPago } = await import("@/lib/pagos-residentes");
+        vista = vistaDelPago(v.data ?? {}, await conciliarDesdeRespuesta(v.data ?? {}, ref));
       }
     } catch {
       /* show generic */
     }
   }
 
-  const cfg = {
-    approved: { icon: CheckCircle2, color: "#15803d", bg: "#f0fdf4", border: "#bbf7d0", title: "¡Pago aprobado!", msg: "Tu pago fue procesado correctamente. Tu estado de cuenta se actualizará en unos minutos." },
-    pending: { icon: Clock, color: "#b45309", bg: "#fffbeb", border: "#fde68a", title: "Pago en proceso", msg: "Tu pago está siendo procesado. Te confirmaremos y tu saldo se actualizará una vez la entidad lo apruebe." },
-    rejected: { icon: XCircle, color: "#b91c1c", bg: "#fef2f2", border: "#fecaca", title: "Pago no aprobado", msg: "El pago no pudo completarse. No se realizó ningún cargo. Puedes intentarlo nuevamente desde tu portal." },
-    unknown: { icon: Clock, color: "#4b5563", bg: "#f9fafb", border: "#e5e7eb", title: "Estamos confirmando tu pago", msg: "Recibimos tu transacción y la estamos verificando. Tu estado de cuenta se actualizará automáticamente al confirmarse." },
-  }[status];
+  const cfg = VISTAS[vista];
   const Icon = cfg.icon;
 
   return (
@@ -52,9 +63,7 @@ export default async function PagoRespuestaPage({
             Referencia: {ref}
           </p>
         )}
-        <p style={{ fontSize: 12.5, color: "#9ca3af", margin: 0 }}>
-          Puedes cerrar esta ventana y volver a tu portal cuando quieras.
-        </p>
+        <VolverAlPortal />
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useParams, useRouter } from "next/navigation";
 import { Header } from "@/components/dashboard/Header";
+import { pedirJSON, URL_RESPUESTAS_DE_SOPORTE } from "@/components/dashboard/datosIndice";
 import { abrirSoporte, useSoporteDisponible } from "@/components/dashboard/soporte";
 import {
   Aviso,
@@ -197,6 +198,9 @@ export default function SoporteTicketPage() {
       if (!res.ok) throw new Error("Error al cargar el ticket");
       const data = await res.json();
       setTicket(data.ticket);
+      setError(null);
+      // Abrirlo lo marca como leído en el servidor: el conteo del menú baja enseguida.
+      void pedirJSON(URL_RESPUESTAS_DE_SOPORTE, { fresco: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error desconocido");
     } finally {

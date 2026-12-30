@@ -8,10 +8,13 @@ import type { AgentId } from "@/lib/agents";
  */
 const CLAVE = "sophia-pedido";
 const VIGENCIA_MS = 60_000;
+export const EVENTO_PEDIDO = "sophia-pedido";
 
 export function dejarPedido(agente: AgentId, texto: string): void {
   try {
     sessionStorage.setItem(CLAVE, JSON.stringify({ agente, texto, t: Date.now() }));
+    // Si el chat de ese agente ya está abierto no hay navegación que lo despierte: se le avisa.
+    window.dispatchEvent(new Event(EVENTO_PEDIDO));
   } catch {
     /* sin almacenamiento: el chat se abre vacío y la persona vuelve a escribir */
   }

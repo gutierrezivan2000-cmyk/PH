@@ -3,6 +3,7 @@ export const maxDuration = 60;
 
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { leerMarca } from "@/lib/documents/marca";
 import { parseMarkdownToSlides } from "@/lib/documents/slide-parser";
 
 /**
@@ -66,14 +67,12 @@ export async function POST(req: NextRequest) {
     }
 
     // Fetch the markdown content from private blob
-    console.log(`[generate/pptx] Fetching markdown from: ${markdownUrl}`);
     const { get } = await import("@vercel/blob");
     const mdBlob = await get(markdownUrl, { access: "private" });
     if (!mdBlob) {
       return NextResponse.json({ error: "No se pudo leer el informe guardado" }, { status: 500 });
     }
     const informeText = await new Response(mdBlob.stream).text();
-    console.log(`[generate/pptx] Markdown fetched: ${informeText.length} chars`);
 
     // Generate period string
     const monthNames = [
@@ -84,12 +83,11 @@ export async function POST(req: NextRequest) {
 
     // Parse slides
     const slidesData = parseMarkdownToSlides(informeText, propertyName, period);
-    console.log(`[generate/pptx] Parsed ${slidesData.slides.length} slides`);
 
     // Generate PPTX
     const { generatePptx } = await import("@/lib/documents/pptx-generator");
-    const pptxBuffer = await generatePptx(slidesData);
-    console.log(`[generate/pptx] Generated ${pptxBuffer.length} bytes`);
+    const marca = await leerMarca(session.user.id);
+    const pptxBuffer = await generatePptx(slidesData, { color: marca.brandColor, empresa: marca.companyName });
 
     // Upload to Blob
     const { put } = await import("@vercel/blob");
@@ -98,7 +96,6 @@ export async function POST(req: NextRequest) {
       pptxBuffer,
       { access: "private", contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", addRandomSuffix: true }
     );
-    console.log(`[generate/pptx] Uploaded to: ${pptxBlob.url}`);
 
     // Update the generation record with the PPTX URL
     if (!IS_DEMO) {

@@ -7,6 +7,9 @@ import {
 } from "lucide-react";
 import { Header } from "@/components/dashboard/Header";
 import { ComingSoon } from "@/components/dashboard/ComingSoon";
+import { FalloDeCarga } from "@/components/dashboard/FalloDeCarga";
+import { pedirDatos, type Fallo } from "@/components/dashboard/carga";
+import { conPropiedad, propiedadInicial, propiedadRecordada, recordarPropiedad } from "@/components/dashboard/propiedadElegida";
 import { useModulos } from "@/components/dashboard/useModulos";
 import { fmtCOP, computeAgingReport, parseMontoCOP, parsePorcentaje } from "@/lib/cartera";
 import { waLink, paymentReminderMessage } from "@/lib/whatsapp";
@@ -20,7 +23,7 @@ import {
   CabeceraPieza,
   Campo,
   Entrada,
-  ErrorCarga,
+  EnlaceAviso,
   Esqueleto,
   Estado,
   Etiqueta,
@@ -270,9 +273,10 @@ function CarteraPage() {
   const [units, setUnits] = useState<UnitRow[]>([]);
   const [kpis, setKpis] = useState<CarteraKpis | null>(null);
   const [loading, setLoading] = useState(true);
-  // «No se pudo cargar» no es lo mismo que «no hay nada»: sin distinguirlos, un fallo de red decía que la propiedad no tenía unidades.
-  const [propsError, setPropsError] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  // «No se pudo cargar» no es lo mismo que «no hay nada» (un fallo de red decía que la propiedad no tenía unidades), ni un plan vencido es
+  // un problema de conexión: cada fallo trae sus palabras y su salida.
+  const [propsFallo, setPropsFallo] = useState<Fallo | null>(null);
+  const [fallo, setFallo] = useState<Fallo | null>(null);
   // Propiedad cuya cartera está en pantalla: mientras no sea la elegida se pinta el esqueleto, nunca las cifras de la anterior.
   const [loadedFor, setLoadedFor] = useState("");
   const reqSeq = useRef(0);
@@ -333,7 +337,7 @@ function CarteraPage() {
   const load = useCallback(async (pid: string) => {
     if (!pid) return;
     const seq = ++reqSeq.current;
-    setLoadError(false);
+    setFallo(null);
     // Aparte y sin esperar: si falla, la cartera se ve igual.
     fetch(`/api/cartera/pagos-en-linea?propertyId=${pid}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -341,45 +345,34 @@ function CarteraPage() {
         if (seq === reqSeq.current && Array.isArray(d?.orders)) setOnlineOrders(d.orders);
       })
       .catch(() => {});
-    try {
-      const res = await fetch(`/api/cartera?propertyId=${pid}`);
-      const data = await res.json().catch(() => ({}));
-      if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad
-      if (res.status === 403 && data.code === "plan_upgrade") {
-        setUpgrade(true);
-        return;
-      }
-      if (!res.ok) {
-        setLoadError(true);
-        return;
-      }
-      setUpgrade(false);
-      setUnits(data.units || []);
-      setKpis(data.kpis || null);
-      setLoadedFor(pid);
-      if (data.meta?.tasaMora != null) {
-        setRate((prev) => prev || String(data.meta.tasaMora));
-      }
-    } catch {
-      if (seq === reqSeq.current) setLoadError(true);
+    const r = await pedirDatos<{ units?: UnitRow[]; kpis?: CarteraKpis; meta?: { tasaMora?: number | null } }>(`/api/cartera?propertyId=${pid}`);
+    if (seq !== reqSeq.current) return; // llegó tarde: ya se cambió de propiedad
+    if (!r.ok) {
+      if (r.datos.code === "plan_upgrade") setUpgrade(true);
+      else setFallo(r.fallo);
+      return;
     }
+    setUpgrade(false);
+    setUnits(r.datos.units || []);
+    setKpis(r.datos.kpis || null);
+    setLoadedFor(pid);
+    const tasa = r.datos.meta?.tasaMora;
+    if (tasa != null) setRate((prev) => prev || String(tasa));
   }, []);
 
   useEffect(() => {
-    fetch("/api/properties")
-      .then((r) => r.json())
-      .then((data) => {
-        if (!Array.isArray(data)) {
-          setPropsError(true);
-          return;
-        }
-        if (data.length > 0) {
-          setProperties(data.map((p: Property) => ({ id: p.id, name: p.name })));
-          setPropertyId(data[0].id);
-        }
-      })
-      .catch(() => setPropsError(true))
-      .finally(() => setLoading(false));
+    pedirDatos<Property[]>("/api/properties").then((r) => {
+      setLoading(false);
+      if (!r.ok) {
+        setPropsFallo(r.fallo);
+        return;
+      }
+      setProperties(r.datos.map((p) => ({ id: p.id, name: p.name })));
+      const inicial = propiedadInicial(r.datos);
+      // Si vino en la dirección, se recuerda para las demás pantallas.
+      if (inicial && inicial === propiedadRecordada()) recordarPropiedad(inicial);
+      setPropertyId(inicial);
+    });
   }, []);
 
   useEffect(() => {
@@ -449,6 +442,11 @@ function CarteraPage() {
       active = false;
     };
   }, [chUnit, units]);
+
+  function elegirPropiedad(id: string) {
+    recordarPropiedad(id);
+    setPropertyId(id);
+  }
 
   function irAlPanel() {
     setTimeout(() => document.getElementById("ca-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
@@ -996,15 +994,9 @@ function CarteraPage() {
             />
           )}
 
-          {!loading && propsError && (
-            <ErrorCarga
-              titulo="No pudimos cargar tus copropiedades."
-              texto="Es un problema de conexión; tus datos siguen guardados."
-              acciones={<Boton variante="secundario" onClick={() => window.location.reload()}>Reintentar</Boton>}
-            />
-          )}
+          {propsFallo && <FalloDeCarga fallo={propsFallo} titulo="No pudimos cargar tus copropiedades." alReintentar={() => window.location.reload()} />}
 
-          {!loading && !upgrade && !propsError && properties.length === 0 && (
+          {!loading && !upgrade && !propsFallo && properties.length === 0 && (
             <Vacio
               titulo="Crea una propiedad primero para gestionar su cartera."
               texto="La cartera se lleva por copropiedad: sus unidades, sus cuotas y sus pagos."
@@ -1019,19 +1011,20 @@ function CarteraPage() {
                 <PestanasUnidas
                   etiquetaAccesible="Copropiedad"
                   valor={propertyId}
-                  alCambiar={setPropertyId}
+                  alCambiar={elegirPropiedad}
                   items={properties.map((p) => ({ id: p.id, etiqueta: p.name }))}
                 />
               </div>
 
-              {loadError && (
-                <ErrorCarga
+              {fallo && (
+                <FalloDeCarga
+                  fallo={fallo}
                   titulo="No pudimos cargar la cartera."
-                  texto="Es un problema de conexión, no que la propiedad esté vacía. Tus cobros y pagos siguen guardados."
-                  acciones={<Boton variante="secundario" onClick={() => load(propertyId)}>Reintentar</Boton>}
+                  alReintentar={() => load(propertyId)}
+                  sobreElPlan="Tus cobros y pagos siguen guardados: vuelven a aparecer cuando tengas un plan vigente."
                 />
               )}
-              {!loadError && loadedFor !== propertyId && <Esqueleto variante="completo" filas={4} etiquetaAccesible="Cargando la cartera…" />}
+              {!fallo && loadedFor !== propertyId && <Esqueleto variante="completo" filas={4} etiquetaAccesible="Cargando la cartera…" />}
               {loadedFor === propertyId && (
               <>
               {/* Pagos en línea que no se pudieron acreditar solos: lo primero que se debe mirar, porque hay plata recibida sin anotar. */}
@@ -1400,7 +1393,9 @@ function CarteraPage() {
                             {!cartaU?.email && (
                               <span className="ca-sincorreo">
                                 <Estado tipo="falta" tamLetra={14}>La unidad no tiene correo</Estado>
-                                Copia el texto para enviarlo por otro medio.
+                                Agrégalo en{" "}
+                                <EnlaceAviso href={conPropiedad("/dashboard/residentes", propertyId)}>Residentes</EnlaceAviso> con «Editar datos», o copia el texto
+                                para enviarlo por otro medio.
                               </span>
                             )}
                           </div>
@@ -1518,7 +1513,7 @@ function CarteraPage() {
                   tono="sky"
                   titulo="Esta propiedad aún no tiene unidades"
                   texto="Importa tu listado desde un archivo y la IA lo organiza, o agrégalas a mano. Puedes incluir cuota y coeficiente en la misma línea."
-                  acciones={<Boton href="/dashboard/residentes" flecha="crea">Agregar unidades</Boton>}
+                  acciones={<Boton href={conPropiedad("/dashboard/residentes", propertyId)} flecha="crea">Agregar unidades</Boton>}
                 />
               ) : (
                 <Seccion

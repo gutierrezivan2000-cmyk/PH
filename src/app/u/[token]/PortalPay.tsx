@@ -1,37 +1,8 @@
 "use client";
 
 import { useState } from "react";
-
-declare global {
-  interface Window {
-    ePayco?: {
-      checkout: {
-        configure: (opts: { key: string; test: boolean }) => {
-          open: (data: Record<string, string>) => void;
-        };
-      };
-    };
-  }
-}
-
-function loadCheckout(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (window.ePayco) return resolve();
-    const existing = document.querySelector<HTMLScriptElement>('script[data-epayco="1"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error("load")));
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = "https://checkout.epayco.co/checkout.js";
-    s.async = true;
-    s.dataset.epayco = "1";
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("load"));
-    document.body.appendChild(s);
-  });
-}
+import { AVISO_EPAYCO_BLOQUEADO, cargarEpayco } from "@/lib/epayco-cliente";
+import { recordarPortal } from "@/lib/portal-de-regreso";
 
 export function PortalPay({ token, balanceText, pruebas = false }: { token: string; balanceText: string; pruebas?: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -43,6 +14,12 @@ export function PortalPay({ token, balanceText, pruebas = false }: { token: stri
     setError("");
     setBusy(true);
     try {
+      // Primero la ventana de pago: si no puede abrir, no se deja un cobro pendiente que nadie va a pagar.
+      const ePayco = await cargarEpayco().catch(() => null);
+      if (!ePayco) {
+        setError(AVISO_EPAYCO_BLOQUEADO);
+        return;
+      }
       const res = await fetch("/api/portal/pay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -54,12 +31,8 @@ export function PortalPay({ token, balanceText, pruebas = false }: { token: stri
         return;
       }
       setTestMode(!!data.test);
-      await loadCheckout();
-      if (!window.ePayco) {
-        setError("No se pudo cargar la pasarela de pago. Intenta de nuevo.");
-        return;
-      }
-      const handler = window.ePayco.checkout.configure({ key: data.publicKey, test: !!data.test });
+      recordarPortal(token);
+      const handler = ePayco.checkout.configure({ key: data.publicKey, test: !!data.test });
       handler.open({
         name: data.name,
         description: data.description,
@@ -106,13 +79,13 @@ export function PortalPay({ token, balanceText, pruebas = false }: { token: stri
       >
         {busy ? "Abriendo pasarela…" : `Pagar ${balanceText} en línea`}
       </button>
-      {error && <p style={{ fontSize: 12.5, color: "#b91c1c", margin: "8px 0 0", textAlign: "center" }}>{error}</p>}
+      {error && <p role="alert" style={{ fontSize: 15, color: "#b91c1c", margin: "8px 0 0", textAlign: "center" }}>{error}</p>}
       {testMode && (
-        <p style={{ fontSize: 12, color: "#b45309", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 10, padding: "8px 12px", margin: "8px 0 0", textAlign: "center" }}>
+        <p style={{ fontSize: 14.5, color: "#b45309", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 16, padding: "8px 12px", margin: "8px 0 0", textAlign: "center" }}>
           <strong>Modo de pruebas:</strong> esta transacción es de prueba y <strong>no</strong> abonará a tu saldo.
         </p>
       )}
-      <p style={{ fontSize: 10.5, color: "#9ca3af", margin: "8px 0 0", textAlign: "center" }}>
+      <p style={{ fontSize: 13.5, color: "#55607A", margin: "8px 0 0", textAlign: "center" }}>
         Pago seguro procesado por ePayco directamente a la administración. El saldo se actualiza al confirmarse.
       </p>
     </div>

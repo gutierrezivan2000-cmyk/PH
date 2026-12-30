@@ -69,7 +69,8 @@ export const ESTADOS_DE_PQRS = ["en_proceso", "resuelto", "cerrado"] as const;
 
 export type DatosPago = { unidad: string; monto: number; metodo: (typeof METODOS_DE_PAGO)[number]; referencia: string | null; fecha: string };
 export type DatosMovimiento = { concepto: string; tipo: (typeof TIPOS_DE_MOVIMIENTO)[number]; monto: number; fecha: string; rubro: string | null };
-export type DatosRespuestaPqrs = { codigo: string; respuesta: string; estado: (typeof ESTADOS_DE_PQRS)[number] | null };
+/** `avisar`: mandarle también la respuesta por correo. Solo es verdadero si la tarjeta que aprobó la persona lo decía (ver proponerAccion). */
+export type DatosRespuestaPqrs = { codigo: string; respuesta: string; estado: (typeof ESTADOS_DE_PQRS)[number] | null; avisar: boolean };
 export type DatosBitacora = { nombre: string; tipo: "zona_comun" | "poliza"; fecha: string; proveedor: string | null; referencia: string | null; recurrenciaMeses: number | null };
 
 export function validarPago(e: Record<string, unknown>, hoy: string): Resultado<DatosPago> {
@@ -80,7 +81,9 @@ export function validarPago(e: Record<string, unknown>, hoy: string): Resultado<
   if (!unidad) return { ok: false, error: "Falta la unidad (por ejemplo «Apto 502»)." };
   if (!m) return { ok: false, error: "El monto debe ser un número mayor que cero (en pesos)." };
   if (!metodo) return { ok: false, error: `El método debe ser uno de: ${METODOS_DE_PAGO.join(", ")}.` };
-  if (!fecha) return { ok: false, error: "La fecha debe ser AAAA-MM-DD." };
+  if (!fecha || fecha < "2000-01-01") return { ok: false, error: "La fecha debe ser AAAA-MM-DD." };
+  // La misma regla de Cartera: un pago recibido no puede tener fecha futura (quedaría en el recaudo de un mes que no ha llegado).
+  if (fecha > hoy) return { ok: false, error: `La fecha del pago (${fecha}) está en el futuro (hoy es ${hoy}). Revísala.` };
   const referencia = txt(e.referencia, 1, 100);
   return { ok: true, datos: { unidad, monto: m, metodo, referencia, fecha }, resumen: `Registrar un pago de ${fmtCOP(m)} en ${unidad} por ${metodo} (${fecha})${referencia ? `, ref. ${referencia}` : ""}` };
 }
@@ -105,7 +108,7 @@ export function validarRespuestaPqrs(e: Record<string, unknown>): Resultado<Dato
   if (!/^PQR-[A-Z0-9]{4,10}$/.test(codigo)) return { ok: false, error: "El código de la PQRS debe verse así: PQR-ABC123." };
   if (!respuesta) return { ok: false, error: "La respuesta debe tener entre 10 y 4.000 caracteres." };
   if (estado === "invalido") return { ok: false, error: `El estado debe ser uno de: ${ESTADOS_DE_PQRS.join(", ")}.` };
-  return { ok: true, datos: { codigo, respuesta, estado }, resumen: `Responder la ${codigo}${estado ? ` y marcarla «${estado}»` : ""}. Texto completo que se enviará a la administración:\n${respuesta}` };
+  return { ok: true, datos: { codigo, respuesta, estado, avisar: e.avisar === true }, resumen: `Responder la ${codigo}${estado ? ` y marcarla «${estado.replace("_", " ")}»` : ""}. Esto es lo que leerá el residente:\n${respuesta}` };
 }
 
 export function validarBitacora(e: Record<string, unknown>, hoy: string): Resultado<DatosBitacora> {

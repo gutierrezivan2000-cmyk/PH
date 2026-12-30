@@ -10,6 +10,8 @@
  * sin red ni modelo.
  */
 
+import { textoParaPdf } from "@/lib/pdf-texto";
+
 export type FormatoArchivo = "xlsx" | "docx" | "pdf";
 
 export interface ArchivoGenerado {
@@ -171,12 +173,12 @@ export async function construirPdf(
     pie: { position: "absolute", bottom: 24, left: 44, right: 44, fontSize: 8, color: "#9ca3af", textAlign: "center" },
   });
 
-  const bloques: unknown[] = [React.createElement(Text, { style: s.titulo, key: "t" }, titulo || "Documento")];
+  const bloques: unknown[] = [React.createElement(Text, { style: s.titulo, key: "t" }, textoParaPdf(titulo || "Documento"))];
 
   (secciones || []).forEach((sec, i) => {
-    if (sec.titulo) bloques.push(React.createElement(Text, { style: s.seccion, key: `s${i}` }, sec.titulo));
+    if (sec.titulo) bloques.push(React.createElement(Text, { style: s.seccion, key: `s${i}` }, textoParaPdf(sec.titulo)));
     (sec.parrafos || []).forEach((p, j) =>
-      bloques.push(React.createElement(Text, { style: s.parrafo, key: `p${i}-${j}` }, String(p ?? "")))
+      bloques.push(React.createElement(Text, { style: s.parrafo, key: `p${i}-${j}` }, textoParaPdf(String(p ?? ""))))
     );
     (sec.tabla || []).forEach((fila, j) =>
       bloques.push(
@@ -187,7 +189,7 @@ export async function construirPdf(
             React.createElement(
               Text,
               { style: j === 0 ? s.celdaEnc : s.celda, key: `c${k}` },
-              String(celda ?? "")
+              textoParaPdf(String(celda ?? ""))
             )
           )
         )

@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2, Sparkles, Square, Volume2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useEstadoDeAudio } from "@/components/reuniones/useMotorDeAudio";
 import { Aviso, Boton, Campo, Entrada, Esqueleto, Etiqueta, Selector, Vacio, avisar } from "@/components/kit";
 import { ErrorApi, crearPersona, guardarHablantes, listarPersonas } from "@/lib/meetings/cliente";
@@ -101,9 +101,14 @@ export function TabHablantes({
     };
   }, [propertyId]);
 
-  // Cada vez que llegan voces nuevas (al abrir o tras guardar), el formulario parte de lo guardado.
+  // Cada vez que llegan voces nuevas (al abrir o tras guardar), el formulario parte de lo guardado. Si la reunión se recarga con las
+  // mismas voces, lo que la persona lleva escrito se conserva.
+  const cargadas = useRef("");
   useEffect(() => {
     if (!personas) return;
+    const clave = JSON.stringify([hablantes, personas]);
+    if (cargadas.current === clave) return;
+    cargadas.current = clave;
     const nuevas = Object.fromEntries(hablantes.map((h) => [h.label, eleccionInicial(h, personas)]));
     setElecciones(nuevas);
     setInicial(nuevas);
@@ -266,7 +271,7 @@ export function TabHablantes({
         <Boton cargando={guardando} textoCargando="Guardando…" disabled={!sucio || guardando} onClick={() => void guardar()}>
           Guardar nombres
         </Boton>
-        {!sucio && <p>No hay cambios por guardar.</p>}
+        <p>{sucio ? "Tienes nombres sin guardar." : "No hay cambios por guardar."}</p>
       </div>
     </div>
   );

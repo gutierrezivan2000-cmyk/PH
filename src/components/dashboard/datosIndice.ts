@@ -6,7 +6,7 @@ import { AGENT_IDS, isComingSoonAgent } from "@/lib/agents";
 /* ════════════════════════════════════════════════════════════════════
    Datos vivos del índice y del dock (SPEC «Guía» §f.1).
    Salen SOLO de rutas GET que ya existen (IMPL §8): /api/calendar,
-   /api/generations y /api/usage. Si una falla, su dato queda en null y el
+   /api/generations, /api/usage y /api/tickets. Si una falla, su dato queda en null y el
    índice no muestra nada.
 
    Es una caché mínima por URL, compartida con las pantallas:
@@ -27,17 +27,21 @@ export type DatosIndice = {
   documentos: { n: number; tope: boolean } | null;
   /** Acceso a /empresa: plan Élite o beta (/api/usage). */
   elite: boolean;
+  /** Soporte: tickets con una respuesta del equipo que la persona todavía no ha abierto. */
+  respuestasDeSoporte: number | null;
 };
 
 export const URL_CALENDARIO = "/api/calendar";
 export const URL_GENERACIONES = "/api/generations";
 const URL_USO = "/api/usage";
-const URLS = [URL_CALENDARIO, URL_GENERACIONES, URL_USO];
+/** Solo el conteo: el listado completo lo pide Configuración. */
+export const URL_RESPUESTAS_DE_SOPORTE = "/api/tickets?conteo=1";
+const URLS = [URL_CALENDARIO, URL_GENERACIONES, URL_USO, URL_RESPUESTAS_DE_SOPORTE];
 
 /** Dos pedidos de la misma URL en menos de esto comparten respuesta (Inicio + armazón al montar). */
 const VIGENCIA_MS = 2000;
 
-const SIN_DATOS: DatosIndice = { vencidas: null, porGenerar: null, documentos: null, elite: false };
+const SIN_DATOS: DatosIndice = { vencidas: null, porGenerar: null, documentos: null, elite: false, respuestasDeSoporte: null };
 
 /** Agentes lanzados (no «Próximamente»), de la configuración real de lib/agents. */
 export const AGENTES_ACTIVOS = AGENT_IDS.filter((id) => !isComingSoonAgent(id)).length;
@@ -61,6 +65,7 @@ function calcular(): DatosIndice {
   const cal = ultimos.get(URL_CALENDARIO) as { items?: unknown } | undefined;
   const gens = ultimos.get(URL_GENERACIONES);
   const uso = ultimos.get(URL_USO) as { planName?: string; planStatus?: string } | undefined;
+  const soporte = ultimos.get(URL_RESPUESTAS_DE_SOPORTE) as { nuevas?: unknown } | undefined;
   const items: ItemCalendario[] | null = Array.isArray(cal?.items) ? (cal.items as ItemCalendario[]) : null;
   const pendientes = items?.filter((it) => it.status === "pending" && typeof it.dueDate === "string") ?? null;
   return {
@@ -70,6 +75,7 @@ function calcular(): DatosIndice {
       ? { n: gens.filter((g: { status?: string }) => g.status === "completed").length, tope: gens.length >= 100 }
       : null,
     elite: Boolean(uso && (uso.planName === "elite" || uso.planStatus === "beta")),
+    respuestasDeSoporte: typeof soporte?.nuevas === "number" ? soporte.nuevas : null,
   };
 }
 
