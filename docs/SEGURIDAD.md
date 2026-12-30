@@ -34,6 +34,7 @@ Resumen de lo que protege la aplicación, dónde vive cada control y qué decisi
 - **P_KEY de ePayco**: se cifra al guardarla. Cifrar las que ya estaban en claro es opt-in (`MIGRAR_LLAVES_EPAYCO=true`), porque volver a una versión anterior del código haría fallar las firmas de los pagos. Definir `ENCRYPTION_KEY` evita que rotar `AUTH_SECRET` deje las llaves ilegibles.
 - **Cuotas**: las comprobaciones de cupo de generaciones, actas, lotes y correos van con candado por usuario (`pg_advisory_xact_lock`) o reserva atómica, para que una ráfaga no pase el tope.
 - **Fallo cerrado**: si el contador de límites no responde, los endpoints que envían correos, crean cuentas o cobran deniegan. Los de coste de IA para usuarios autenticados siguen fallando abiertos.
+- **Fallos de pantalla**: `/api/fallos-de-pantalla` es público (también falla el portal del residente) y deja en el registro una línea `[fallo-de-pantalla]` con nombre del error, mensaje de 200 caracteres, ruta sin parámetros ni tokens, y digest. Lo que puede quedar lo decide `src/lib/fallos-de-pantalla.ts`. Falla abierto: con la base caída es cuando más falta hace.
 
 ## Pendiente o por decidir
 
