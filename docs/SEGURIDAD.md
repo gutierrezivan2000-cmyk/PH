@@ -6,11 +6,11 @@ Resumen de lo que protege la aplicación, dónde vive cada control y qué decisi
 
 | # | Punto | Estado | Dónde |
 |---|---|---|---|
-| 1 | Ocultar API keys | Cubierto | `/api/debug` solo informa SET/MISSING. La P_KEY de ePayco no se devuelve ni en fragmentos (`/api/pagos/config`). |
+| 1 | Ocultar API keys | Cubierto | `/api/debug` solo informa SET/MISSING. La P_KEY y la llave privada de ePayco no se devuelven ni en fragmentos (`/api/pagos/config`). |
 | 2 | Secretos fuera de Git | Verificado | Escaneo de los 300 commits y todas las ramas: ningún secreto real. El repositorio es **público**. `.env*` está en `.gitignore`. |
 | 3 | Clave pública para la base de datos | No aplica | La base solo se usa desde el servidor (`DATABASE_URL`). |
 | 4 | Row-Level Security | No implementado | El aislamiento por cuenta está en cada consulta (filtro por `userId`/`propertyId`). RLS exigiría rediseñar la conexión. |
-| 5 | Cifrar datos sensibles | Cubierto | Contraseñas con bcrypt (coste 12). P_KEY de ePayco con AES-256-GCM (`src/lib/secret-box.ts`). |
+| 5 | Cifrar datos sensibles | Cubierto | Contraseñas con bcrypt (coste 12). P_KEY y llave privada de ePayco con AES-256-GCM (`src/lib/secret-box.ts`). |
 | 6 | Forzar autenticación | Cubierto | `requireAdmin` (rol leído de la base, excluye baneados), `requireCartera`, `requireElite`, secretos de cron en tiempo constante. |
 | 7 | Restringir acceso a registros | Cubierto | Consultas con dueño; portal por `portalToken`; archivos atados a su dueño (`src/lib/blob-owner*.ts`). |
 | 8 | Bloquear manipulación de campos | Cubierto | Lista de campos permitidos en perfil y tickets; ePayco no activa planes sin orden ni con transacciones de prueba. |

@@ -11,6 +11,9 @@ const { db } = vi.hoisted(() => {
 });
 vi.mock("@/lib/cartera-server", () => ({ requireCartera: async () => ({ userId: "u1", accessStatus: "testing" }) }));
 vi.mock("@/lib/db", () => ({ db }));
+vi.mock("@/lib/ensure-admin-schema", () => ({ ensureAdminSchema: async () => {} }));
+const epayco = vi.hoisted(() => ({ entrarAEpayco: vi.fn() }));
+vi.mock("@/lib/epayco-ventana", () => epayco);
 
 import { GET, POST } from "./route";
 import { decryptSecret, encryptSecret } from "@/lib/secret-box";
@@ -18,6 +21,7 @@ import { decryptSecret, encryptSecret } from "@/lib/secret-box";
 // Cola inconfundible: si la API devolviera «los últimos 4» saldría "7731".
 const P_KEY = "pk_secreta_de_prueba_ZZ9q_7731";
 const COLA = "7731";
+const PRIVADA = "priv_secreta_de_prueba_5520";
 
 const post = (b: Record<string, unknown>) =>
   POST(new Request("http://x/api/pagos/config", { method: "POST", body: JSON.stringify(b) }) as never);
@@ -38,6 +42,7 @@ beforeEach(() => {
   db.user.update.mockReset();
   db.user.updateMany.mockReset();
   db.user.update.mockResolvedValue({});
+  epayco.entrarAEpayco.mockReset().mockResolvedValue({ estado: "ok", token: "t" });
   db.user.updateMany.mockResolvedValue({ count: 1 });
   errores = vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -65,6 +70,7 @@ describe("GET /api/pagos/config nunca devuelve la P_KEY ni un fragmento", () => 
       pCustId: "98765",
       pKeyConfigured: true,
       pKeyIlegible: false,
+      privateKeyConfigured: false,
       test: true,
     });
     expect(body).not.toHaveProperty("pKeyMasked");
@@ -143,7 +149,7 @@ describe("GET /api/pagos/config nunca devuelve la P_KEY ni un fragmento", () => 
 
 describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
   it("una llave nueva se escribe cifrada y descifra al valor original (recortado)", async () => {
-    const r = await post({ publicKey: "pub_test_123", pCustId: "98765", pKey: `  ${P_KEY}  `, test: true });
+    const r = await post({ publicKey: "pub_test_123", pCustId: "98765", privateKey: PRIVADA, pKey: `  ${P_KEY}  `, test: true });
     expect(r.status).toBe(200);
     const { data, where } = db.user.update.mock.calls[0][0];
     expect(where).toEqual({ id: "u1" });
@@ -156,7 +162,7 @@ describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
 
   it("con ENCRYPTION_KEY definida se usa esa clave (marcador «k»)", async () => {
     vi.stubEnv("ENCRYPTION_KEY", "c".repeat(64));
-    await post({ publicKey: "pub", pCustId: "1", pKey: P_KEY });
+    await post({ publicKey: "pub", pCustId: "1", privateKey: PRIVADA, pKey: P_KEY });
     const { data } = db.user.update.mock.calls[0][0];
     expect(data.epaycoPKey).toMatch(/^enc:v1:k:/);
     expect(decryptSecret(data.epaycoPKey)).toBe(P_KEY);
@@ -166,7 +172,7 @@ describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
     "si no llega una llave nueva (%j) se conserva la guardada: no se toca la columna",
     async (pKey) => {
       db.user.findUnique.mockResolvedValue({ epaycoPKey: encryptSecret(P_KEY) });
-      const r = await post({ publicKey: "pub", pCustId: "1", pKey });
+      const r = await post({ publicKey: "pub", pCustId: "1", privateKey: PRIVADA, pKey });
       expect(r.status).toBe(200);
       expect(db.user.update.mock.calls[0][0].data).not.toHaveProperty("epaycoPKey");
     }
@@ -174,7 +180,7 @@ describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
 
   it("sin ENCRYPTION_KEY ni AUTH_SECRET responde un error claro y no escribe nada (nunca en claro)", async () => {
     vi.stubEnv("AUTH_SECRET", undefined as unknown as string);
-    const r = await post({ publicKey: "pub", pCustId: "1", pKey: P_KEY });
+    const r = await post({ publicKey: "pub", pCustId: "1", privateKey: PRIVADA, pKey: P_KEY });
     const texto = await r.text();
     expect(r.status).toBe(500);
     expect(JSON.parse(texto).error).toContain("clave de cifrado");
@@ -187,7 +193,7 @@ describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
 
   it("con una ENCRYPTION_KEY inválida tampoco escribe nada", async () => {
     vi.stubEnv("ENCRYPTION_KEY", "corta");
-    const r = await post({ publicKey: "pub", pCustId: "1", pKey: P_KEY });
+    const r = await post({ publicKey: "pub", pCustId: "1", privateKey: PRIVADA, pKey: P_KEY });
     expect(r.status).toBe(500);
     expect(db.user.update).not.toHaveBeenCalled();
   });
@@ -195,10 +201,11 @@ describe("POST /api/pagos/config guarda la P_KEY siempre cifrada", () => {
 
 describe("POST /api/pagos/config solo guarda una configuración completa", () => {
   it.each([
-    [{ publicKey: "", pCustId: "", pKey: "" }, "la Public Key, el P_CUST_ID_CLIENTE y la P_KEY"],
-    [{ publicKey: "pub", pCustId: "1", pKey: "" }, "la P_KEY"],
-    [{ publicKey: "  ", pCustId: "1", pKey: P_KEY }, "la Public Key"],
-    [{ pKey: P_KEY }, "la Public Key y el P_CUST_ID_CLIENTE"],
+    [{ publicKey: "", pCustId: "", pKey: "" }, "la Public Key, la Private Key, el P_CUST_ID_CLIENTE y la P_KEY"],
+    [{ publicKey: "pub", privateKey: PRIVADA, pCustId: "1", pKey: "" }, "la P_KEY"],
+    [{ publicKey: "pub", pCustId: "1", pKey: P_KEY }, "la Private Key"],
+    [{ publicKey: "  ", pCustId: "1", privateKey: PRIVADA, pKey: P_KEY }, "la Public Key"],
+    [{ privateKey: PRIVADA, pKey: P_KEY }, "la Public Key y el P_CUST_ID_CLIENTE"],
   ])("%j: 400 que dice qué falta, y no se escribe nada", async (cuerpo, falta) => {
     db.user.findUnique.mockResolvedValue({ epaycoPKey: null });
     const r = await post(cuerpo);
@@ -226,6 +233,42 @@ describe("POST /api/pagos/config solo guarda una configuración completa", () =>
   it("desconectar deja de abrir pagos nuevos, pero conserva con qué abonar los que ya están en camino", async () => {
     const r = await post({ desconectar: true });
     expect(await r.json()).toEqual({ ok: true, configured: false });
-    expect(db.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { epaycoPublicKey: null }, select: { id: true } });
+    expect(db.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { epaycoPublicKey: null, epaycoPrivateKey: null }, select: { id: true } });
+  });
+});
+
+describe("POST /api/pagos/config con la Private Key", () => {
+  const completa = { publicKey: "pub", privateKey: `  ${PRIVADA} `, pCustId: "1", pKey: P_KEY };
+
+  it("la comprueba con ePayco, la guarda cifrada y no la devuelve", async () => {
+    const r = await post(completa);
+    const texto = await r.text();
+    expect(JSON.parse(texto)).toEqual({ ok: true, configured: true, comprobadas: true });
+    expect(epayco.entrarAEpayco).toHaveBeenCalledWith({ publica: "pub", privada: PRIVADA });
+    const { data } = db.user.update.mock.calls[0][0];
+    expect(data.epaycoPrivateKey).toMatch(/^enc:v1:/);
+    expect(decryptSecret(data.epaycoPrivateKey)).toBe(PRIVADA);
+    expect(texto + log()).not.toContain(PRIVADA);
+  });
+
+  it("si ePayco no la reconoce no se guarda nada", async () => {
+    epayco.entrarAEpayco.mockResolvedValue({ estado: "rechazadas" });
+    const r = await post(completa);
+    expect(r.status).toBe(400);
+    expect(await r.json()).toMatchObject({ code: "rechazadas", error: expect.stringContaining("No se cambió nada") });
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("si ePayco no contesta se guarda y se avisa que quedó sin comprobar", async () => {
+    epayco.entrarAEpayco.mockResolvedValue({ estado: "sin_respuesta" });
+    expect(await (await post(completa)).json()).toMatchObject({ ok: true, comprobadas: false });
+    expect(db.user.update).toHaveBeenCalledOnce();
+  });
+
+  it("cambiar solo el modo de pruebas conserva las llaves y no las vuelve a comprobar", async () => {
+    db.user.findUnique.mockResolvedValue({ epaycoPublicKey: "pub", epaycoPKey: encryptSecret(P_KEY), epaycoPrivateKey: encryptSecret(PRIVADA) });
+    expect((await post({ publicKey: "pub", pCustId: "1", pKey: "", privateKey: "", test: false })).status).toBe(200);
+    expect(epayco.entrarAEpayco).not.toHaveBeenCalled();
+    expect(db.user.update.mock.calls[0][0].data).toEqual({ epaycoPublicKey: "pub", epaycoPCustId: "1", epaycoTest: false });
   });
 });

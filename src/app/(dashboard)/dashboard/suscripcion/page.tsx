@@ -1,12 +1,13 @@
 "use client";
 
 import { Building2, CreditCard, Crown, Rocket, TriangleAlert, type LucideIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState, useCallback, useEffect, type ReactNode } from "react";
 import { Header } from "@/components/dashboard/Header";
 import { avisarUno } from "@/components/dashboard/avisarUno";
 import { UsageCard, estadoDelPlan, type UsageData } from "@/components/dashboard/UsageCard";
 import { puedeRenovar } from "@/lib/plan";
-import { AVISO_EPAYCO_BLOQUEADO, cargarEpayco } from "@/lib/epayco-cliente";
+import { abrirVentanaDePago, AVISO_EPAYCO_BLOQUEADO, cargarEpayco } from "@/lib/epayco-cliente";
 import { PLANES_PUBLICOS, enPesos, loQuePierdes, type PlanPublicoId } from "@/lib/planes-publicos";
 import type { PagoEnCurso } from "@/lib/pagos-suscripcion";
 import {
@@ -64,6 +65,7 @@ const CSS_SUSCRIPCION = `
 `;
 
 export default function SuscripcionPage() {
+  const router = useRouter();
   const [loadingPlan, setLoadingPlan] = useState<PlanId | null>(null);
   // Uso y estado del plan: la misma respuesta de /api/usage que pinta UsageCard.
   const [datos, setDatos] = useState<(UsageData & { leidoEn: number }) | null>(null);
@@ -72,15 +74,19 @@ export default function SuscripcionPage() {
   // Plan que se eligió y que pide una confirmación antes de cobrar (se pierde algo, o ya hay un pago en camino).
   const [porConfirmar, setPorConfirmar] = useState<PlanId | null>(null);
 
-  useEffect(() => {
-    if (IS_DEMO) return;
-    // Se adelanta la descarga para que el pago abra al primer clic. Si falla, se reintenta (y se avisa) al elegir un plan.
-    cargarEpayco().catch(() => {});
+  const consultarEnCurso = useCallback(() => {
     fetch("/api/epayco/verificar")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setEnCurso(d?.pago ?? null))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (IS_DEMO) return;
+    // Se adelanta la descarga para que el pago abra al primer clic. Si falla, se reintenta (y se avisa) al elegir un plan.
+    cargarEpayco().catch(() => {});
+    consultarEnCurso();
+  }, [consultarEnCurso]);
 
   const pagar = useCallback(async (planType: PlanId) => {
     // El aviso flota: las tarjetas se apilan en el celular y un error encima de la primera no se veía al pulsar la última.
@@ -88,8 +94,7 @@ export default function SuscripcionPage() {
     setLoadingPlan(planType);
     try {
       // Primero la ventana de pago: si no puede abrir, no se deja una orden pendiente en cada intento.
-      const ePayco = await cargarEpayco().catch(() => null);
-      if (!ePayco) return void fallo(AVISO_EPAYCO_BLOQUEADO);
+      if (!(await cargarEpayco().catch(() => null))) return void fallo(AVISO_EPAYCO_BLOQUEADO);
 
       const res = await fetch("/api/epayco/checkout", {
         method: "POST",
@@ -98,15 +103,19 @@ export default function SuscripcionPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) return void fallo(data.error || "Intenta de nuevo en un momento.");
-      if (!data.checkoutConfig || !data.publicKey) return void fallo("El pago en línea aún no está disponible. Escríbenos a soporte@sophiagrouph.com.");
+      if (!data.ventana) return void fallo("El pago en línea aún no está disponible. Escríbenos a soporte@sophiagrouph.com.");
 
-      ePayco.checkout.configure({ key: data.publicKey, test: data.isTest }).open(data.checkoutConfig);
+      const abierta = await abrirVentanaDePago(data.ventana, {
+        alCerrar: (referencia) => (referencia ? router.push(`/dashboard/epayco/response?ref_payco=${encodeURIComponent(referencia)}`) : consultarEnCurso()),
+        alFallar: () => fallo("ePayco no pudo procesar el pago. Intenta de nuevo o usa otro medio."),
+      }).then(() => true, () => false);
+      if (!abierta) fallo(AVISO_EPAYCO_BLOQUEADO);
     } catch {
       fallo("No hay conexión. Revisa tu internet e intenta de nuevo.");
     } finally {
       setLoadingPlan(null);
     }
-  }, []);
+  }, [router, consultarEnCurso]);
 
   /* ── Plan actual (de /api/usage: la misma puerta que decide el acceso) ── */
   const vigente = datos?.planStatus === "active" || datos?.planStatus === "grace";

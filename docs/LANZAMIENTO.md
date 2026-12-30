@@ -6,9 +6,13 @@ Actualizado el 24 de diciembre de 2026. La aplicación está lista para vender; 
 
 1. ~~**Dominio.**~~ Resuelto el 28 de diciembre de 2026: en Hostinger, `management` es un CNAME a `a65182470c7f70f6.vercel-dns-017.com`.
    El certificado se renueva solo. Si algún día vuelve a salir «conexión no privada», revisa que ese registro siga así.
-2. **ePayco en producción** (Vercel → Settings → Environment Variables → Production): `EPAYCO_PUBLIC_KEY`, `EPAYCO_PRIVATE_KEY`,
-   `EPAYCO_P_CUST_ID`, `EPAYCO_P_KEY` reales y **`EPAYCO_TEST` distinto de `true`**. Con `EPAYCO_TEST=true` nadie queda activado: los pagos
-   de prueba no abren un plan. Después haz **una compra real** del plan Pro con otra cuenta y comprueba que quede activo.
+2. **ePayco en producción.** En su panel: Configuración → Personalizaciones → Llaves secretas. En Vercel → Settings → Environment
+   Variables → Production: `EPAYCO_PUBLIC_KEY`, `EPAYCO_PRIVATE_KEY`, `EPAYCO_P_CUST_ID`, `EPAYCO_P_KEY` y **`EPAYCO_TEST` = `false`**
+   (con `true` los pagos de prueba no abren un plan). Después de volver a desplegar:
+   - Entra con la cuenta admin y abre `/api/health?deep=1`: en `payments` debe decir «ePayco acepta las llaves».
+   - Haz **una compra real** del plan Pro con otra cuenta, y otra por PSE, y comprueba que el plan quede activo.
+   - La ventana de pago es la nueva de ePayco (Smart Checkout). Si no puede crear la sesión se abre la anterior y queda en los registros
+     de Vercel: busca «se abre la ventana de pago anterior». Con dos semanas sin ese aviso se puede quitar el respaldo.
 3. **Datos de la empresa** en `src/lib/legal/empresa.ts`: razón social, NIT y domicilio. La Ley 1480 y la Ley 1581 exigen identificar a
    quien vende y a quien trata los datos. Al llenarlos aparecen solos en el pie de la página y en los documentos legales.
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AVISO_EPAYCO_BLOQUEADO, cargarEpayco } from "@/lib/epayco-cliente";
+import { abrirVentanaDePago, AVISO_EPAYCO_BLOQUEADO, cargarEpayco } from "@/lib/epayco-cliente";
 import { recordarPortal } from "@/lib/portal-de-regreso";
 
 export function PortalPay({ token, balanceText, pruebas = false }: { token: string; balanceText: string; pruebas?: boolean }) {
@@ -15,8 +15,7 @@ export function PortalPay({ token, balanceText, pruebas = false }: { token: stri
     setBusy(true);
     try {
       // Primero la ventana de pago: si no puede abrir, no se deja un cobro pendiente que nadie va a pagar.
-      const ePayco = await cargarEpayco().catch(() => null);
-      if (!ePayco) {
+      if (!(await cargarEpayco().catch(() => null))) {
         setError(AVISO_EPAYCO_BLOQUEADO);
         return;
       }
@@ -30,23 +29,12 @@ export function PortalPay({ token, balanceText, pruebas = false }: { token: stri
         setError(data.error || "No se pudo iniciar el pago.");
         return;
       }
-      setTestMode(!!data.test);
+      setTestMode(!!data.ventana.pruebas);
       recordarPortal(token);
-      const handler = ePayco.checkout.configure({ key: data.publicKey, test: !!data.test });
-      handler.open({
-        name: data.name,
-        description: data.description,
-        invoice: data.ref,
-        currency: data.currency || "cop",
-        amount: String(data.amount),
-        tax_base: "0",
-        tax: "0",
-        country: "co",
-        lang: "es",
-        external: "false",
-        confirmation: data.confirmationUrl,
-        response: data.responseUrl,
-      });
+      await abrirVentanaDePago(data.ventana, {
+        alCerrar: (referencia) => { if (referencia) window.location.assign(`/pago/respuesta?ref_payco=${encodeURIComponent(referencia)}`); },
+        alFallar: () => setError("ePayco no pudo procesar el pago. Intenta de nuevo o usa otro medio."),
+      }).catch(() => setError(AVISO_EPAYCO_BLOQUEADO));
     } catch {
       setError("No se pudo iniciar el pago. Intenta de nuevo.");
     } finally {

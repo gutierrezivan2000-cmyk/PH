@@ -1,7 +1,8 @@
 import { decryptSecret, encryptSecret, isEncrypted, SecretBoxError } from "@/lib/secret-box";
 
 /**
- * Lectura de la P_KEY de ePayco de cada administrador (User.epaycoPKey), que se guarda cifrada (ver secret-box.ts).
+ * Lectura de las llaves secretas de ePayco de cada administrador (User.epaycoPKey y User.epaycoPrivateKey), que se guardan cifradas (ver
+ * secret-box.ts). La P_KEY valida la firma de las confirmaciones; la privada crea la sesión de la ventana de pago.
  * Todo lo que necesite la llave en claro (la firma SHA-256 de la confirmación) pasa por aquí; nada la devuelve al navegador.
  */
 
@@ -24,13 +25,13 @@ function codigoSeguro(e: unknown): string {
  * Descifra la llave guardada. Un valor antiguo en claro se devuelve tal cual. Si no se puede descifrar, lo deja en el log SIN el
  * valor (solo el motivo) y responde «ilegible» para que quien llama dé un mensaje seguro.
  */
-export function leerPKey(almacenado: string | null | undefined, contexto: string): LecturaPKey {
+export function leerPKey(almacenado: string | null | undefined, contexto: string, cual: "P_KEY" | "llave privada" = "P_KEY"): LecturaPKey {
   if (!almacenado) return { estado: "ausente" };
   try {
     const pKey = decryptSecret(almacenado);
     return pKey ? { estado: "ok", pKey } : { estado: "ausente" };
   } catch (e) {
-    console.error(`[${contexto}] no se pudo leer la P_KEY de ePayco guardada`, { motivo: codigoSeguro(e) });
+    console.error(`[${contexto}] no se pudo leer la ${cual} de ePayco guardada`, { motivo: codigoSeguro(e) });
     return { estado: "ilegible" };
   }
 }

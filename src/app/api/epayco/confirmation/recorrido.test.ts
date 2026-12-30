@@ -38,7 +38,16 @@ const comprar = async (plan: string) => leer(await abrirCheckout({ json: async (
 const facturaDe = async (plan: string) => {
   const r = await comprar(plan);
   expect(r.estado, JSON.stringify(r)).toBe(200);
-  return (r.checkoutConfig as { invoice: string }).invoice;
+  // La ventana nueva no le entrega la factura al navegador: solo la conoce ePayco, dentro de la sesión.
+  expect(r.ventana).toEqual({ pruebas: false, sesion: `sesion-${sesiones.length}` });
+  return sesiones.at(-1)!.invoice;
+};
+/** Las sesiones de pago que ePayco recibió. */
+const sesiones: { invoice: string; amount: number }[] = [];
+const ePaycoPorDentro = async (u: unknown, o?: { body?: string }) => {
+  if (String(u).endsWith("/login")) return Response.json({ token: "t" });
+  sesiones.push(JSON.parse(o!.body!));
+  return Response.json({ success: true, data: { sessionId: `sesion-${sesiones.length}` } });
 };
 type Tx = { ref: string; factura: string; monto?: number; cod?: string; prueba?: boolean; comercio?: string };
 const registrar = (t: Tx) =>
@@ -87,11 +96,13 @@ describe("finDelPeriodo", () => {
 
 describe.skipIf(!base)("pagar un plan contra un Postgres real", () => {
   beforeAll(() => { caja.db = base!.db; });
-  afterAll(async () => { await base?.cerrar(); });
+  afterAll(async () => { vi.unstubAllGlobals(); await base?.cerrar(); });
   beforeEach(async () => {
     vi.stubEnv("EPAYCO_P_CUST_ID", CUST);
     vi.stubEnv("EPAYCO_P_KEY", KEY);
     vi.stubEnv("EPAYCO_PUBLIC_KEY", "pub");
+    vi.stubEnv("EPAYCO_PRIVATE_KEY", "priv");
+    vi.stubGlobal("fetch", ePaycoPorDentro);
     vi.stubEnv("CRON_SECRET", "sec");
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.ejemplo.co");
     vi.spyOn(console, "error").mockImplementation(() => {});

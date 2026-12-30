@@ -166,6 +166,9 @@ export default function ResidentesPage() {
   const [payKeyGuardada, setPayKeyGuardada] = useState(false);
   // La llave guardada ya no se puede leer (cambió la clave de cifrado del servidor): hay que volver a ingresarla.
   const [payKeyIlegible, setPayKeyIlegible] = useState(false);
+  // La Private Key abre la ventana de pago nueva. Igual que la P_KEY: solo se sabe si hay una guardada.
+  const [payPrivada, setPayPrivada] = useState("");
+  const [payPrivadaGuardada, setPayPrivadaGuardada] = useState(false);
   const [payTest, setPayTest] = useState(true);
   // El modo que rige hoy en el portal (el guardado), no el de la casilla que se está editando.
   const [payTestGuardado, setPayTestGuardado] = useState(true);
@@ -207,6 +210,7 @@ export default function ResidentesPage() {
       setPayCustId(d.pCustId || "");
       setPayKeyGuardada(!!d.pKeyConfigured);
       setPayKeyIlegible(!!d.pKeyIlegible);
+      setPayPrivadaGuardada(!!d.privateKeyConfigured);
       setPayTest(d.test !== false);
       setPayTestGuardado(d.test !== false);
       setPayConsulta("lista");
@@ -222,15 +226,21 @@ export default function ResidentesPage() {
 
   async function savePayConfig() {
     setPaySaving(true);
-    const r = await pedir("/api/pagos/config", "POST", { publicKey: payPublicKey, pCustId: payCustId, pKey: payKey, test: payTest });
+    const r = await pedirDatos<{ comprobadas?: boolean }>("/api/pagos/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publicKey: payPublicKey, privateKey: payPrivada, pCustId: payCustId, pKey: payKey, test: payTest }),
+    });
     setPaySaving(false);
     if (!r.ok) {
-      setMsg({ ok: false, text: `No se guardó la configuración de pago. ${r.error}` });
+      setMsg({ ok: false, text: `No se guardó la configuración de pago. ${r.fallo.texto}` });
       return;
     }
     setMsg({
       ok: true,
-      text: !carteraAbierta
+      text: r.datos.comprobadas === false
+        ? "Llaves guardadas, pero ePayco no respondió y no pudimos comprobarlas. Haz un pago de prueba antes de avisarles a los residentes."
+        : !carteraAbierta
         ? "Pago en línea configurado. Se activará en el portal cuando Cartera esté disponible."
         : payTest
           ? "Pago en línea guardado en modo de pruebas. No se cobra dinero real ni se abona a la cartera: cuando termines de probar, desactiva «Modo de pruebas»."
@@ -238,6 +248,8 @@ export default function ResidentesPage() {
     });
     setPayTestGuardado(payTest);
     setPayConfigured(true); // el servidor solo guarda una configuración completa
+    setPayPrivada("");
+    setPayPrivadaGuardada(true);
     if (payKey.trim()) {
       // Se vacía el campo: la llave recién guardada tampoco se queda en pantalla.
       setPayKey("");
@@ -258,6 +270,7 @@ export default function ResidentesPage() {
     }
     setPayConfigured(false);
     setPayPublicKey("");
+    setPayPrivadaGuardada(false);
     setShowPay(false);
     setMsg({ ok: true, text: "Pago en línea desconectado. El botón de pagar ya no aparece en los portales." });
   }
@@ -1036,7 +1049,9 @@ export default function ResidentesPage() {
                                   ? "Se activará cuando Cartera esté disponible."
                                   : payTestGuardado
                                     ? "Está en modo de pruebas: los pagos del portal no cobran dinero real ni se abonan a la cartera."
-                                    : "Los residentes con saldo pueden pagar desde su portal."
+                                    : payPrivadaGuardada
+                                      ? "Los residentes con saldo pueden pagar desde su portal."
+                                      : "Los residentes ya pueden pagar, con la ventana anterior de ePayco. Agrega tu Private Key para usar la nueva."
                                 : payConsulta === "error"
                                   ? "No pudimos consultar la configuración de pago."
                                   : payKeyIlegible
@@ -1077,10 +1092,15 @@ export default function ResidentesPage() {
                           <p className="k-apoyo res-p">
                             Ingresa las llaves de <b>tu propia cuenta ePayco</b>. Los pagos de los residentes llegan{" "}
                             <b>directo a tu cuenta</b>: SOPH.IA solo concilia contra la cartera y nunca retiene el dinero.
-                            Encuentra estas llaves en tu panel de ePayco, en Configuración › Llaves.
+                            Encuentra estas llaves en tu panel de ePayco, en Configuración › Personalizaciones › Llaves secretas.
                           </p>
                           {[
-                            { id: "res-pk", label: "Public Key", val: payPublicKey, set: setPayPublicKey, ph: "pub_test_..." },
+                            { id: "res-pk", label: "Public Key", val: payPublicKey, set: setPayPublicKey, ph: "Pega tu Public Key" },
+                            {
+                              id: "res-priv", label: "Private Key", val: payPrivada, set: setPayPrivada,
+                              ph: payPrivadaGuardada ? "Configurada" : "Pega tu Private Key",
+                              ayuda: payPrivadaGuardada ? "Configurada. Déjalo vacío para conservarla o escribe una nueva para reemplazarla." : undefined,
+                            },
                             { id: "res-cust", label: "P_CUST_ID_CLIENTE", val: payCustId, set: setPayCustId, ph: "123456" },
                             // La P_KEY guardada no se muestra (ni parcialmente): el campo queda vacío y solo sirve para reemplazarla.
                             {

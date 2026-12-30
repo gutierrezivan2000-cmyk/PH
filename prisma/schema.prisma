@@ -51,6 +51,8 @@ model User {
   epaycoPublicKey String?
   epaycoPCustId   String?
   epaycoPKey      String?
+  // Con ella el servidor crea la sesión de la ventana de pago (ver lib/epayco-ventana.ts). También CIFRADA y nunca se devuelve.
+  epaycoPrivateKey String?
   epaycoTest      Boolean @default(true)
 
   // Admin role

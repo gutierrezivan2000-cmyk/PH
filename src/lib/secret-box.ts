@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
 /**
- * Cifrado en reposo de secretos pequeños (hoy: la P_KEY de ePayco de cada administrador).
+ * Cifrado en reposo de secretos pequeños (hoy: la P_KEY y la llave privada de ePayco de cada administrador).
  *
  * AES-256-GCM con IV aleatorio de 12 bytes por cifrado y etiqueta de autenticación: un valor alterado o descifrado con otra
  * clave lanza un error tipado, nunca devuelve basura. Formato guardado en la columna (sigue siendo texto):
