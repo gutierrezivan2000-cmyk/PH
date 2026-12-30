@@ -11,10 +11,9 @@
  *
  * Los orígenes salen de recorrer el código (no se adivinaron):
  *  - Google Fonts: <link> en app/layout.tsx y @import en app/page.tsx → hojas en fonts.googleapis.com, archivos en fonts.gstatic.com.
- *  - ePayco: checkout.js se carga con next/script (dashboard/suscripcion) y a mano (u/[token]/PortalPay.tsx) desde
- *    checkout.epayco.co; el modal de pago es un iframe de ePayco (external: "false"); y dashboard/epayco/response consulta
- *    secure.epayco.co desde el navegador. Los subdominios que pida checkout.js por dentro no se pudieron comprobar sin salida a
- *    internet: se admite *.epayco.co y los informes dirán si falta algo más.
+ *  - ePayco: checkout-v2.js (y checkout.js, de respaldo) se cargan desde checkout.epayco.co (lib/epayco-cliente.ts) y el pago va en un
+ *    iframe de ePayco. La sesión la crea el servidor contra apify.epayco.co, que no pasa por el navegador. Los subdominios que pidan los
+ *    scripts por dentro no se pudieron comprobar sin salida a internet: se admite *.epayco.co y los informes dirán si falta algo más.
  *  - Vercel Blob: @vercel/blob/client sube los archivos desde el navegador. Las peticiones van a https://vercel.com/api/blob/
  *    (`/?pathname=…` y `/mpu`, de ahí la barra final: en CSP, una ruta sin barra final solo coincide EXACTA). Los archivos se leen
  *    de <tienda>.public|private.blob.vercel-storage.com (el comodín cubre ambos). Las grabaciones se reproducen con blob: del propio

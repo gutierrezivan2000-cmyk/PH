@@ -38,14 +38,14 @@ const pagar = () =>
     }) as never
   );
 
-const unidad = (epaycoPKey: string | null) => ({
+const unidad = (epaycoPKey: string | null, epaycoPrivateKey: string | null = null) => ({
   id: "unit-12345678",
   label: "Apto 502",
   propertyId: "p1",
   property: {
     name: "Los Pinos",
     userId: "u1",
-    user: { epaycoPublicKey: "pub_test_123", epaycoPCustId: "98765", epaycoPKey, epaycoTest: true },
+    user: { epaycoPublicKey: "pub_test_123", epaycoPCustId: "98765", epaycoPKey, epaycoPrivateKey, epaycoTest: true },
   },
 });
 
@@ -68,6 +68,7 @@ beforeEach(() => {
   db.unitPayment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
   db.unitPaymentOrder.create.mockResolvedValue({});
   errores = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -84,7 +85,7 @@ describe("POST /api/portal/pay con la P_KEY cifrada en la base de datos", () => 
     const body = JSON.parse(texto);
 
     expect(r.status).toBe(200);
-    expect(body).toMatchObject({ publicKey: "pub_test_123", amount: 250000, currency: "cop", test: true });
+    expect(body).toMatchObject({ amount: 250000, ventana: { pruebas: true, clasica: { llave: "pub_test_123", datos: { amount: "250000", currency: "cop" } } } });
     expect(db.unitPaymentOrder.create).toHaveBeenCalledTimes(1);
     for (const prohibido of [P_KEY, "7731", guardada, "enc:v1"]) expect(texto).not.toContain(prohibido);
   });
@@ -180,30 +181,30 @@ describe("POST /api/portal/pay — dirección de retorno y confirmación (urlBas
     const r = await pagar(); // la petición trae host: ph.test
     const body = await r.json();
     expect(r.status).toBe(200);
-    expect(body.confirmationUrl).toBe("https://app.ejemplo.co/api/epayco/unit-confirmation");
-    expect(body.responseUrl).toBe("https://app.ejemplo.co/pago/respuesta");
+    expect(body.ventana.clasica.datos.confirmation).toBe("https://app.ejemplo.co/api/epayco/unit-confirmation");
+    expect(body.ventana.clasica.datos.response).toBe("https://app.ejemplo.co/pago/respuesta");
     expect(JSON.stringify(body)).not.toContain("ph.test");
   });
 
   it("quita la barra final y cualquier ruta de NEXT_PUBLIC_APP_URL", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.ejemplo.co/dashboard/");
     const body = await (await pagar()).json();
-    expect(body.confirmationUrl).toBe("https://app.ejemplo.co/api/epayco/unit-confirmation");
-    expect(body.responseUrl).toBe("https://app.ejemplo.co/pago/respuesta");
+    expect(body.ventana.clasica.datos.confirmation).toBe("https://app.ejemplo.co/api/epayco/unit-confirmation");
+    expect(body.ventana.clasica.datos.response).toBe("https://app.ejemplo.co/pago/respuesta");
   });
 
   it("sin NEXT_PUBLIC_APP_URL usa el dominio de producción de Vercel", async () => {
     sinDireccion();
     vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "ph.vercel.app");
     const body = await (await pagar()).json();
-    expect(body.confirmationUrl).toBe("https://ph.vercel.app/api/epayco/unit-confirmation");
-    expect(body.responseUrl).toBe("https://ph.vercel.app/pago/respuesta");
+    expect(body.ventana.clasica.datos.confirmation).toBe("https://ph.vercel.app/api/epayco/unit-confirmation");
+    expect(body.ventana.clasica.datos.response).toBe("https://ph.vercel.app/pago/respuesta");
   });
 
   it("en desarrollo sin dirección cae en localhost (nunca en la cabecera Host)", async () => {
     sinDireccion();
     const body = await (await pagar()).json();
-    expect(body.confirmationUrl).toBe("http://localhost:3000/api/epayco/unit-confirmation");
+    expect(body.ventana.clasica.datos.confirmation).toBe("http://localhost:3000/api/epayco/unit-confirmation");
   });
 
   it("en producción sin ninguna dirección responde 503 not_available, no gasta cupo, no crea la orden y deja el motivo en el log", async () => {
@@ -230,5 +231,31 @@ describe("POST /api/portal/pay — dirección de retorno y confirmación (urlBas
     expect(r.status).toBe(503);
     expect(await r.json()).toMatchObject({ code: "not_available" });
     expect(db.unitPaymentOrder.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/portal/pay — ventana nueva", () => {
+  const PRIVADA = "priv_de_la_administracion_9931";
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("la sesión se crea con las llaves de la ADMINISTRACIÓN y ninguna llega al residente", async () => {
+    const fetchFalso = vi.fn().mockResolvedValueOnce(Response.json({ token: "t" })).mockResolvedValueOnce(Response.json({ success: true, data: { sessionId: "68eefce71d65f1d39c0f6dad" } }));
+    vi.stubGlobal("fetch", fetchFalso);
+    const cifrada = encryptSecret(PRIVADA);
+    db.unit.findUnique.mockResolvedValue(unidad(encryptSecret(P_KEY), cifrada));
+    const texto = await (await pagar()).text();
+    expect(JSON.parse(texto)).toMatchObject({ amount: 250000, ventana: { pruebas: true, sesion: "68eefce71d65f1d39c0f6dad" } });
+    for (const prohibido of [PRIVADA, P_KEY, cifrada, "pub_test_123"]) expect(texto).not.toContain(prohibido);
+    expect(fetchFalso.mock.calls[0][1].headers.Authorization).toBe(`Basic ${Buffer.from(`pub_test_123:${PRIVADA}`).toString("base64")}`);
+  });
+
+  it("si la privada ya no se puede leer, el residente paga con la ventana anterior", async () => {
+    vi.stubEnv("ENCRYPTION_KEY", "c".repeat(64));
+    const conOtra = encryptSecret(PRIVADA);
+    vi.stubEnv("ENCRYPTION_KEY", "d".repeat(64));
+    db.unit.findUnique.mockResolvedValue(unidad(encryptSecret(P_KEY), conOtra));
+    expect((await (await pagar()).json()).ventana).toHaveProperty("clasica");
+    expect(log()).toContain("llave privada");
+    expect(log()).not.toContain(PRIVADA);
   });
 });

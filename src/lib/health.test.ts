@@ -17,6 +17,7 @@ const KEYS = [
   "EPAYCO_PRIVATE_KEY",
   "EPAYCO_P_KEY",
   "EPAYCO_P_CUST_ID",
+  "EPAYCO_TEST",
   "CRON_SECRET",
   "DEMO_MODE",
 ];
@@ -34,6 +35,7 @@ function setAll() {
   process.env.EPAYCO_PRIVATE_KEY = "x";
   process.env.EPAYCO_P_KEY = "x";
   process.env.EPAYCO_P_CUST_ID = "x";
+  delete process.env.EPAYCO_TEST;
   process.env.CRON_SECRET = "x";
   delete process.env.DEMO_MODE;
   delete process.env.ANTHROPIC_MODEL;
@@ -103,6 +105,13 @@ describe("runHealthChecks (shallow)", () => {
     const r = await runHealthChecks({ deep: false, now: NOW });
     expect(byName(r, "payments").status).toBe("warn");
     expect(byName(r, "payments").detail).toContain("EPAYCO_P_KEY");
+  });
+
+  it("en modo de pruebas lo advierte: nadie quedaría con su plan activo", async () => {
+    setAll();
+    process.env.EPAYCO_TEST = "true";
+    const r = await runHealthChecks({ deep: false, now: NOW });
+    expect(byName(r, "payments")).toMatchObject({ status: "warn", detail: expect.stringContaining("modo de pruebas") });
   });
 
   it("cifrado de llaves: sin configurar nada usa AUTH_SECRET y está ok (recomienda ENCRYPTION_KEY)", async () => {

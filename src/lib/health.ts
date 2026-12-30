@@ -119,11 +119,23 @@ export async function runHealthChecks(opts: {
   // ── Payments (warn if unconfigured — cobros deshabilitados) ──
   const epaycoVars = ["EPAYCO_PUBLIC_KEY", "EPAYCO_PRIVATE_KEY", "EPAYCO_P_KEY", "EPAYCO_P_CUST_ID"];
   const missingEpayco = epaycoVars.filter((v) => !envSet(v));
-  checks.push(
-    missingEpayco.length === 0
-      ? { name: "payments", status: "ok", detail: "ePayco configurado" }
-      : { name: "payments", status: "warn", detail: `ePayco incompleto — faltan: ${missingEpayco.join(", ")}. Los pagos de suscripción fallarán` }
-  );
+  const modoEpayco = process.env.EPAYCO_TEST === "true" ? ", en modo de pruebas (los pagos no activan ningún plan)" : "";
+  if (missingEpayco.length > 0) {
+    checks.push({ name: "payments", status: "warn", detail: `ePayco incompleto — faltan: ${missingEpayco.join(", ")}. Los pagos de suscripción fallarán` });
+  } else if (deep && !IS_DEMO) {
+    // Se entra de verdad con la pública y la privada: es la única forma de saber que están bien copiadas antes de que alguien pague.
+    const { entrarAEpayco } = await import("@/lib/epayco-ventana");
+    const acceso = await entrarAEpayco({ publica: process.env.EPAYCO_PUBLIC_KEY!.trim(), privada: process.env.EPAYCO_PRIVATE_KEY!.trim() });
+    checks.push(
+      acceso.estado === "ok"
+        ? { name: "payments", status: modoEpayco ? "warn" : "ok", detail: `ePayco acepta las llaves${modoEpayco}` }
+        : acceso.estado === "rechazadas"
+          ? { name: "payments", status: "fail", critical: true, detail: "ePayco no acepta EPAYCO_PUBLIC_KEY con EPAYCO_PRIVATE_KEY — cópialas de nuevo" }
+          : { name: "payments", status: "warn", detail: "ePayco no respondió: no se pudieron comprobar las llaves" }
+    );
+  } else {
+    checks.push({ name: "payments", status: modoEpayco ? "warn" : "ok", detail: `ePayco configurado${modoEpayco}` });
+  }
 
   // ── Cifrado de secretos en reposo (llaves ePayco de los administradores) ──
   // Sin configurar nada funciona: la clave se deriva de AUTH_SECRET. Con ENCRYPTION_KEY queda independiente de ella.

@@ -3,11 +3,15 @@ import { auth } from "@/lib/auth";
 import { PLANS } from "@/lib/epayco";
 import { normalizePlanId, hasActiveAccess, type CanonicalPlan, RENOVAR_DESDE_DIAS, puedeRenovar } from "@/lib/plan";
 import { urlBase } from "@/lib/app-url";
+import { prepararVentana } from "@/lib/epayco-ventana";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 
 const ERROR_SIN_LLAVES = "El pago en línea aún no está disponible. Escríbenos a soporte@sophiagrouph.com.";
-/** Sin la pública no abre el checkout; sin las otras dos ePayco cobra pero el pago no se puede comprobar ni activar el plan. */
+/**
+ * Sin la pública no abre el pago; sin las otras dos ePayco cobra pero el pago no se puede comprobar ni activar el plan. La privada
+ * (EPAYCO_PRIVATE_KEY) abre la ventana nueva: si falta, se usa la anterior (ver lib/epayco-ventana.ts).
+ */
 const LLAVES_PARA_COBRAR = ["EPAYCO_PUBLIC_KEY", "EPAYCO_P_CUST_ID", "EPAYCO_P_KEY"];
 
 const ERROR_SIN_DIRECCION = "El pago en línea no está disponible en este momento. Intenta de nuevo más tarde.";
@@ -102,27 +106,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No pudimos iniciar el pago. Intenta de nuevo." }, { status: 503 });
   }
 
-  return NextResponse.json({
-    checkoutConfig: {
-      name: plan.name,
-      description: plan.description,
-      invoice,
-      currency: plan.currency,
-      amount: String(plan.amount),
-      tax_base: "0",
-      tax: "0",
-      country: "co",
-      lang: "es",
-      external: "false",
-      confirmation: `${appUrl}/api/epayco/confirmation`,
-      response: `${appUrl}/dashboard/epayco/response`,
-      extra1: session.user.id,
-      extra2: plan.idPlan,
-      extra3: session.user.email ?? "",
-      name_billing: session.user.name ?? "",
-      email_billing: session.user.email ?? "",
+  const ventana = await prepararVentana(
+    { publica: process.env.EPAYCO_PUBLIC_KEY!.trim(), privada: process.env.EPAYCO_PRIVATE_KEY?.trim() || null },
+    {
+      factura: invoice,
+      nombre: plan.name,
+      descripcion: plan.description,
+      monto: plan.amount,
+      confirmacion: `${appUrl}/api/epayco/confirmation`,
+      respuesta: `${appUrl}/dashboard/epayco/response`,
+      extras: { extra1: session.user.id, extra2: plan.idPlan },
+      comprador: { nombre: session.user.name, correo: session.user.email },
     },
-    publicKey: process.env.EPAYCO_PUBLIC_KEY,
-    isTest: process.env.EPAYCO_TEST === "true",
-  });
+    process.env.EPAYCO_TEST === "true",
+  );
+  return NextResponse.json({ ventana });
 }

@@ -43,7 +43,7 @@ export const PLANS = {
   pro: {
     name: "Plan Pro",
     idPlan: "plan-pro-ph",
-    description: "Hasta 3 propiedades — informes y actas con IA",
+    description: "Hasta 3 propiedades, con informes y actas con IA",
     amount: 99900,
     currency: "cop",
     usd: 24,
@@ -70,7 +70,7 @@ export const PLANS = {
   business: {
     name: "Plan Business",
     idPlan: "plan-business-ph",
-    description: "Hasta 10 propiedades — para administradores en crecimiento",
+    description: "Hasta 10 propiedades, para administradores en crecimiento",
     amount: 299900,
     currency: "cop",
     usd: 73,
@@ -94,7 +94,7 @@ export const PLANS = {
   elite: {
     name: "Plan Elite",
     idPlan: "plan-elite-ph",
-    description: "Propiedades ilimitadas — para grandes administradores",
+    description: "Propiedades ilimitadas, para grandes administradores",
     amount: 749900,
     currency: "cop",
     usd: 183,

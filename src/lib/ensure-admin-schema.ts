@@ -47,6 +47,7 @@ const STATEMENTS: string[] = [
     "epaycoPublicKey" TEXT,
     "epaycoPCustId" TEXT,
     "epaycoPKey" TEXT,
+    "epaycoPrivateKey" TEXT,
     "epaycoTest" BOOLEAN NOT NULL DEFAULT true,
     "role" TEXT NOT NULL DEFAULT 'user',
     "banned" BOOLEAN NOT NULL DEFAULT false,
@@ -515,6 +516,7 @@ const STATEMENTS: string[] = [
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "epaycoPublicKey" TEXT`,
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "epaycoPCustId" TEXT`,
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "epaycoPKey" TEXT`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "epaycoPrivateKey" TEXT`,
   `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "epaycoTest" BOOLEAN NOT NULL DEFAULT true`,
   `CREATE TABLE IF NOT EXISTS "UnitPaymentOrder" (
     "id" TEXT NOT NULL,

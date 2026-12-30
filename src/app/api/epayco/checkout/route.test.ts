@@ -42,7 +42,9 @@ beforeEach(() => {
   vi.stubEnv("DEMO_MODE", "false");
   vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.ejemplo.co");
   vi.stubEnv("EPAYCO_PUBLIC_KEY", "llave-publica-de-prueba");
+  vi.stubEnv("EPAYCO_PRIVATE_KEY", "");
   vi.stubEnv("EPAYCO_P_CUST_ID", "11111");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubEnv("EPAYCO_P_KEY", "llave-secreta-de-prueba");
   errores = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -69,7 +71,8 @@ describe("POST /api/epayco/checkout — direcciones de retorno y confirmación (
     const POST = await cargarRuta();
     const r = await POST(peticion({ plan: "pro" }));
     expect(r.status).toBe(200);
-    const { checkoutConfig, publicKey } = await r.json();
+    const { ventana } = await r.json();
+    const { llave: publicKey, datos: checkoutConfig } = ventana.clasica;
     expect(checkoutConfig.confirmation).toBe("https://app.ejemplo.co/api/epayco/confirmation");
     expect(checkoutConfig.response).toBe("https://app.ejemplo.co/dashboard/epayco/response");
     expect(checkoutConfig.amount).toBe("99900");
@@ -81,7 +84,7 @@ describe("POST /api/epayco/checkout — direcciones de retorno y confirmación (
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
     vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "ph.vercel.app");
     const POST = await cargarRuta();
-    const { checkoutConfig } = await (await POST(peticion({ plan: "elite" }))).json();
+    const { datos: checkoutConfig } = (await (await POST(peticion({ plan: "elite" }))).json()).ventana.clasica;
     expect(checkoutConfig.confirmation).toBe("https://ph.vercel.app/api/epayco/confirmation");
     expect(checkoutConfig.amount).toBe("399900");
   });
@@ -102,7 +105,7 @@ describe("POST /api/epayco/checkout — direcciones de retorno y confirmación (
   it("en desarrollo sin dirección sí cae en localhost", async () => {
     sinDireccion();
     const POST = await cargarRuta();
-    const { checkoutConfig } = await (await POST(peticion({ plan: "pro" }))).json();
+    const { datos: checkoutConfig } = (await (await POST(peticion({ plan: "pro" }))).json()).ventana.clasica;
     expect(checkoutConfig.confirmation).toBe("http://localhost:3000/api/epayco/confirmation");
   });
 
@@ -149,7 +152,7 @@ describe("POST /api/epayco/checkout — lo demás sigue igual", () => {
     const POST = await cargarRuta();
     const r = await POST({ json: async () => { throw new SyntaxError("sin cuerpo"); } } as unknown as NextRequest);
     expect(r.status).toBe(200);
-    const { checkoutConfig } = await r.json();
+    const { datos: checkoutConfig } = (await r.json()).ventana.clasica;
     expect(checkoutConfig.name).toBe("Plan Pro");
     expect(db.pendingOrder.create.mock.calls[0][0].data).toMatchObject({ userId: "u1", planType: "pro", amount: 99900, status: "pending" });
   });
@@ -158,14 +161,14 @@ describe("POST /api/epayco/checkout — lo demás sigue igual", () => {
 describe("POST /api/epayco/checkout — pedido pendiente", () => {
   const MENSAJE = "No pudimos iniciar el pago. Intenta de nuevo.";
 
-  it("si falla la creación del pedido responde 503 y no entrega checkoutConfig", async () => {
+  it("si falla la creación del pedido responde 503 y no entrega la ventana", async () => {
     db.pendingOrder.create.mockRejectedValue(new Error("db caída"));
     const POST = await cargarRuta();
     const r = await POST(peticion({ plan: "pro" }));
     expect(r.status).toBe(503);
     const cuerpo = await r.json();
     expect(cuerpo).toEqual({ error: MENSAJE });
-    expect(cuerpo.checkoutConfig).toBeUndefined();
+    expect(cuerpo.ventana).toBeUndefined();
   });
 
   it("si ensureAdminSchema falla tampoco abre el cobro", async () => {
@@ -194,5 +197,19 @@ describe("POST /api/epayco/checkout — modo demo", () => {
     const r = await POST(peticion({ plan: "pro" }));
     expect(r.status).toBe(500);
     expect(await r.json()).toEqual({ error: MENSAJE_SIN_DIRECCION });
+  });
+});
+
+describe("POST /api/epayco/checkout — ventana nueva", () => {
+  it("con la llave privada crea la sesión con el valor del plan y no entrega ninguna llave", async () => {
+    vi.stubEnv("EPAYCO_PRIVATE_KEY", "llave-privada-de-prueba");
+    const fetchFalso = vi.fn().mockResolvedValueOnce(Response.json({ token: "t" })).mockResolvedValueOnce(Response.json({ success: true, data: { sessionId: "68eefce71d65f1d39c0f6dad" } }));
+    vi.stubGlobal("fetch", fetchFalso);
+    const POST = await cargarRuta();
+    const texto = await (await POST(peticion({ plan: "business", amount: 1 }))).text();
+    vi.unstubAllGlobals();
+    expect(JSON.parse(texto)).toEqual({ ventana: { pruebas: false, sesion: "68eefce71d65f1d39c0f6dad" } });
+    const orden = db.pendingOrder.create.mock.calls[0][0].data;
+    expect(JSON.parse(fetchFalso.mock.calls[1][1].body)).toMatchObject({ amount: 199900, invoice: orden.ref, confirmation: "https://app.ejemplo.co/api/epayco/confirmation" });
   });
 });

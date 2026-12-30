@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { computeUnitSummary } from "@/lib/cartera";
 import { leerPKey } from "@/lib/epayco-llaves";
 import { urlBase } from "@/lib/app-url";
+import { prepararVentana } from "@/lib/epayco-ventana";
 
 const IS_DEMO = process.env.DEMO_MODE === "true";
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,48}$/;
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
           select: {
             name: true,
             userId: true,
-            user: { select: { epaycoPublicKey: true, epaycoPCustId: true, epaycoPKey: true, epaycoTest: true } },
+            user: { select: { epaycoPublicKey: true, epaycoPCustId: true, epaycoPKey: true, epaycoPrivateKey: true, epaycoTest: true } },
           },
         },
       },
@@ -141,19 +142,21 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return NextResponse.json({
-      ref,
-      publicKey: merchant.epaycoPublicKey,
-      test: isTest,
-      amount: amt,
-      currency: "cop",
-      name: `Administración ${unit.property.name}`,
-      description: `Pago administración · ${unit.label}`,
-      confirmationUrl: `${base}/api/epayco/unit-confirmation`,
-      responseUrl: `${base}/pago/respuesta`,
-      propertyName: unit.property.name,
-      unitLabel: unit.label,
-    });
+    // La sesión de pago se crea aquí con las llaves de la administración: el valor va fijado y ninguna llave secreta sale del servidor.
+    const privada = leerPKey(merchant.epaycoPrivateKey, "portal pay", "llave privada");
+    const ventana = await prepararVentana(
+      { publica: merchant.epaycoPublicKey, privada: privada.estado === "ok" ? privada.pKey : null },
+      {
+        factura: ref,
+        nombre: `Administración ${unit.property.name}`,
+        descripcion: `Pago de administración, ${unit.label}`,
+        monto: amt,
+        confirmacion: `${base}/api/epayco/unit-confirmation`,
+        respuesta: `${base}/pago/respuesta`,
+      },
+      isTest,
+    );
+    return NextResponse.json({ ref, amount: amt, ventana });
   } catch (e) {
     console.error("[portal pay]", e);
     return NextResponse.json({ error: "No se pudo iniciar el pago. Intenta de nuevo." }, { status: 500 });
