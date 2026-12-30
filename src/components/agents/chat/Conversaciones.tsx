@@ -40,7 +40,7 @@ export function Conversaciones({ chats, fallo, alReintentar, actual, agente, alA
                 {g.chats.map((c) => (
                   <li key={c.id}>
                     <button type="button" aria-current={c.id === actual ? "true" : undefined} onClick={() => alAbrir(c)} title={`${c.title}. ${AGENTES[c.agentId].nombre}, ${cuando(c.updatedAt)}`}>
-                      <Sigilo agente={c.agentId} ancho={18} />
+                      <Sigilo agente={c.agentId} ancho={28} />
                       <span><b>{c.title}</b><small>{AGENTES[c.agentId].nombre}, {cuando(c.updatedAt)}</small></span>
                     </button>
                   </li>

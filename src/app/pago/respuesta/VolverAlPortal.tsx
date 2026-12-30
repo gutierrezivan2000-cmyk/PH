@@ -13,14 +13,14 @@ export function VolverAlPortal() {
     return (
       <p style={{ fontSize: 12.5, color: "#6b7280", lineHeight: 1.6, margin: 0 }}>
         Para volver a tu portal, abre el enlace que te envió la administración. ¿No lo tienes?{" "}
-        <Link href="/portal" style={{ color: "#2F45E0", fontWeight: 600 }}>Recupéralo aquí</Link>.
+        <Link href="/portal" style={{ color: "#1C3160", fontWeight: 600 }}>Recupéralo aquí</Link>.
       </p>
     );
   }
   return (
     <a
       href={href}
-      style={{ display: "inline-block", background: "#2F45E0", color: "#fff", borderRadius: 12, padding: "13px 22px", fontSize: 15, fontWeight: 700, textDecoration: "none" }}
+      style={{ display: "inline-block", background: "#1C3160", color: "#fff", borderRadius: 12, padding: "13px 22px", fontSize: 15, fontWeight: 700, textDecoration: "none" }}
     >
       Volver a mi portal
     </a>

@@ -12,7 +12,7 @@ export default function AgentPage() {
   if (isValidAgentId(agentId)) return <ChatDeAgente key={agentId} agente={agentId} />;
   return (
     <>
-      <Header title="Asistente IA" />
+      <Header title="Agentes" />
       <Pagina>
         <Pieza>
           <ErrorCarga titulo="Ese agente no existe." texto="Revisa la dirección o elige uno de tu equipo." acciones={<Boton href="/dashboard/asistente">Ver los agentes</Boton>} />

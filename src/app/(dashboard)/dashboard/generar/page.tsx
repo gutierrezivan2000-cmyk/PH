@@ -645,13 +645,13 @@ export default function GenerarPage() {
       <style href="k-generar-local" precedence="default">
         {CSS_GENERAR}
       </style>
-      <Header title="Generar documentos" />
+      <Header title="Crear informe o acta" />
 
       <Pagina>
         <Pieza>
           <CabeceraPieza
             nn="02"
-            titulo="Generar documentos"
+            titulo="Crear informe o acta"
             subtitulo={`Paso ${actual} de 5 · ${prop ? prop.name : "elige la copropiedad"} · ${periodo.toLowerCase()}`}
           />
 

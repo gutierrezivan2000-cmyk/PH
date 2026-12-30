@@ -3,16 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Boton, Marca } from "@/components/kit";
+import { Marca } from "@/components/kit";
 
 interface HeaderProps {
   title: string;
   subtitle?: string;
   breadcrumbs?: { label: string; href?: string }[];
-  /**
-   * Acción primaria de la pantalla (columnas 10–12). En Inicio, por defecto,
-   * «Generar informe →»; pasa `null` para quitarla.
-   */
+  /** Acción primaria de la pantalla. */
   accion?: ReactNode;
 }
 
@@ -72,14 +69,6 @@ export function Header({ title, subtitle, breadcrumbs, accion }: HeaderProps) {
   const enEmpresa = (pathname || "").startsWith("/empresa");
   const migas = (breadcrumbs ?? []).filter((c) => c.href);
 
-  const accionFinal =
-    accion !== undefined ? (
-      accion
-    ) : pathname === "/dashboard" ? (
-      <Boton href="/dashboard/generar">
-        Generar informe
-      </Boton>
-    ) : null;
 
   const Titulo = conTitulo ? "p" : "h1";
 
@@ -121,7 +110,7 @@ export function Header({ title, subtitle, breadcrumbs, accion }: HeaderProps) {
           <span>{subtitle}</span>
         </p>
       )}
-      {accionFinal && <div className="acc">{accionFinal}</div>}
+      {accion && <div className="acc">{accion}</div>}
     </header>
   );
 }

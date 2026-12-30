@@ -1,159 +1,66 @@
 import PptxGenJS from "pptxgenjs";
-
-// Re-export types and parser from the safe module (no heavy deps)
-export type { SlideData, PresentationData } from "./slide-parser";
-export { parseMarkdownToSlides } from "./slide-parser";
-
+import { seLeeEnBlanco } from "./marca";
 import type { PresentationData } from "./slide-parser";
 
-const COLORS = {
-  primary: "1E40AF",
-  secondary: "3B82F6",
-  accent: "60A5FA",
-  dark: "1E293B",
-  light: "F8FAFC",
-  white: "FFFFFF",
-  text: "334155",
-};
+const NOCHE = "1C3160";
+const TEXTO = "1C2333";
+const GRIS = "5A6478";
+/** Letra que está en cualquier computador con Office o Google Slides. */
+const LETRA = "Calibri";
 
-export async function generatePptx(data: PresentationData): Promise<Buffer> {
+/** La presentación del informe: fondo blanco, el título manda y el color es el de quien administra (si se lee). 16:9, 10 × 5,63 pulgadas. */
+export async function generatePptx(data: PresentationData, marca: { color?: string | null; empresa?: string | null } = {}): Promise<Buffer> {
   const pptx = new PptxGenJS();
-  pptx.author = "SOPH.IA";
-  pptx.subject = data.title;
-  pptx.title = `${data.title} - ${data.propertyName}`;
+  pptx.author = marca.empresa || "SOPH.IA";
+  pptx.title = `${data.title}, ${data.propertyName}`;
+  const propio = marca.color && /^#[0-9a-fA-F]{6}$/.test(marca.color) && seLeeEnBlanco(marca.color) ? marca.color.slice(1).toUpperCase() : NOCHE;
 
-  // Title slide
-  const titleSlide = pptx.addSlide();
-  titleSlide.background = { fill: COLORS.primary };
-  titleSlide.addText(data.title, {
-    x: 0.5,
-    y: 1.5,
-    w: 9,
-    h: 1.5,
-    fontSize: 36,
-    bold: true,
-    color: COLORS.white,
-    align: "center",
-  });
-  titleSlide.addText(data.subtitle, {
-    x: 0.5,
-    y: 3.2,
-    w: 9,
-    h: 0.8,
-    fontSize: 18,
-    color: COLORS.accent,
-    align: "center",
-  });
-  titleSlide.addText(
-    new Date().toLocaleDateString("es-CO", { year: "numeric", month: "long" }),
-    {
-      x: 0.5,
-      y: 4.2,
-      w: 9,
-      h: 0.5,
-      fontSize: 14,
-      color: COLORS.light,
-      align: "center",
+  const portada = pptx.addSlide();
+  portada.background = { color: propio };
+  portada.addText(data.title, { x: 0.7, y: 1.35, w: 8.6, h: 1.2, fontFace: LETRA, fontSize: 48, bold: true, color: "FFFFFF", align: "left", valign: "bottom", margin: 0, fit: "shrink" });
+  portada.addText(data.propertyName, { x: 0.7, y: 2.7, w: 8.6, h: 0.6, fontFace: LETRA, fontSize: 24, color: "FFFFFF", align: "left", valign: "top", margin: 0, fit: "shrink" });
+  portada.addText([data.period, marca.empresa].filter(Boolean).join(", "), { x: 0.7, y: 4.75, w: 8.6, h: 0.35, fontFace: LETRA, fontSize: 14, color: "FFFFFF", align: "left", margin: 0 });
+
+  data.slides.forEach((d, i) => {
+    const h = pptx.addSlide();
+    h.background = { color: "FFFFFF" };
+    h.addText(d.title, { x: 0.6, y: 0.35, w: d.parte ? 7.6 : 8.8, h: 0.75, fontFace: LETRA, fontSize: 26, bold: true, color: propio, align: "left", valign: "middle", margin: 0, fit: "shrink" });
+    if (d.parte) h.addText(d.parte, { x: 8.3, y: 0.35, w: 1.1, h: 0.75, fontFace: LETRA, fontSize: 12, color: GRIS, align: "right", valign: "middle", margin: 0 });
+
+    if (d.tabla) {
+      const columnas = Math.max(...d.tabla.map((f) => f.length));
+      const cuerpo = d.tabla.slice(1);
+      const deCifras = Array.from({ length: columnas }, (_, c) => c > 0 && cuerpo.some((f) => f[c]) && cuerpo.every((f) => !f[c] || /^[-+(]?\s*\$?\s*-?\d[\d.,]*\s*%?\)?$/.test(f[c])));
+      const filas = d.tabla.map((f, n) =>
+        Array.from({ length: columnas }, (_, c) => {
+          const texto = f[c] ?? "";
+          const cifra = deCifras[c];
+          return {
+            text: texto,
+            options: { bold: n === 0, color: n === 0 ? propio : TEXTO, align: cifra ? ("right" as const) : ("left" as const), border: [{ type: "none" as const }, { type: "none" as const }, { type: "solid" as const, pt: n === 0 ? 1.5 : 0.5, color: n === 0 ? propio : "CDD3DF" }, { type: "none" as const }] as [PptxGenJS.BorderProps, PptxGenJS.BorderProps, PptxGenJS.BorderProps, PptxGenJS.BorderProps] },
+          };
+        }),
+      );
+      h.addTable(filas, { x: 0.6, y: 1.3, w: 8.8, fontFace: LETRA, fontSize: columnas > 5 ? 11 : 13, valign: "middle", margin: [0.05, 0.08, 0.05, 0.08], autoPage: false });
     }
-  );
-
-  // Content slides
-  for (const slideData of data.slides) {
-    const slide = pptx.addSlide();
-
-    // Header bar
-    slide.addShape("rect" as PptxGenJS.ShapeType, {
-      x: 0,
-      y: 0,
-      w: 10,
-      h: 0.8,
-      fill: { color: COLORS.primary },
-    });
-
-    // Slide title
-    slide.addText(slideData.title, {
-      x: 0.5,
-      y: 0.1,
-      w: 9,
-      h: 0.6,
-      fontSize: 20,
-      bold: true,
-      color: COLORS.white,
-    });
-
-    if (slideData.bullets && slideData.bullets.length > 0) {
-      // Limit bullets per slide
-      const maxBullets = 8;
-      const visibleBullets = slideData.bullets.slice(0, maxBullets);
-
-      const bulletText = visibleBullets.map((b) => ({
-        text: b,
-        options: {
-          fontSize: 14,
-          color: COLORS.text,
-          bullet: { characterCode: "2022" },
-          breakLine: true as const,
-          paraSpaceAfter: 6,
-        },
-      }));
-
-      slide.addText(bulletText, {
-        x: 0.5,
-        y: 1.2,
-        w: 9,
-        h: 4.5,
-        valign: "top",
-      });
-    } else if (slideData.content) {
-      slide.addText(slideData.content.substring(0, 500), {
-        x: 0.5,
-        y: 1.2,
-        w: 9,
-        h: 4.5,
-        fontSize: 14,
-        color: COLORS.text,
-        valign: "top",
-      });
+    if (d.renglones) {
+      const arriba = d.tabla ? 1.3 + d.tabla.length * 0.33 + 0.25 : 1.25;
+      h.addText(
+        d.renglones.map((r) => ({
+          text: r.texto,
+          options: {
+            fontSize: r.tipo === "subtitulo" ? 17 : 16, bold: r.tipo === "subtitulo", color: TEXTO, breakLine: true as const, paraSpaceAfter: 7,
+            ...(r.tipo === "punto" ? { bullet: { characterCode: "2022", indent: 16 } } : {}),
+          },
+        })),
+        { x: 0.6, y: arriba, w: 8.8, h: 4.95 - arriba, fontFace: LETRA, valign: "top", align: "left", margin: 0, fit: "shrink" },
+      );
     }
-
-    // Footer
-    slide.addText(`${data.propertyName} | ${data.period}`, {
-      x: 0.5,
-      y: 5.2,
-      w: 9,
-      h: 0.3,
-      fontSize: 9,
-      color: "94A3B8",
-      align: "right",
-    });
-  }
-
-  // Thank you slide
-  const endSlide = pptx.addSlide();
-  endSlide.background = { fill: COLORS.primary };
-  endSlide.addText("Gracias", {
-    x: 0.5,
-    y: 2,
-    w: 9,
-    h: 1.5,
-    fontSize: 40,
-    bold: true,
-    color: COLORS.white,
-    align: "center",
-  });
-  endSlide.addText(data.propertyName, {
-    x: 0.5,
-    y: 3.5,
-    w: 9,
-    h: 0.8,
-    fontSize: 18,
-    color: COLORS.accent,
-    align: "center",
+    h.addText(`${data.propertyName}, ${data.period}`, { x: 0.6, y: 5.15, w: 7.6, h: 0.3, fontFace: LETRA, fontSize: 10.5, color: GRIS, align: "left", margin: 0 });
+    h.addText(String(i + 2), { x: 8.6, y: 5.15, w: 0.8, h: 0.3, fontFace: LETRA, fontSize: 10.5, color: GRIS, align: "right", margin: 0 });
   });
 
   // Generate the PPTX binary — try multiple output strategies for serverless compat
-  console.log(`[pptx-generator] Writing PPTX with ${data.slides.length} content slides...`);
-
   let buffer: Buffer;
   try {
     const output = await pptx.write({ outputType: "nodebuffer" });
@@ -170,8 +77,6 @@ export async function generatePptx(data: PresentationData): Promise<Buffer> {
       buffer = Buffer.from(output as string, "base64");
     }
   }
-
-  console.log(`[pptx-generator] PPTX buffer ready: ${buffer.length} bytes, isBuffer: ${Buffer.isBuffer(buffer)}`);
 
   if (buffer.length === 0) {
     throw new Error("PPTX generation produced empty buffer");

@@ -220,7 +220,7 @@ export default async function ResidentPortalPage({
   }
 
   const accent =
-    admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor) ? admin.brandColor : "#2F45E0";
+    admin?.brandColor && /^#[0-9a-fA-F]{6}$/.test(admin.brandColor) ? admin.brandColor : "#1C3160";
   const issuer = admin?.company || admin?.name || "Administración";
   const owes = summary.balance > 0;
   // Con las llaves a medias, o si el plan de la administración ya no cubre Cartera, la API rechaza el cobro: el botón solo llevaría al

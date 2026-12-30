@@ -22,7 +22,6 @@ import {
   Selector,
   SinResultados,
   Tabla,
-  TipoArchivo,
   Vacio,
   nombreCorto,
   type ColumnaTabla,
@@ -141,8 +140,7 @@ const CSS = `
   .hist-filtros > .k-campo { flex: 1 1 240px; }
   .hist-fecha { font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--ink-2); }
   .hist-doc { display: grid; gap: 7px; min-width: 0; padding: 12px 0; }
-  .hist-doc .tipos { display: flex; flex-wrap: wrap; gap: 6px; }
-  .hist-doc .t { font-size: 16px; font-weight: 800; line-height: 1.25; color: var(--ink); overflow-wrap: anywhere; }
+  .hist-doc .t { font-size: 16px; font-weight: 650; line-height: 1.25; color: var(--ink); overflow-wrap: anywhere; }
   .hist-prop { font-size: 15px; font-weight: 500; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
   .hist-per { font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--ink-2); }
   .hist-per .rot { display: none; }
@@ -289,16 +287,8 @@ export default function HistorialPage() {
       titulo: "Documento",
       ancho: "minmax(0, 3fr)",
       celda: (g) => {
-        const docs = documentos(g);
         return (
           <span className="hist-doc">
-            {docs.length > 0 && (
-              <span className="tipos">
-                {docs.map((d) => (
-                  <TipoArchivo key={d.sigla}>{d.sigla}</TipoArchivo>
-                ))}
-              </span>
-            )}
             <span className="t">{tituloDe(g)}</span>
           </span>
         );
@@ -403,7 +393,7 @@ export default function HistorialPage() {
         }
         titulo={
           q
-            ? `No encontramos «${consulta.trim()}»${nombreAlcance ? ` en ${nombreAlcance}` : " en tu historial"}.`
+            ? `No encontramos «${consulta.trim()}»${nombreAlcance ? ` en ${nombreAlcance}` : " en tus documentos"}.`
             : `Ningún documento coincide con estos filtros${nombreAlcance ? ` en ${nombreAlcance}` : ""}.`
         }
         texto={
@@ -442,17 +432,17 @@ export default function HistorialPage() {
       <style href="k-historial-local" precedence="default">
         {CSS}
       </style>
-      <Header title="Historial" />
+      <Header title="Documentos" />
       {cornisa.length > 0 && <Cornisa copropiedades={cornisa} valor={elegida ? alcance : "todas"} alCambiar={setAlcance} />}
       <Pagina>
         <Pieza>
-          <CabeceraPieza titulo="Historial" subtitulo={subtitulo} />
+          <CabeceraPieza titulo="Documentos" subtitulo={subtitulo} />
 
           {loading ? (
-            <Esqueleto variante="tabla" filas={6} etiquetaAccesible="Cargando el historial…" />
+            <Esqueleto variante="tabla" filas={6} etiquetaAccesible="Cargando tus documentos…" />
           ) : errorCarga ? (
             <ErrorCarga
-              titulo="No pudimos cargar el historial."
+              titulo="No pudimos cargar tus documentos."
               texto="Revisa tu conexión e inténtalo de nuevo."
               acciones={
                 <Boton variante="secundario" onClick={reintentar}>

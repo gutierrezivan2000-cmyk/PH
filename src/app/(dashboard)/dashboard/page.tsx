@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, AudioLines, FileText, Gavel } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -14,9 +14,8 @@ import { conPropiedad } from "@/components/dashboard/propiedadElegida";
 import { destinoDeObligacion } from "@/lib/destino-de-obligacion";
 import type { MesConDocumentos } from "@/lib/historial";
 import { abrirSoporte, useSoporteDisponible } from "@/components/dashboard/soporte";
-import { AGENT_IDS } from "@/lib/agents";
 import {
-  AGENTES,
+  BandaDeEquipo,
   Boton,
   Colofon,
   Cornisa,
@@ -27,11 +26,8 @@ import {
   Fachada,
   MODULOS,
   Pagina,
-  Sigilo,
   Vacio,
   nombreCorto,
-  type AgenteId,
-  type ClaveModulo,
   type TipoEstado,
   type Ventana,
 } from "@/components/kit";
@@ -244,11 +240,32 @@ const relojServidor = () => 0;
    ════════════════════════════════════════════════════════════════════ */
 
 const CSS_INICIO = `
-.ini-cab { max-width: 860px; padding: 34px 0 40px; }
-.ini-fecha { margin: 0; font-size: 16.5px; line-height: 1.4; color: var(--ink-3); }
-.ini-cab .k-h1 { margin: 6px 0 22px; font-size: 42px; line-height: 1.06; text-wrap: balance; }
-.ini-h1-esq { display: grid; gap: 10px; max-width: 560px; margin: 10px 0 24px; }
-.ini-h1-esq i { height: 36px; width: 88%; }
+.ini-cab { max-width: 860px; padding: 26px 0 0; }
+.ini-cab .k-h1 { margin: 0; font-size: 44px; line-height: 1.04; text-wrap: balance; }
+.ini-fecha { margin: 10px 0 22px; font-size: 17px; line-height: 1.45; color: var(--ink-3); }
+.ini-fecha a { color: var(--ink-2); text-decoration: underline; text-decoration-color: rgb(var(--veil-rgb) / .3); text-underline-offset: 4px; }
+.ini-fecha a:hover { color: var(--accent-text); }
+.ini-fecha[data-alerta] a { color: var(--danger-text); font-weight: 600; }
+
+.ini-equipo { margin: 34px 0 0; }
+.ini-docs { margin: 48px 0 52px; }
+.ini-docs-c { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px 40px; align-items: start; }
+.ini-crear { margin: 0; padding: 6px; list-style: none; border-radius: 12px; background: #14213F; }
+.ini-crear li + li a { box-shadow: 0 -1px 0 rgb(237 241 250 / .12); }
+.ini-crear a { display: grid; grid-template-columns: 24px minmax(0, 1fr) 18px; align-items: center; gap: 16px; padding: 16px 14px; border-radius: 8px; color: #F0F3FA; text-decoration: none; }
+.ini-crear a:hover { background: rgb(152 176 240 / .16); box-shadow: none; }
+.ini-crear svg { width: 22px; height: 22px; color: var(--luz); }
+.ini-crear a > svg:last-child { width: 18px; height: 18px; color: #A9B6D6; }
+.ini-crear b { display: block; font-size: 17px; font-weight: 650; line-height: 1.3; }
+.ini-crear small { display: block; margin-top: 1px; font-size: 15px; line-height: 1.35; color: #B9C5E1; }
+.ini-ult { margin: 0; padding: 0; list-style: none; }
+.ini-ult li { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line-strong); }
+.ini-ult li:last-child { border-bottom: 0; }
+.ini-ult a { flex: 1 1 0; min-width: 0; padding: 11px 0; color: var(--ink); text-decoration: none; }
+.ini-ult a:hover b { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+.ini-ult b { display: block; font-size: 16.5px; font-weight: 600; line-height: 1.3; }
+.ini-ult small { display: block; margin-top: 1px; font-size: 15px; color: var(--ink-3); }
+.ini-docs-nada { max-width: 46ch; margin: 14px 0; font-size: 17px; line-height: 1.5; color: var(--ink-2); }
 
 .ini-cols { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px 36px; align-items: start; }
 .ini-sec { min-width: 0; }
@@ -257,7 +274,7 @@ const CSS_INICIO = `
 .ini-sec-h a { flex: none; font-size: 15px; font-weight: 600; color: var(--accent-text); text-decoration: none; padding: 6px 0; }
 .ini-sec-h a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-.ini-ven { background: var(--surface-1); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.ini-ven { background: var(--v-capa); border-radius: 12px; box-shadow: var(--v-filo-suave); overflow: hidden; }
 .ini-ven h3 { margin: 0; padding: 14px 18px 6px; font-size: 14.5px; font-weight: 650; color: var(--ink-3); }
 .ini-ven section[data-n="a"] h3 { color: var(--danger-text); }
 .ini-ven section[data-n="b"] h3 { color: var(--warn-text); }
@@ -270,13 +287,13 @@ const CSS_INICIO = `
 .ini-ven section[data-n="a"] .ini-dia b { color: var(--danger-text); }
 .ini-que b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .ini-que small { display: block; margin-top: 1px; font-size: 14.5px; line-height: 1.35; color: var(--ink-3); }
-.ini-ven .hacer { position: relative; display: inline-flex; align-items: center; min-height: 36px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line-strong); font-size: 14.5px; font-weight: 600; color: var(--ink); text-decoration: none; white-space: nowrap; }
-.ini-ven .hacer:hover { border-color: var(--accent); color: var(--accent-text); }
+.ini-ven .hacer { position: relative; display: inline-flex; align-items: center; min-height: 36px; padding: 0 13px; border-radius: 10px; box-shadow: var(--v-filo); font-size: 14.5px; font-weight: 600; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.ini-ven .hacer:hover { background: var(--v-control-hi); }
 .ini-ven .mas { display: block; padding: 10px 18px 14px; font-size: 14.5px; font-weight: 600; color: var(--accent-text); text-decoration: none; }
 .ini-ven .nada { margin: 0; padding: 26px 20px 28px; font-size: 16px; line-height: 1.5; color: var(--ink-2); }
 
 .ini-edifs { display: grid; gap: 16px; }
-.ini-edif { min-width: 0; padding: 16px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--line); }
+.ini-edif { min-width: 0; padding: 16px; border-radius: 12px; background: var(--v-capa); box-shadow: var(--v-filo-suave); }
 .ini-edif header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .ini-edif h3 { margin: 0; min-width: 0; font: 650 17px/1.25 var(--f-sans); overflow-wrap: anywhere; }
 .ini-edif header small { flex: none; font-size: 14px; color: var(--ink-3); }
@@ -288,38 +305,23 @@ const CSS_INICIO = `
 .ini-ley i[data-l="e"] { background: var(--luz); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
 .ini-ley i[data-l="a"] { background: #F0696D; }
 
-.ini-todo { margin-top: 48px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px 36px; align-items: start; }
-.ini-atajos { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
-.ini-atajos a { display: grid; grid-template-columns: 24px minmax(0, 1fr) 18px; align-items: center; gap: 14px; min-height: 56px; padding: 8px 4px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
-.ini-atajos a:hover { color: var(--accent-text); }
-.ini-atajos svg { width: 21px; height: 21px; color: var(--ink-3); }
-.ini-atajos a > svg:last-child { width: 18px; height: 18px; color: var(--ink-4); }
-.ini-atajos b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
-.ini-atajos small { display: block; font-size: 14.5px; line-height: 1.35; color: var(--ink-3); }
-.ini-equipo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-.ini-equipo a { display: grid; gap: 10px; height: 100%; padding: 14px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
-.ini-equipo a:hover { border-color: var(--accent); }
-.ini-equipo .k-sg { --t: 34px; }
-.ini-equipo b { display: block; font: 700 18px/1.2 var(--f-titulo); }
-.ini-equipo small { display: block; margin-top: 1px; font-size: 14.5px; line-height: 1.3; color: var(--ink-3); }
-
 .ini-vacio { margin-bottom: 40px; }
 .ini-inicio .k-colofon { margin-top: 56px; }
 .ini-inicio .k-colofon button { position: relative; padding: 0; font: inherit; color: var(--ink-2); background: none; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .ini-inicio .k-colofon button::after { content: ""; position: absolute; inset: -10px -4px; }
 
 @media (max-width: 1180px) {
-  .ini-cols, .ini-todo { grid-template-columns: minmax(0, 1fr); }
+  .ini-cols, .ini-docs-c { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
-  .ini-cab { padding: 18px 0 28px; }
-  .ini-fecha { font-size: 15.5px; }
-  .ini-cab .k-h1 { font-size: 31px; margin-bottom: 18px; }
-  .ini-cols, .ini-todo { gap: 32px; }
-  .ini-todo { margin-top: 32px; }
+  .ini-cab { padding: 14px 0 0; }
+  .ini-cab .k-h1 { font-size: 34px; }
+  .ini-fecha { margin: 8px 0 18px; font-size: 16px; }
+  .ini-equipo { margin-top: 26px; }
+  .ini-docs { margin: 36px 0 40px; }
+  .ini-cols { gap: 36px; }
   .ini-ven li { grid-template-columns: 42px minmax(0, 1fr); padding-block: 10px; }
   .ini-ven .hacer { grid-column: 2; justify-self: start; min-height: 40px; margin-top: 8px; }
-  .ini-equipo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ini-edif footer .k-btn { width: 100%; }
   .ini-inicio .k-colofon button { padding: 12px 0; }
 }
@@ -475,8 +477,6 @@ export default function DashboardPage() {
   /* ── reloj ────────────────────────────────────────────────────────── */
   const ahora = relojMs ? new Date(relojMs) : null;
   const hoy = ahora ? new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()) : null;
-  const hora = ahora?.getHours() ?? 0;
-  const saludo = hora < 12 ? "Buenos días" : hora < 19 ? "Buenas tardes" : "Buenas noches";
   const lineaFecha = ahora
     ? `${may(DIAS[ahora.getDay()])} ${ahora.getDate()} de ${MESES[ahora.getMonth()]}`
     : "";
@@ -621,22 +621,25 @@ export default function DashboardPage() {
     return { p, informe, accion, apoyo, pisos, resumen };
   });
 
-  /* Las tareas de siempre, a un clic. Solo las que esta cuenta puede abrir. */
-  const atajos: { m: ClaveModulo; titulo: string; texto: string }[] = [
-    ...(verReuniones ? [{ m: "reuniones" as const, titulo: "Grabar o subir una reunión", texto: "Transcripción completa y acta." }] : []),
-    { m: "generar", titulo: "Generar un informe o un acta", texto: "A partir de tus archivos y notas." },
-    ...(moduloAbierto("cartera") ? [{ m: "cartera" as const, titulo: "Registrar un pago", texto: "Y ver quién debe y cuánto." }] : []),
-    ...(moduloAbierto("comunicados") ? [{ m: "comunicados" as const, titulo: "Enviar un comunicado", texto: "Al correo y al portal de residentes." }] : []),
-    { m: "historial", titulo: "Buscar un documento", texto: "Todo lo que ya generaste." },
+  /* ── actas e informes: lo que se puede crear y lo último que salió ── */
+  const crear = [
+    ...(verReuniones ? [{ href: MODULOS.reuniones.href, icono: AudioLines, titulo: "Acta desde una reunión", texto: "Graba o sube el audio. Hasta ocho horas." }] : []),
+    { href: enFoco ? conPropiedad(MODULOS.generar.href, enFoco.id) : MODULOS.generar.href, icono: FileText, titulo: `Informe de gestión${mes ? ` de ${mes}` : ""}`, texto: "Con los soportes del mes y tus notas." },
+    { href: "/dashboard/asistente/themis?pregunta=" + encodeURIComponent("Ayúdame a redactar el acta de la última asamblea. Estos son los puntos que se trataron: "), icono: Gavel, titulo: "Acta desde tus apuntes", texto: "Themis la redacta contigo." },
   ];
+  const documentos = (generaciones ?? []).filter((g) => enAlcance(g.propertyId ?? "")).slice(0, 5).map((g) => {
+    const f = g.outputFiles ?? {};
+    const que = f.actaHtml && f.informeHtml ? "Informe y acta" : f.actaHtml ? "Acta" : f.informeHtml ? "Informe de gestión" : "Documento";
+    const estado: { tipo: TipoEstado; palabra: string } | null = g.status === "completed" ? null : g.status === "failed" ? { tipo: "vencido", palabra: "Error" } : { tipo: "enCurso", palabra: "En curso" };
+    return { id: g.id, titulo: `${que} de ${MESES[g.month - 1] ?? ""} ${g.year}`, detalle: [g.property?.name, hoy && fechaCorta(new Date(g.createdAt), hoy)].filter(Boolean).join(", "), estado };
+  });
 
   const cargandoCalendario = !listo && !errorCalendario;
 
   return (
     <div className="ini-inicio">
       {estilos}
-      {/* Sin copropiedades, el único primario es «Agregar copropiedad». */}
-      <Header title="Inicio" accion={sinPropiedades ? null : undefined} />
+      <Header title="Inicio" />
 
       {listo && propiedades.length > 1 && (
         <Cornisa copropiedades={cornisa} valor={alcanceValido ? alcance : "todas"} alCambiar={setAlcance} />
@@ -645,16 +648,58 @@ export default function DashboardPage() {
       <Pagina>
         {/* ── el titular RESPONDE la pregunta del día; debajo, un solo cuadro para pedir lo que sea ── */}
         <section className="ini-cab" aria-label="Resumen del día">
-          <p className="ini-fecha">
-            {firstName ? `${saludo}, ${firstName}.` : `${saludo}.`} {lineaFecha}
+          <h1 className="k-h1">{sinPropiedades ? titular : `¿Qué hacemos hoy${firstName ? `, ${firstName}` : ""}?`}</h1>
+          <p className="ini-fecha" data-alerta={vencidas.length > 0 || undefined}>
+            {lineaFecha}{lineaFecha && "."}{" "}
+            {!sinPropiedades && !cargandoCalendario && <Link href={BITACORA}>{titular}</Link>}
           </p>
-          {cargandoCalendario || !ahora ? (
-            <span className="k-esq ini-h1-esq" aria-hidden="true"><i /></span>
-          ) : (
-            <h1 className="k-h1">{titular}</h1>
-          )}
           {!sinPropiedades && <Pedir sugerencias={listo ? ideas : []} />}
         </section>
+
+        {!sinPropiedades && (
+          <section className="ini-equipo" aria-label="Tu equipo de agentes">
+            <BandaDeEquipo enlace={(id) => `/dashboard/asistente/${id}`} forma="1 / 1" />
+          </section>
+        )}
+
+        {!sinPropiedades && (
+          <section className="ini-docs" aria-labelledby="ini-docs-t">
+            <div className="ini-sec-h">
+              <h2 id="ini-docs-t">Actas e informes</h2>
+              <Link href={MODULOS.historial.href}>Ver todos</Link>
+            </div>
+            <div className="ini-docs-c">
+              <ul className="ini-crear">
+                {crear.map((c) => (
+                  <li key={c.titulo}>
+                    <Link href={c.href}>
+                      <c.icono aria-hidden="true" focusable="false" />
+                      <span><b>{c.titulo}</b><small>{c.texto}</small></span>
+                      <ArrowRight aria-hidden="true" focusable="false" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {generaciones === null && !errorGeneraciones ? (
+                <Esqueleto variante="completo" filas={3} etiquetaAccesible="Cargando tus documentos…" />
+              ) : errorGeneraciones ? (
+                <ErrorCarga nivel={3} titulo="No pudimos cargar tus documentos." texto="Revisa tu conexión e inténtalo de nuevo."
+                  acciones={<Boton variante="secundario" onClick={reintentarGeneraciones}>Reintentar</Boton>} />
+              ) : documentos.length === 0 ? (
+                <p className="ini-docs-nada">Aún no hay documentos. Graba una reunión o sube los soportes del mes: el acta o el informe quedan guardados aquí.</p>
+              ) : (
+                <ul className="ini-ult">
+                  {documentos.map((d) => (
+                    <li key={d.id}>
+                      <Link href={`/dashboard/generar/${d.id}`}><b>{d.titulo}</b><small>{d.detalle}</small></Link>
+                      {d.estado && <Estado tipo={d.estado.tipo}>{d.estado.palabra}</Estado>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        )}
 
         {sinPropiedades ? (
           <Vacio
@@ -742,53 +787,11 @@ export default function DashboardPage() {
                       <li><i data-l="a" />Vencido</li>
                     </ul>
                   )}
-                  {errorGeneraciones && (
-                    <p style={{ margin: "12px 0 0", fontSize: 15, color: "var(--ink-2)" }}>
-                      No pudimos cargar tus documentos generados.{" "}
-                      <Boton variante="fantasma" tam={40} onClick={reintentarGeneraciones}>Reintentar</Boton>
-                    </p>
-                  )}
                 </>
               )}
             </section>
           </div>
         )}
-
-        <div className="ini-todo">
-          <section className="ini-sec" aria-labelledby="ini-ata-t">
-            <div className="ini-sec-h"><h2 id="ini-ata-t">Atajos</h2></div>
-            <ul className="ini-atajos">
-              {atajos.map((a) => {
-                const { icono: Icono, href } = MODULOS[a.m];
-                return (
-                  <li key={a.m}>
-                    <Link href={href}>
-                      <Icono aria-hidden="true" focusable="false" />
-                      <span><b>{a.titulo}</b><small>{a.texto}</small></span>
-                      <ArrowRight aria-hidden="true" focusable="false" />
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-          <section className="ini-sec" aria-labelledby="ini-eq-t">
-            <div className="ini-sec-h">
-              <h2 id="ini-eq-t">Tu equipo</h2>
-              <Link href={MODULOS.asistente.href}>Qué sabe cada agente</Link>
-            </div>
-            <ul className="ini-equipo">
-              {AGENT_IDS.map((id) => (
-                <li key={id}>
-                  <Link href={`/dashboard/asistente/${id}`}>
-                    <Sigilo agente={id as AgenteId} />
-                    <span><b>{AGENTES[id as AgenteId].nombre}</b><small>{AGENTES[id as AgenteId].oficio}</small></span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        </div>
 
         <Colofon
           izquierda="SOPH.IA · propiedad horizontal · Ley 675 de 2001"

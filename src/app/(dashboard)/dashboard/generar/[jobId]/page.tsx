@@ -315,7 +315,7 @@ export default function JobResultPage() {
               texto="Es posible que haya expirado o no exista."
               acciones={
                 <Boton variante="secundario" href="/dashboard/historial" flecha="vuelve">
-                  Ir al historial
+                  Ver tus documentos
                 </Boton>
               }
             />
@@ -351,7 +351,7 @@ export default function JobResultPage() {
         // Nombre corto: el completo ya va en el subtítulo de la pieza y en la
         // barra de 72 px no cabía junto a la miga sin partirse en dos líneas.
         title={`${nombreCorto(generation.property.name)} · ${MONTHS[generation.month - 1]} ${generation.year}`}
-        breadcrumbs={[{ label: "Generar", href: "/dashboard/generar" }]}
+        breadcrumbs={[{ label: "Crear", href: "/dashboard/generar" }]}
       />
       <Pagina>
         <Pieza>
@@ -557,7 +557,7 @@ export default function JobResultPage() {
           {/* ── Volver ── */}
           <nav className="res-nav" aria-label="Siguientes pasos">
             <Boton variante="secundario" href="/dashboard/historial" flecha="vuelve">
-              Historial
+              Documentos
             </Boton>
             {generation.meetingId && !isFailed && (
               <Boton variante="secundario" href={`/dashboard/reuniones/${generation.meetingId}?pestana=acta`} flecha="avanza">

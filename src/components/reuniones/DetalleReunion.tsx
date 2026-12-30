@@ -625,7 +625,7 @@ export function DetalleReunion({ id, pestanaInicial }: { id: string; /** La que 
                 }
               >
                 <p className="re-modal-texto">
-                  Se redacta un acta nueva con la transcripción y los nombres de ahora. La anterior se conserva en el Historial. Cuenta como una generación de tu plan.
+                  Se redacta un acta nueva con la transcripción y los nombres de ahora. La anterior se conserva en Documentos. Cuenta como una generación de tu plan.
                   Si solo falta un dato, usa «Corregir»: no gasta otra generación.
                 </p>
                 {errorModal && <Aviso enLinea tipo="error" titulo={errorModal} accion={errorPorPlan ? VER_PLANES : undefined} />}
@@ -648,7 +648,7 @@ export function DetalleReunion({ id, pestanaInicial }: { id: string; /** La que 
               >
                 <p className="re-modal-texto">
                   Se borran la grabación, la transcripción y los datos de «{m.title}». Las actas que ya redactaste se
-                  conservan en el Historial. No se puede deshacer.
+                  conservan en Documentos. No se puede deshacer.
                 </p>
                 {estaEnMarcha(m.status) && (
                   <p className="re-modal-texto">Esta reunión se está procesando: al eliminarla, el proceso se detiene.</p>

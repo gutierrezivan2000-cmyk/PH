@@ -11,7 +11,8 @@
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "diseno": "DO_NOT_TRACK=1 npx --yes impeccable@4.13.22 detect src"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.88.0",

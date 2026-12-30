@@ -208,7 +208,7 @@ export function ChatDeAgente({ agente }: { agente: AgentId }) {
             <Link href="/dashboard/asistente" className="ch-ic ch-volver" aria-label="Volver a los agentes"><ArrowLeft aria-hidden="true" /></Link>
             <button type="button" className="ch-ic" aria-label={ancha && listaFija ? "Ocultar tus conversaciones" : "Ver tus conversaciones"} title="Tus conversaciones" aria-expanded={ancha ? listaFija : undefined} aria-haspopup={ancha ? undefined : "dialog"} onClick={alternarLista}><PanelLeft aria-hidden="true" /></button>
             <MenuMas className="ch-agente" etiquetaAccesible={`${datos.nombre}, ${datos.oficio}. Cambiar de agente`}
-              etiqueta={<><Sigilo agente={agente as AgenteId} ancho={30} /><span><h1>{datos.nombre}</h1><small>{titulo ?? datos.oficio}</small></span></>}
+              etiqueta={<><Sigilo agente={agente as AgenteId} ancho={36} /><span><h1>{datos.nombre}</h1><small>{titulo ?? datos.oficio}</small></span></>}
               items={AGENT_IDS.map((a) => ({ etiqueta: AGENTES[a as AgenteId].nombre, nota: AGENTES[a as AgenteId].oficio, icono: AGENTES[a as AgenteId].icono, href: `/dashboard/asistente/${a}` }))} />
           </div>
           <div className="ch-grupo">
@@ -232,12 +232,12 @@ export function ChatDeAgente({ agente }: { agente: AgentId }) {
         <div ref={rollo} className="ch-rollo" onScroll={mirarFondo} tabIndex={-1}>
           {vacia ? (
             <div className="ch-bienv">
-              <Sigilo agente={agente as AgenteId} ancho={68} />
+              <Sigilo agente={agente as AgenteId} ancho={112} />
               <h2>{chat.nombre ? `Hola, ${chat.nombre}. ` : ""}¿En qué te ayudo?</h2>
               <p>{AGENTS[agente].description}</p>
               <ul aria-label="Ideas para empezar">
                 {SUGERENCIAS[agente].map((s) => (
-                  <li key={s.titulo}><button type="button" className="v-luz" onClick={() => void mandar(s.prompt)}><b>{s.titulo}</b><span>{s.prompt}</span></button></li>
+                  <li key={s.titulo}><button type="button" onClick={() => void mandar(s.prompt)}><b>{s.titulo}</b><span>{s.prompt}</span></button></li>
                 ))}
               </ul>
               <GuiasDeAgente agente={agente as AgenteId} />

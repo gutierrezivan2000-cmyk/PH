@@ -12,3 +12,12 @@ export async function leerMarca(userId: string): Promise<MarcaDeDocumento> {
     .catch(() => null);
   return { companyName: u?.company ?? null, logoUrl: u?.logoUrl ?? null, brandColor: u?.brandColor ?? null };
 }
+
+/** ¿Se lee un texto de este color sobre blanco (o al revés)? Contraste WCAG de 4,5 o más. */
+export function seLeeEnBlanco(hex: string): boolean {
+  const canal = (i: number) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 1.05 / (0.2126 * canal(1) + 0.7152 * canal(3) + 0.0722 * canal(5) + 0.05) >= 4.5;
+}

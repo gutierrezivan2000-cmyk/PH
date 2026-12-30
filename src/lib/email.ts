@@ -111,7 +111,7 @@ export async function sendPasswordResetEmail(email: string, resetUrl: string): P
         Recibimos una solicitud para restablecer la contraseña de tu cuenta. Haz clic en el botón para crear una nueva:
       </p>
       <div style="text-align:center;margin:0 0 24px;">
-        <a href="${resetUrl}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Crear nueva contraseña</a>
+        <a href="${resetUrl}" style="display:inline-block;background:#1C3160;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Crear nueva contraseña</a>
       </div>
       <p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">
         Este enlace expira en 30 minutos. Si no solicitaste el cambio, ignora este correo — tu contraseña actual sigue siendo válida.
@@ -191,7 +191,7 @@ export async function sendPortalLinkEmails(params: {
   brandColor?: string | null;
 }): Promise<{ sent: number; failed: number; failedUnits: string[] }> {
   const accent =
-    params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor) ? params.brandColor : "#2F45E0";
+    params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor) ? params.brandColor : "#1C3160";
   const brandHeader = params.logoUrl
     ? `<img src="${escapeHtml(params.logoUrl)}" alt="${escapeHtml(params.senderName)}" style="max-height:44px;max-width:180px;margin:0 auto;display:block;"/>`
     : `<h1 style="color:#fff;font-size:20px;margin:0;font-weight:800;">${escapeHtml(params.senderName)}</h1>`;
@@ -271,7 +271,7 @@ export async function sendMeetingReadyEmail(params: {
         Ya puedes leer la transcripción completa, con quién habla y en qué minuto, y revisar los nombres de cada voz.
       </p>
       <div style="text-align:center;margin:0 0 20px;">
-        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Abrir la reunión</a>
+        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#1C3160;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Abrir la reunión</a>
       </div>
       <p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">Por privacidad, este correo no incluye nada del contenido de la reunión.</p>
     </div>
@@ -302,7 +302,7 @@ function correoDeAviso(p: { titulo: string; destacado: string; detalle?: string;
       ${p.detalle ? `<p style="color:#6b7280;font-size:13px;line-height:1.5;margin:0 0 4px;">${escapeHtml(p.detalle)}</p>` : ""}
       <p style="color:#6b7280;font-size:14px;line-height:1.6;margin:16px 0 24px;">${escapeHtml(p.texto)}</p>
       <div style="text-align:center;margin:0 0 20px;">
-        <a href="${escapeHtml(p.url)}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">${escapeHtml(p.boton)}</a>
+        <a href="${escapeHtml(p.url)}" style="display:inline-block;background:#1C3160;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">${escapeHtml(p.boton)}</a>
       </div>
       ${p.pie ? `<p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">${escapeHtml(p.pie)}</p>` : ""}
     </div>
@@ -427,7 +427,7 @@ export async function sendPqrsAlertEmail(params: {
       <p style="color:#6b7280;font-size:13px;line-height:1.5;margin:0 0 16px;">${escapeHtml(params.unitLabel)} · ${escapeHtml(params.propertyName)} · ${escapeHtml(params.code)}</p>
       ${params.plazo ? `<p style="color:#6b7280;font-size:14px;line-height:1.6;margin:0 0 24px;">Plazo de referencia para responder: <strong>${escapeHtml(params.plazo)}</strong>.</p>` : ""}
       <div style="text-align:center;margin:0 0 8px;">
-        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#2F45E0;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Leer y responder</a>
+        <a href="${escapeHtml(params.url)}" style="display:inline-block;background:#1C3160;color:#ffffff;font-size:15px;font-weight:700;padding:14px 32px;border-radius:12px;text-decoration:none;">Leer y responder</a>
       </div>
     </div>
     <div style="border-top:1px solid #f3f4f6;padding:16px 24px;text-align:center;">
@@ -472,7 +472,7 @@ export async function sendAnnouncementEmails(
 ): Promise<{ sent: number; failed: number; fallidos: string[] }> {
   const accent = params.brandColor && /^#[0-9a-fA-F]{6}$/.test(params.brandColor)
     ? params.brandColor
-    : "#2F45E0";
+    : "#1C3160";
 
   const brandHeader = params.logoUrl
     ? `<img src="${escapeHtml(params.logoUrl)}" alt="${escapeHtml(params.senderName)}" style="max-height:48px;max-width:200px;margin:0 auto;display:block;"/>`
@@ -545,7 +545,7 @@ export async function sendVerificationEmail(email: string, code: string): Promis
         Escribe este código en la página de verificación para activar tu cuenta:
       </p>
       <div style="background:#F3F5F9;border:2px solid #CDD5E4;border-radius:12px;padding:20px;text-align:center;margin:0 0 24px;">
-        <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#2F45E0;">${code}</span>
+        <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#1C3160;">${code}</span>
       </div>
       <p style="color:#9ca3af;font-size:12px;line-height:1.5;margin:0;">
         El código vence en 15 minutos. Si no lo pediste, ignora este correo.

@@ -194,16 +194,9 @@ async function handleDemo(req: NextRequest, sessionUserId: string) {
     let pptxBuffer: Buffer | undefined;
     if (informeText && demoIncludePptx) {
       try {
-        console.log(`[generate/full] Demo PPTX: informeText length = ${informeText.length}`);
-        console.log(`[generate/full] Demo PPTX: first 300 chars:\n${informeText.substring(0, 300)}`);
         const slidesData = parseMarkdownToSlides(informeText, property.name, period);
-        console.log(`[generate/full] Demo PPTX: parsed ${slidesData.slides.length} slides`);
-        if (slidesData.slides.length > 0) {
-          console.log(`[generate/full] Demo PPTX: slide titles: ${slidesData.slides.map(s => s.title).join(" | ")}`);
-        }
         const { generatePptx } = await import("@/lib/documents/pptx-generator");
         pptxBuffer = await generatePptx(slidesData);
-        console.log(`[generate/full] Demo PPTX: generated ${pptxBuffer.length} bytes`);
       } catch (e) {
         console.error("[generate/full] Demo PPTX generation error:", e instanceof Error ? e.stack : String(e));
       }

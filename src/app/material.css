@@ -1,0 +1,237 @@
+/* ════════════════════════════════════════════════════════════════════
+   EL MATERIAL de la app. Va DESPUÉS de globals.css y manda sobre él. Las reglas completas, en DESIGN.md.
+
+   1. Vidrio SOLO donde una pieza flota sobre contenido que se mueve: las barras y el cuadro del chat, el dock del teléfono, los menús y
+      los diálogos. Todo lo demás es firme. Un vidrio sobre un fondo liso no comunica nada.
+   2. El fondo es un color plano. Ni degradados ni luces.
+   3. La forma dice qué es cada cosa: 10 px lo que se toca, 12 px lo que contiene, 16 px lo que flota. Redondas solo las caras y las marcas
+      de estado.
+   4. Una pieza se separa con un filo O con una sombra, nunca con las dos. La sombra es de lo que flota.
+   5. Azul noche para actuar; la luz amarilla, solo para lo hecho o lo elegido; rojo para el peligro.
+   ════════════════════════════════════════════════════════════════════ */
+:root {
+  --v-base: #0A101F;
+  --v-capa: #121B30;
+  --v-capa-alta: #17223C;
+  --v-hueco: rgb(152 176 240 / .09);
+  --v-flota: rgb(20 30 54 / .72);
+  --v-firme: rgb(21 31 56 / .94);
+  --v-control: #1B2745;
+  --v-control-hi: #243459;
+  --v-elegido: #2A3A63;
+  --v-filo: inset 0 1px 0 rgb(255 255 255 / .10), 0 0 0 1px rgb(237 241 250 / .12);
+  --v-filo-suave: 0 0 0 1px rgb(237 241 250 / .11);
+  --v-sombra: 0 18px 40px -16px rgb(0 0 0 / .62);
+  --v-borroso: blur(18px) saturate(1.4);
+  --r-control: 10px; --r-tarjeta: 12px; --r-flota: 16px; --r-dialogo: 16px;
+  --resorte: cubic-bezier(.22, 1, .36, 1);
+}
+:root[data-theme="light"] {
+  --v-base: #F2F4F8;
+  --v-capa: #FFFFFF;
+  --v-capa-alta: #FFFFFF;
+  --v-hueco: rgb(20 34 80 / .055);
+  --v-flota: rgb(255 255 255 / .76);
+  --v-firme: rgb(255 255 255 / .96);
+  --v-control: #FFFFFF;
+  --v-control-hi: #EDF0F6;
+  --v-elegido: #FFFFFF;
+  --v-filo: 0 0 0 1px rgb(20 34 80 / .13);
+  --v-filo-suave: 0 0 0 1px rgb(20 34 80 / .12);
+  --v-sombra: 0 16px 36px -16px rgb(24 40 96 / .30), 0 2px 5px rgb(24 40 96 / .06);
+}
+
+@supports selector(:has(*)) {
+  :root[data-paleta="calma"]:not([data-theme="light"]):has([data-shell="app"]) {
+    --surface-0: #0A101F; --surface-1: var(--v-capa); --surface-2: rgb(152 176 240 / .10); --surface-3: rgb(152 176 240 / .17); --surface-4: rgb(152 176 240 / .27); --surface-5: rgb(152 176 240 / .40);
+    --ink-3: #A3AFCC; --ink-4: #98A5C4; --hl: rgb(152 176 240 / .10); --surface-rgb: 10 16 31;
+    --scrim: rgb(3 6 16 / .62); --shadow-pop: var(--v-filo), var(--v-sombra); --sh-1: var(--v-filo-suave); --sh-2: var(--v-filo-suave);
+  }
+  :root[data-paleta="calma"][data-theme="light"]:has([data-shell="app"]) {
+    --surface-0: #F2F4F8; --surface-1: var(--v-capa); --surface-2: rgb(20 34 80 / .055); --surface-3: rgb(20 34 80 / .095); --surface-4: rgb(20 34 80 / .17); --surface-5: rgb(20 34 80 / .28);
+    --ink-3: #4A5570; --ink-4: #535E79; --hl: rgb(20 34 80 / .045); --surface-rgb: 242 244 248;
+    --scrim: rgb(14 22 48 / .42); --shadow-pop: var(--v-filo), var(--v-sombra); --sh-1: var(--v-filo-suave); --sh-2: var(--v-filo-suave);
+  }
+  body:has([data-shell="app"]) { background: var(--v-base); }
+}
+:root[data-paleta] :is([data-shell="app"], .k-app) { background: transparent; }
+::selection { background: rgb(var(--luz-rgb) / .45); }
+
+/* ── lo que flota y lo que contiene ───────────────────────────────── */
+.v-flota { background: var(--v-flota); box-shadow: var(--v-filo), var(--v-sombra); -webkit-backdrop-filter: var(--v-borroso); backdrop-filter: var(--v-borroso); }
+:root[data-paleta] :is(.k-menu, .k-modal, .busc, .guias, .k-aviso.entra, .k-avisos > *, .sop, .re-rep, .ai-dialogo) {
+  background: var(--v-firme); border: 0; box-shadow: var(--v-filo), var(--v-sombra); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+}
+:root[data-paleta] :is(.k-panel, .k-kpi, .k-cubo, .k-acceso, .k-agente, .k-tabla, .k-plan, .k-gen, .k-grupo-campos, .k-vacio, .ini-tira, .gen-bloque, .bit-fila, .bit-mesg, .bit-plegable,
+  .pq-item, .as-item, .as-ok, .ce-item, .ce-ok, .co-cuota, .co-dest, .co-ia, .co-env > li, .ca-acc, .pr-grupo, .pr-mov, .pr-lista, .k-arch, .k-ob, .k-opfila) {
+  background-color: var(--v-capa); border-color: transparent; border-radius: var(--r-tarjeta); box-shadow: var(--v-filo-suave);
+}
+:root[data-paleta] :is(.k-panel, .k-tabla, .gen-bloque, .pr-grupo, .co-dest) :is(.k-arch, .k-ob, .k-opfila, .bit-fila, .k-panel) { box-shadow: none; background-color: var(--v-hueco); border-radius: var(--r-control); }
+:root[data-paleta] :is(.k-vacio, .k-zona) { border: 1.5px dashed rgb(var(--veil-rgb) / .22); box-shadow: none; }
+:root[data-paleta] .k-zona { border-radius: var(--r-tarjeta); background: var(--v-capa); }
+
+/* ── botones ──────────────────────────────────────────────────────── */
+:root[data-paleta] :is(.k-btn, .k-btn.k-40, .k-btn.k-56, .k-bt, .k-ic, .k-ic.k-40, .k-lote .bl, .k-lote .quitar, .k-ob > .acc, .k-agente .ir, .k-salir, .k-plegar, .k-tema-ciclo, .k-ver, .k-pag > *, .k-sug) { border-radius: var(--r-control); }
+:root[data-paleta] .k-btn { min-height: 44px; padding: 0 18px; }
+:root[data-paleta] .k-btn.k-40 { min-height: 38px; padding: 0 14px; }
+:root[data-paleta] .k-btn:not(.k-sec, .k-fan, .k-pel):not(:disabled, [aria-disabled="true"]), :root[data-paleta] .k-agente .ir { background: var(--accent); box-shadow: none; }
+:root[data-paleta] .k-btn:not(.k-sec, .k-fan, .k-pel):not(:disabled, [aria-disabled="true"]):hover { background: var(--accent-hi); }
+:root[data-paleta] :is(.k-btn.k-sec, .k-bt, .k-ic, .k-lote .bl, .k-ob > .acc):not(:disabled, [aria-disabled="true"]) { background: var(--v-control); border-color: transparent; box-shadow: var(--v-filo); }
+:root[data-paleta] :is(.k-btn.k-sec, .k-bt, .k-ic, .k-lote .bl, .k-ob > .acc):not(:disabled, [aria-disabled="true"]):hover { background: var(--v-control-hi); border-color: transparent; }
+:root[data-paleta] .k-ic.k-sin, :root[data-paleta] .k-ic.sin-borde { box-shadow: none; background: transparent; }
+:root[data-paleta] .k-btn.k-pel.k-lleno { box-shadow: none; }
+
+/* ── campos ───────────────────────────────────────────────────────── */
+:root[data-paleta] :is(.k-in, textarea.k-in, .k-campo) { border-radius: var(--r-control); background-color: var(--v-capa); }
+:root[data-paleta] :is(.k-in, .k-campo) { min-height: 46px; border-color: rgb(var(--veil-rgb) / .26); }
+:root[data-paleta] select.k-in option, :root[data-paleta] select option { background: Canvas; color: CanvasText; }
+
+/* ── pestañas y segmentos ─────────────────────────────────────────── */
+:root[data-paleta] :is(.k-seg, .k-pest, .k-tema) { padding: 3px; border: 0; border-radius: var(--r-control); background: var(--v-hueco); box-shadow: none; }
+:root[data-paleta] :is(.k-seg, .k-pest) { width: fit-content; max-width: 100%; }
+:root[data-paleta] :is(.k-seg, .k-pest) > :is(button, a), :root[data-paleta] .k-tema button { border-radius: 7px; }
+:root[data-paleta] :is(.k-seg, .k-pest) > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]), :root[data-paleta] .k-tema button:is([aria-pressed="true"], [aria-checked="true"]) { color: var(--ink); background: var(--v-elegido); box-shadow: var(--v-filo); }
+:root[data-paleta] .k-cornisa { border: 0; background: transparent; }
+:root[data-paleta] .k-cornisa > button { border-radius: var(--r-control); background: var(--v-capa); box-shadow: var(--v-filo-suave); }
+:root[data-paleta] .k-cornisa > button[aria-pressed="true"] { background: rgb(var(--accent-rgb) / .12); box-shadow: inset 0 0 0 1.5px var(--accent-text); }
+:root[data-paleta] :is(.k-estado:not(.neutro), .k-cat, .k-tipo, .k-bdg) { border-radius: 999px; }
+:root[data-paleta] .k-estado:not(.neutro) { padding: 4px 11px 4px 9px; }
+
+/* ── el menú: una pared azul noche, igual en claro y en oscuro ─────── */
+:root[data-paleta] .k-indice {
+  --ink: #F0F3FA; --ink-2: #CBD5EA; --ink-3: #9CABCB; --ink-4: #8E9DBE; --ink-rgb: 237 241 250; --veil-rgb: 237 241 250; --line: rgb(237 241 250 / .12); --hl: rgb(152 176 240 / .12);
+  --accent-text: #FFD275; --luz-text: #FFD275; --danger-text: #FF9DA0; --focus: #FFC53D; --surface-1: #0C1428; --surface-2: rgb(152 176 240 / .12); --surface-3: rgb(152 176 240 / .2);
+  --v-hueco: rgb(152 176 240 / .11); --v-elegido: rgb(152 176 240 / .20); --v-control: rgb(152 176 240 / .14); --v-control-hi: rgb(152 176 240 / .22); --v-filo: 0 0 0 1px transparent; --v-filo-suave: 0 0 0 1px transparent;
+  color: var(--ink); background: #0C1428; box-shadow: none;
+}
+:root[data-paleta] .k-col-indice { background: #0C1428; border: 0; }
+:root:not([data-theme="light"])[data-paleta] .k-col-indice { box-shadow: 1px 0 0 rgb(237 241 250 / .10); }
+@media (min-width: 861px) { :root[data-paleta]:has([data-shell="app"]) { --nav-w: 264px; } }
+:root[data-paleta] .k-indice .marca-s-muro { fill: #1D2D56; stroke: none; }
+:root[data-paleta] .k-indice .marca-s-off { fill: #3A4D7E; }
+:root[data-paleta] .k-buscar { border-radius: var(--r-control); }
+:root[data-paleta] .k-it { min-height: 40px; border-radius: var(--r-control); color: var(--ink-2); font-size: 15.5px; }
+:root[data-paleta] .k-it:hover { background: var(--v-hueco); color: var(--ink); }
+:root[data-paleta] .k-it .k-tile { border-radius: 7px; }
+:root[data-paleta] .k-it[aria-current="page"] { color: #fff; background: var(--v-elegido); box-shadow: none; font-weight: 650; }
+:root[data-paleta] .k-it[aria-current="page"] .k-tile { background: var(--luz); color: var(--on-luz); box-shadow: none; }
+:root[data-paleta] .k-it[aria-current="page"] .k-tile > svg { width: 17px; height: 17px; stroke-width: 2.2; }
+:root[data-paleta] .k-it .c { border-radius: 999px; padding: 4px 9px; font-weight: 650; }
+:root[data-paleta] .k-it .c.tot, :root[data-paleta] .k-it[aria-current="page"] .c.tot { background: transparent; color: var(--ink-3); padding-right: 2px; }
+:root[data-paleta] .k-it .c.pend { background: rgb(255 197 61 / .18); color: var(--luz-text); box-shadow: none; }
+:root[data-paleta] .k-it .c.alerta { background: #D93A40; color: #fff; }
+:root[data-paleta] .k-yo-a { width: 36px; height: 36px; border-radius: 50%; color: var(--ink); background: var(--v-elegido); box-shadow: none; }
+:root[data-paleta] .k-grupo-h { color: var(--ink-3); }
+/* Inicio y Agentes no necesitan que les digan «principal»: van primero. */
+.k-indice .k-grupo-idx[aria-label="Principal"] .k-grupo-h { display: none; }
+
+.k-idx-equipo { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding: 4px 4px 6px; }
+.k-idx-equipo a { display: grid; place-items: center; min-height: 42px; border-radius: 50%; }
+.k-idx-equipo .k-sg { width: min(var(--t), 100%); height: auto; aspect-ratio: 1; }
+.k-idx-equipo a:is(:hover, [aria-current="page"]) .k-sg { box-shadow: 0 0 0 2px #0C1428, 0 0 0 4px var(--luz); }
+
+/* ── barra superior: sin fondo; el contenido se desvanece debajo ──── */
+:root[data-paleta] .k-cab, :root[data-paleta] .k-cab:not([data-sin-titulo], [data-migas]) { isolation: isolate; border: 0; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
+:root[data-paleta] .k-cab > * { pointer-events: auto; }
+:root[data-paleta] .k-cab::before { content: ""; position: absolute; inset: 0 0 -14px; z-index: -1; background: linear-gradient(var(--v-base) 60%, transparent); }
+:root[data-paleta] .k-cab-ruta .miga { border-radius: var(--r-control); padding: 6px 12px; color: var(--ink-2); background: var(--v-control); box-shadow: var(--v-filo-suave); }
+
+/* ── dock del teléfono: vidrio, porque la página pasa por debajo ───── */
+@media (max-width: 860px) {
+  :root[data-paleta] .k-dock { bottom: calc(10px + env(safe-area-inset-bottom)); margin: 12px 12px calc(10px + env(safe-area-inset-bottom)); padding: 5px; border: 0; border-radius: 18px; background: var(--v-flota); box-shadow: var(--v-filo), var(--v-sombra);
+    -webkit-backdrop-filter: var(--v-borroso); backdrop-filter: var(--v-borroso); }
+  :root[data-paleta] .k-dock > * { min-height: 54px; border-radius: 13px; font-size: 12.5px; }
+  :root[data-paleta] .k-dock > * > .ico { --t: 28px; background: transparent; box-shadow: none; color: var(--ink-2); }
+  :root[data-paleta] .k-dock > :is([aria-current="page"], [aria-expanded="true"]) { background: var(--v-hueco); box-shadow: none; }
+  :root[data-paleta] .k-dock > :is([aria-current="page"], [aria-expanded="true"]) > .ico { background: var(--luz); color: var(--on-luz); }
+  :root[data-paleta] .k-it { min-height: 50px; }
+}
+
+/* ── diálogos, menús y avisos ─────────────────────────────────────── */
+:root[data-paleta] :is(.busc, .guias)::backdrop { background: var(--scrim); }
+:root[data-paleta] .k-modal { border-radius: var(--r-dialogo); padding: 26px 26px 22px; }
+:root[data-paleta] :is(.busc, .guias) { border-radius: var(--r-flota); }
+:root[data-paleta] .k-menu { padding: 6px; border-radius: 14px; }
+:root[data-paleta] .k-menu > :is(button, a) { border-radius: 8px; }
+:root[data-paleta] :is(.k-avisos > *, .k-aviso) { border-radius: var(--r-tarjeta); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-paleta] .k-menu { animation: v-brota .16s ease-out both; }
+  :root[data-paleta] :is(.k-modal, .busc[open], .guias[open]) { animation: v-aparece .2s ease-out both; }
+}
+@keyframes v-brota { from { opacity: 0; } }
+@keyframes v-aparece { from { opacity: 0; transform: translateY(6px); } }
+
+/* ── tablas y otros interiores ────────────────────────────────────── */
+:root[data-paleta] .k-tr:not(.th):hover { border-radius: var(--r-control); }
+:root[data-paleta] .k-tile { border-radius: 8px; }
+:root[data-paleta] :is(.k-neg, .k-lote, .k-paso[aria-current="step"], .k-plan.k-neg) { background: #14213F; border: 0; box-shadow: none; }
+:root[data-paleta] .k-fach { border-radius: var(--r-control); background: var(--noche); box-shadow: none; }
+:root:not([data-theme="light"])[data-paleta] .k-fach { background: #0C1428; }
+:root[data-paleta] .k-fach-fila i { border-radius: 3px; }
+:root[data-paleta] .k-fach-fila i[data-luz="encendida"] { box-shadow: none; }
+:root[data-paleta] .pedir { border: 0; border-radius: var(--r-flota); padding: 16px 14px 12px 18px; background: var(--v-capa); box-shadow: 0 0 0 1.5px rgb(var(--veil-rgb) / .24); }
+:root[data-paleta] .pedir:focus-within { box-shadow: 0 0 0 2px var(--accent-text); }
+:root[data-paleta] :is(.pedir-quien, .pedir-sug button, .pedir-ir) { border-radius: var(--r-control); }
+:root[data-paleta] .pedir-quien { background: var(--v-hueco); padding: 0 12px 0 6px; }
+:root[data-paleta] .pedir-sug button { border-color: transparent; background: var(--v-hueco); color: var(--ink-2); }
+:root[data-paleta] .pedir-sug button:hover { background: var(--surface-3); color: var(--ink); }
+:root[data-paleta] .tk-respuesta { background: transparent; box-shadow: none; }
+
+/* ── pasos, calendario y medidores ────────────────────────────────── */
+:root[data-paleta] .k-paso { border: 0; border-radius: var(--r-tarjeta); background: var(--v-capa); box-shadow: var(--v-filo-suave); min-width: 0; }
+:root[data-paleta] .k-paso.futuro { background: var(--v-hueco); box-shadow: none; }
+:root[data-paleta] .k-paso span { min-width: 0; overflow-wrap: break-word; }
+@media (min-width: 861px) { :root[data-paleta] .k-pasos { column-gap: 10px; } :root[data-paleta] .k-paso { gap: 10px; padding: 10px 12px; } :root[data-paleta] .k-paso b { width: 32px; height: 32px; font-size: 15px; } }
+:root[data-paleta] .k-paso.futuro span > svg { display: none; }
+:root[data-paleta] .k-paso[aria-current="step"] b { color: #0C1428; }
+:root[data-paleta] .k-semana > span { border-radius: var(--r-control); background: var(--v-hueco); }
+:root[data-paleta] .k-semana > .con { background: var(--v-capa-alta); box-shadow: inset 0 0 0 1.5px var(--c-amber-line); }
+:root[data-paleta] :is(.k-semana > .hoy, .k-mes:has(> :checked)) { background: var(--accent); box-shadow: none; border-color: transparent; }
+:root[data-paleta] .k-mes { border-radius: var(--r-control); border-color: transparent; background-color: var(--v-capa); box-shadow: var(--v-filo-suave); }
+:root[data-paleta] .k-celdas > i { border-radius: 3px; }
+:root[data-paleta] .k-celdas > i.v { background: var(--v-hueco); }
+:root[data-paleta] .k-barra { border-radius: 4px; background: var(--v-hueco); overflow: hidden; }
+:root[data-paleta] .k-pag > [aria-current="page"] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+
+/* ── página de ventas y acceso ────────────────────────────────────── */
+.lp, .ac { background: var(--v-base); }
+.lp :is(.lp-sec, .lp-noche) { scroll-margin-top: 84px; }
+
+/* ── portal del residente, con el color de la administración ──────── */
+.portal { position: relative; min-height: 100vh; font-family: var(--f-texto); color: #18233D; background: #F2F4F8; --v-capa: #fff; }
+.portal .p-cab { margin: 12px auto 0; width: min(640px, 100% - 24px); padding: 24px 24px 22px; border-radius: 16px; color: #fff; background: var(--marca); }
+
+/* ── quien pide menos transparencia o más contraste recibe superficies firmes ── */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root { --v-flota: #17223C; --v-firme: #17223C; --v-borroso: none; }
+  :root[data-theme="light"] { --v-flota: #fff; --v-firme: #fff; }
+  .v-flota, :root[data-paleta] :is(.k-dock, .k-menu, .k-modal, .busc, .guias, .k-avisos > *) { -webkit-backdrop-filter: none; backdrop-filter: none; outline: 1px solid rgb(var(--veil-rgb) / .4); }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --v-flota: rgb(20 30 54 / .97); --v-firme: rgb(21 31 56 / .99); }
+  :root[data-theme="light"] { --v-flota: rgb(255 255 255 / .97); --v-firme: #fff; }
+}
+
+/* ── los agentes: su cara, siempre redonda ────────────────────────── */
+.k-sg { --t: 60px; display: inline-block; flex: none; width: var(--t); height: var(--t); border-radius: 50%; overflow: hidden; vertical-align: middle; background: #22315A; }
+.k-sg img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.k-sg.hueco { filter: grayscale(1); opacity: .6; }
+/* La banda del equipo: los seis retratos, uno al lado del otro. Es el sello de la app; va una sola vez por pantalla. */
+.k-banda { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; border-radius: var(--r-flota); overflow: hidden; background: #0C1428; }
+.k-banda > * { min-width: 0; }
+.k-banda > * > * { position: relative; isolation: isolate; display: flex; align-items: flex-end; width: 100%; aspect-ratio: var(--forma, 4 / 5); padding: 14px 16px; border: 0; background: #0C1428; color: #fff; font: inherit; text-align: left; text-decoration: none; overflow: hidden; }
+.k-banda :is(a, button) { cursor: pointer; }
+.k-banda img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
+.k-banda > * > *::before { content: ""; position: absolute; inset: 45% 0 0; z-index: -1; background: linear-gradient(transparent, rgb(8 13 28 / .88) 78%); }
+.k-banda b { display: block; font: 740 21px/1.1 var(--f-titulo); }
+.k-banda small { display: block; margin-top: 2px; font-size: 14px; line-height: 1.25; color: #DDE4F4; }
+.k-banda [aria-selected="false"] img { filter: saturate(.55) brightness(.72); }
+.k-banda [aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 0; height: 5px; background: var(--luz); }
+.k-banda :focus-visible { outline: 3px solid var(--luz); outline-offset: -5px; }
+@media (hover: hover) { .k-banda > * > :is(a, button):hover img { filter: brightness(1.08); } }
+@media (max-width: 860px) {
+  .k-banda { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .k-banda > * > * { aspect-ratio: 5 / 6; padding: 10px 11px; }
+  .k-banda b { font-size: 17px; }
+  .k-banda small { font-size: 12.5px; }
+}

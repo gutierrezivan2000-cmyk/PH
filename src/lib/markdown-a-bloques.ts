@@ -2,7 +2,7 @@
  * El formato con que escriben los agentes, en piezas que un PDF o un texto plano pueden pintar: títulos, párrafos, puntos y tablas. La
  * conversación exportada salía con los asteriscos y las barras a la vista. Cubre lo que ellos usan; lo que no reconoce queda como párrafo.
  */
-export type Bloque = { tipo: "titulo" | "parrafo"; texto: string } | { tipo: "punto"; marca: string; texto: string } | { tipo: "tabla"; filas: string[][] };
+export type Bloque = { tipo: "titulo"; nivel: number; texto: string } | { tipo: "parrafo"; texto: string } | { tipo: "punto"; marca: string; texto: string } | { tipo: "tabla"; filas: string[][] };
 
 /** Quita las marcas de dentro de una línea: negrita, cursiva, código, tachado y enlaces (queda el texto y, si aporta, la dirección). */
 export function sinMarcas(t: string): string {
@@ -33,10 +33,10 @@ export function markdownABloques(texto: string): Bloque[] {
       r.push({ tipo: "tabla", filas });
       continue;
     }
-    const titulo = /^\s{0,3}#{1,6}\s+(.+?)\s*#*$/.exec(l);
+    const titulo = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*$/.exec(l);
     const punto = /^(\s*)([-*•]|\d+[.)])\s+(.+)$/.exec(l);
     if (!l.trim() || /^\s*([-*_])(\s*\1){2,}\s*$/.test(l) || /^\s*```/.test(l)) cerrar();
-    else if (titulo) { cerrar(); r.push({ tipo: "titulo", texto: sinMarcas(titulo[1]) }); }
+    else if (titulo) { cerrar(); r.push({ tipo: "titulo", nivel: titulo[1].length, texto: sinMarcas(titulo[2]) }); }
     else if (punto) { cerrar(); r.push({ tipo: "punto", marca: /\d/.test(punto[2]) ? punto[2] : "•", texto: sinMarcas(punto[3]) }); }
     else parrafo.push(l.replace(/^\s*>\s?/, ""));
   }

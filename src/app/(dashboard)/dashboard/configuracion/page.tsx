@@ -143,6 +143,8 @@ const paraVer = (url: string) => {
 /* Estilos locales de la pantalla (prefijo cfg-). Solo tokens; los tamaños siguen el SPEC. */
 const CSS_CONFIGURACION = `
 .cfg-aviso { margin: 0 0 32px; }
+.cfg-aside { display: grid; gap: 16px; align-content: start; }
+.cfg-aside .cfg-nota + * { margin-top: 12px; }
 .cfg-dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--g); }
 .cfg-cuenta { display: flex; gap: 16px; align-items: center; min-width: 0; }
 .cfg-cuenta > .a { border-radius: 50%; width: 56px; height: 56px; flex: none; display: grid; place-items: center; background: var(--surface-3);
@@ -476,9 +478,9 @@ export default function ConfiguracionPage() {
   // Vista previa de las DOS superficies reales donde sale la marca. Sus colores
   // por defecto son los de esas superficies, no tokens del tema: el encabezado
   // del PDF (src/lib/documents/pdf-generator.ts: #4338ca en informes, verde en
-  // actas) y la cabecera del portal del residente (src/app/u/[token]/page.tsx: #2F45E0).
+  // actas) y la cabecera del portal del residente (src/app/u/[token]/page.tsx: #1C3160).
   const colorPdf = colorValido ? brandColor.trim() : "#4338ca";
-  const colorPortal = colorValido ? brandColor.trim() : "#2F45E0";
+  const colorPortal = colorValido ? brandColor.trim() : "#1C3160";
   const logo = logoUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={paraVer(logoUrl)} alt={empresa ? `Logo de ${empresa}` : "Tu logo"} />

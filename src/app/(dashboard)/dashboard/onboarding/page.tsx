@@ -740,11 +740,11 @@ export default function OnboardingPage() {
                       <li className="onb-fila">
                         <span className="ref" aria-hidden="true">04</span>
                         <div className="cab">
-                          <h2>Asistente IA</h2>
+                          <h2>Tu equipo de agentes</h2>
                           <span className="dots" aria-hidden="true" />
                           <span className="dato">
                             {activos.map((id) => (
-                              <Sigilo key={id} agente={id} ancho={14} />
+                              <Sigilo key={id} agente={id} ancho={26} />
                             ))}
                             {activos.length} {activos.length === 1 ? "agente activo" : "agentes activos"}
                           </span>

@@ -19,7 +19,7 @@ describe("markdownABloques", () => {
   it("separa títulos, tablas, puntos y párrafos, sin marcas", () => {
     expect(markdownABloques(RESPUESTA)).toEqual([
       { tipo: "parrafo", texto: "Necesitas más de la mitad (Ley 675, art. 45)." },
-      { tipo: "titulo", texto: "Mayorías" },
+      { tipo: "titulo", nivel: 2, texto: "Mayorías" },
       { tipo: "tabla", filas: [["Decisión", "Mayoría"], ["Reforma", "70 %"]] },
       { tipo: "punto", marca: "1.", texto: "Confirma los coeficientes." },
       { tipo: "punto", marca: "2.", texto: "Cita la segunda convocatoria." },

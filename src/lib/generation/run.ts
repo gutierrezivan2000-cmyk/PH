@@ -335,7 +335,7 @@ async function ejecutarGeneracion(p: RunGenerationParams): Promise<void> {
       try {
         const slidesData = parseMarkdownToSlides(informeText, p.propertyName, period);
         const { generatePptx } = await import("@/lib/documents/pptx-generator");
-        const pptxBuffer = await generatePptx(slidesData);
+        const pptxBuffer = await generatePptx(slidesData, { color: branding.brandColor, empresa: branding.companyName });
         const pptxBlob = await put(
           `generations/${p.generationId}/presentacion.pptx`,
           pptxBuffer,

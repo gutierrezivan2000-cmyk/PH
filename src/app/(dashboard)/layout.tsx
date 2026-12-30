@@ -9,7 +9,6 @@ import { DemoBanner } from "@/components/dashboard/DemoBanner";
 import { RenewalBanner } from "@/components/dashboard/RenewalBanner";
 import { AvisoLegal } from "@/components/dashboard/AvisoLegal";
 import { AvisoDeGrabacion } from "@/components/reuniones/AvisoDeGrabacion";
-import { LuzDelCursor } from "@/components/kit/Vidrio";
 import { Dock, MODULOS, RegionAvisos, type ClaveModulo, type DestinoDock } from "@/components/kit";
 import { useState, useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
@@ -72,7 +71,6 @@ export default function DashboardLayout({
     <SessionProvider>
       {/* data-shell="app" activa los tokens «Guía» (globals.css, :root:has(…)). */}
       <div data-shell="app" className="bg-background text-foreground">
-        <LuzDelCursor />
         <DemoBanner />
         {/* El armazón arranca DEBAJO del banner de demo: medir la ventana entera
             (100dvh) hacía que la página midiera 100dvh + el banner y apareciera
@@ -99,16 +97,16 @@ export default function DashboardLayout({
               alAbrirIndice={abrirIndice}
               indiceAbierto={sidebarOpen}
               destinos={[
-                destino("inicio", "Inicio"),
-                destino("generar", "Generar", {
-                  insignia: datos.porGenerar ? { n: datos.porGenerar, unidad: "por generar" } : undefined,
-                }),
-                destino("bitacora", "Bitácora", {
+                destino("inicio", "Inicio", {
                   insignia: datos.vencidas
                     ? { n: datos.vencidas, unidad: datos.vencidas === 1 ? "vencida" : "vencidas", alerta: true }
                     : undefined,
                 }),
-                destino("asistente", "Asistente"),
+                destino("asistente", "Agentes"),
+                destino("reuniones", "Reuniones"),
+                destino("generar", "Crear", {
+                  insignia: datos.porGenerar ? { n: datos.porGenerar, unidad: "por generar" } : undefined,
+                }),
               ]}
             />}
             {/* Panel del chat de soporte: se abre desde «Ayuda y soporte» en el menú (sin

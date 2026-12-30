@@ -15,7 +15,7 @@ describe("lo que sabe el chat de soporte", () => {
   });
 
   it("conoce todas las pantallas y los planes con su precio real", () => {
-    for (const m of ["Reuniones", "Cartera", "Presupuesto", "PQRS", "Comunicados", "Asambleas", "Certificados", "Residentes", "Historial", "Bitácora"]) expect(prompt).toContain(`- ${m}:`);
+    for (const m of ["Reuniones", "Cartera", "Presupuesto", "PQRS", "Comunicados", "Asambleas", "Certificados", "Residentes", "Documentos", "Agentes", "Crear informe o acta", "Bitácora"]) expect(prompt).toContain(`- ${m}:`);
     for (const p of PLANES_PUBLICOS) expect(prompt).toContain(p.cop.toLocaleString("es-CO"));
   });
 

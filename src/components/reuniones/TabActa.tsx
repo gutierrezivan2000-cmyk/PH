@@ -143,7 +143,7 @@ export function TabActa({
             </p>
             <BarraProgreso valor={acta.progreso} etiquetaAccesible={`Avance del acta: ${acta.progreso} %`} />
             <p className="re-act-nota">
-              Puedes seguir mirando la reunión o salir de esta página: el acta se sigue redactando y, cuando esté lista, también queda en el Historial.
+              Puedes seguir mirando la reunión o salir de esta página: el acta se sigue redactando y, cuando esté lista, también queda en Documentos.
             </p>
           </div>
         </Panel>

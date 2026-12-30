@@ -1,177 +1,93 @@
-// Pure string-based markdown-to-slides parser — no heavy dependencies
-// Separated from pptx-generator.ts so it can be imported safely in demo mode
+/**
+ * Del informe (en el formato con que lo escribe la IA) a las diapositivas. Puro y sin dependencias pesadas.
+ *
+ * Regla: no se pierde nada. Lo que no cabe en una diapositiva sigue en otra con el mismo título. Antes se cortaba a 500 caracteres, se
+ * quedaban solo 10 puntos por sección, las líneas de más de 200 letras desaparecían y las tablas salían como texto con barras.
+ */
+import { markdownABloques, type Bloque } from "@/lib/markdown-a-bloques";
+
+export type RenglonDeDiapositiva = { tipo: "punto" | "parrafo" | "subtitulo"; texto: string };
 
 export interface SlideData {
   title: string;
-  bullets?: string[];
-  content?: string;
-  type?: "title" | "content" | "section" | "summary";
+  /** «2 de 3» cuando la sección ocupa varias diapositivas. */
+  parte?: string;
+  renglones?: RenglonDeDiapositiva[];
+  /** La primera fila es el encabezado. Si además hay renglones, van debajo. */
+  tabla?: string[][];
 }
 
 export interface PresentationData {
   title: string;
-  subtitle: string;
   propertyName: string;
   period: string;
   slides: SlideData[];
 }
 
-/**
- * Strips markdown code fences (```markdown ... ```) if present.
- */
-function stripCodeFences(text: string): string {
-  return text
-    .replace(/^```(?:markdown|md)?\s*\n?/i, "")
-    .replace(/\n?```\s*$/, "");
+const LETRAS_POR_LINEA = 88;
+const LINEAS_POR_DIAPOSITIVA = 11;
+const FILAS_POR_TABLA = 9;
+
+const lineas = (r: RenglonDeDiapositiva) => Math.ceil(r.texto.length / LETRAS_POR_LINEA) + (r.tipo === "subtitulo" ? 0.6 : 0.35);
+
+/** Un párrafo que no cabe entero en una diapositiva se parte por frases (y una frase enorme, por palabras). */
+function partir(r: RenglonDeDiapositiva): RenglonDeDiapositiva[] {
+  const tope = LETRAS_POR_LINEA * 5;
+  if (r.texto.length <= tope) return [r];
+  const trozos: string[] = [];
+  let actual = "";
+  const sumar = (t: string) => {
+    if (actual && actual.length + t.length + 1 > tope) { trozos.push(actual); actual = t; }
+    else actual = actual ? `${actual} ${t}` : t;
+  };
+  for (const frase of r.texto.split(/(?<=[.!?;:])\s+/)) (frase.length > tope ? frase.split(/\s+/) : [frase]).forEach(sumar);
+  if (actual) trozos.push(actual);
+  return trozos.map((texto) => ({ ...r, texto }));
 }
 
-/**
- * Extracts sections by splitting on a given header pattern.
- * Returns array of { title, body } or empty if no headers found.
- */
-function splitByHeader(
-  markdown: string,
-  pattern: RegExp
-): { title: string; body: string }[] {
-  const parts = markdown.split(pattern).filter(Boolean);
-  if (parts.length === 0) return [];
-
-  const sections: { title: string; body: string }[] = [];
-  for (const part of parts) {
-    const lines = part.trim().split("\n");
-    const title = lines[0]
-      ?.replace(/^#+\s*/, "")
-      .replace(/^\*\*|\*\*$/g, "")
-      .trim() ?? "";
-    const body = lines.slice(1).join("\n").trim();
-    if (title) {
-      sections.push({ title, body });
+function diapositivasDe(titulo: string, bloques: Bloque[]): SlideData[] {
+  const salida: SlideData[] = [];
+  let renglones: RenglonDeDiapositiva[] = [];
+  const cerrar = () => {
+    const previa = salida.at(-1);
+    // La frase que comenta una tabla corta va debajo de ella, no sola en otra diapositiva.
+    if (previa?.tabla && !previa.renglones && renglones.length > 0 && previa.tabla.flat().every((c) => c.length <= 32) && previa.tabla.length * 1.3 + renglones.reduce((n, x) => n + lineas(x), 0) <= LINEAS_POR_DIAPOSITIVA) previa.renglones = renglones;
+    else if (renglones.length > 0) salida.push({ title: titulo, renglones });
+    renglones = [];
+  };
+  for (const b of bloques) {
+    if (b.tipo === "tabla") {
+      cerrar();
+      const [cabeza, ...filas] = b.filas;
+      for (let i = 0; i < Math.max(1, filas.length); i += FILAS_POR_TABLA) salida.push({ title: titulo, tabla: [cabeza, ...filas.slice(i, i + FILAS_POR_TABLA)] });
+      continue;
+    }
+    const nuevos = partir({ tipo: b.tipo === "titulo" ? "subtitulo" : b.tipo, texto: b.texto.replace(/\s*\n\s*/g, " ").trim() });
+    for (const r of nuevos) {
+      const ocupado = renglones.reduce((n, x) => n + lineas(x), 0);
+      if (renglones.length > 0 && ocupado + lineas(r) > LINEAS_POR_DIAPOSITIVA) {
+        // Un subtítulo no se queda solo al final de una diapositiva.
+        const suelto = renglones.length > 1 && renglones[renglones.length - 1].tipo === "subtitulo" ? renglones.pop() : undefined;
+        cerrar();
+        if (suelto) renglones.push(suelto);
+      }
+      renglones.push(r);
     }
   }
-  return sections;
+  cerrar();
+  return salida.length > 1 ? salida.map((s, i) => ({ ...s, parte: `${i + 1} de ${salida.length}` })) : salida;
 }
 
-/**
- * Fallback: split by double newline paragraphs, grouping content into slides.
- */
-function splitByParagraphs(markdown: string): { title: string; body: string }[] {
-  const paragraphs = markdown
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
-
-  if (paragraphs.length === 0) return [];
-
-  const slides: { title: string; body: string }[] = [];
-  let slideIndex = 1;
-
-  // Group paragraphs into slides of 2-3 paragraphs each
-  for (let i = 0; i < paragraphs.length; i += 2) {
-    const chunk = paragraphs.slice(i, i + 2);
-    const firstLine = chunk[0].split("\n")[0]
-      .replace(/^#+\s*/, "")
-      .replace(/^\*\*|\*\*$/g, "")
-      .replace(/^[-*]\s*/, "")
-      .trim();
-
-    // Use the first line as title if it's short enough, otherwise generate one
-    const title = firstLine.length > 0 && firstLine.length < 80
-      ? firstLine
-      : `Sección ${slideIndex}`;
-
-    const body = chunk.join("\n\n");
-    slides.push({ title, body });
-    slideIndex++;
+export function parseMarkdownToSlides(markdown: string, propertyName: string, period: string): PresentationData {
+  const limpio = markdown.trim().replace(/^```(?:markdown|md)?\s*\n?/i, "").replace(/\n?```\s*$/, "");
+  const bloques = markdownABloques(limpio);
+  // Las secciones son los «##»; si el informe no los trae, el primer nivel que use.
+  const nivel = [2, 1, 3, 4, 5, 6].find((n) => bloques.some((b) => b.tipo === "titulo" && b.nivel === n));
+  const secciones: { titulo: string; bloques: Bloque[] }[] = [{ titulo: nivel ? "Introducción" : "Resumen de gestión", bloques: [] }];
+  for (const b of bloques) {
+    if (b.tipo === "titulo" && b.nivel === nivel) secciones.push({ titulo: b.texto, bloques: [] });
+    // Un título por encima del nivel de las secciones es el del documento: ya va en la portada.
+    else if (!(b.tipo === "titulo" && nivel !== undefined && b.nivel < nivel)) secciones[secciones.length - 1].bloques.push(b);
   }
-
-  return slides;
-}
-
-/**
- * Parse bullet lines from a body of text.
- */
-function parseBullets(body: string): string[] {
-  return body
-    .split("\n")
-    .map((line) =>
-      line
-        .replace(/^[-*•]\s*/, "")
-        .replace(/^\d+\.\s*/, "")
-        .replace(/^#{1,4}\s*/, "")
-        .replace(/\*\*/g, "")
-        .trim()
-    )
-    .filter((line) => line.length > 0 && line.length < 200);
-}
-
-export function parseMarkdownToSlides(
-  markdown: string,
-  propertyName: string,
-  period: string
-): PresentationData {
-  // Clean the input
-  const cleaned = stripCodeFences(markdown.trim());
-
-  // Log first 300 chars for debugging
-  console.log(`[slide-parser] Input length: ${cleaned.length} chars`);
-  console.log(`[slide-parser] First 300 chars: ${cleaned.substring(0, 300)}`);
-
-  // Try different header patterns in order of preference
-  let sections = splitByHeader(cleaned, /^## /gm);
-  console.log(`[slide-parser] ## headers: ${sections.length} sections`);
-
-  if (sections.length === 0) {
-    sections = splitByHeader(cleaned, /^# /gm);
-    console.log(`[slide-parser] # headers: ${sections.length} sections`);
-  }
-
-  if (sections.length === 0) {
-    sections = splitByHeader(cleaned, /^### /gm);
-    console.log(`[slide-parser] ### headers: ${sections.length} sections`);
-  }
-
-  // Try numbered sections like "1." or "Paso 1:"
-  if (sections.length === 0) {
-    sections = splitByHeader(cleaned, /^(?:Paso\s+)?\d+[.:]\s*/gm);
-    console.log(`[slide-parser] numbered headers: ${sections.length} sections`);
-  }
-
-  // Fallback: split by paragraphs
-  if (sections.length === 0) {
-    sections = splitByParagraphs(cleaned);
-    console.log(`[slide-parser] paragraph fallback: ${sections.length} sections`);
-  }
-
-  // Convert sections to slides
-  const slides: SlideData[] = [];
-  for (const section of sections) {
-    const bullets = parseBullets(section.body);
-
-    slides.push({
-      title: section.title.substring(0, 100), // Cap title length
-      bullets: bullets.length > 0 ? bullets.slice(0, 10) : undefined,
-      content: bullets.length === 0 && section.body ? section.body.substring(0, 500) : undefined,
-      type: "content",
-    });
-  }
-
-  // If we STILL have no slides, create one summary slide from the whole text
-  if (slides.length === 0 && cleaned.length > 0) {
-    console.log("[slide-parser] No sections found at all — creating summary slide");
-    slides.push({
-      title: "Resumen de Gestión",
-      content: cleaned.substring(0, 500),
-      type: "summary",
-    });
-  }
-
-  console.log(`[slide-parser] Final: ${slides.length} slides generated`);
-
-  return {
-    title: "Informe de Gestión",
-    subtitle: `${propertyName} | ${period}`,
-    propertyName,
-    period,
-    slides,
-  };
+  return { title: "Informe de gestión", propertyName, period, slides: secciones.flatMap((s) => diapositivasDe(s.titulo, s.bloques)) };
 }

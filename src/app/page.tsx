@@ -5,7 +5,7 @@ import { Edificio } from "@/components/landing/Edificio";
 import { PedirDemo } from "@/components/landing/PedirDemo";
 import { PREGUNTAS } from "@/components/landing/datos";
 import portada from "@/components/landing/img/portada.webp";
-import { AGENTES, Sigilo, type AgenteId } from "@/components/kit/Sigilo";
+import { AGENTES, BandaDeEquipo, type AgenteId } from "@/components/kit/Sigilo";
 import { MarcaS } from "@/components/kit/MarcaS";
 import { ENTRENAMIENTOS } from "@/lib/agentes/entrenamiento";
 import { AGENTS, AGENT_IDS } from "@/lib/agents";
@@ -47,10 +47,10 @@ export default function Inicio() {
       <header className="lp-nav">
         <Link href="/" className="lp-marca" aria-label="SOPH.IA, inicio"><MarcaS tam={36} /><span>SOPH<i>.</i>IA</span></Link>
         <nav aria-label="Secciones">
-          <a href="#que-hace">Qué hace</a>
           <a href="#agentes">Agentes</a>
+          <a href="#actas">Actas e informes</a>
+          <a href="#que-hace">Todo lo demás</a>
           <a href="#planes">Planes</a>
-          <a href="#preguntas">Preguntas</a>
         </nav>
         <div className="lp-nav-a">
           <Link href="/login" className="lp-entrar">Entrar</Link>
@@ -62,16 +62,36 @@ export default function Inicio() {
         <section className="lp-hero">
           <Image className="lp-hero-img" src={portada} alt="Dos torres de apartamentos en ladrillo, de noche, con algunas ventanas encendidas" fill priority placeholder="blur" sizes="100vw" />
           <div className="lp-ancho">
-            <h1>Administra tu edificio sin vivir para él.</h1>
+            <h1>El acta y el informe, listos. Y un equipo que sabe de copropiedad.</h1>
             <p className="lp-lead">
-              SOPH.IA redacta tus actas e informes, lleva la cartera, ayuda a responder a los residentes y te muestra a tiempo lo que
-              está por vencer. Con la Ley 675 a la mano.
+              Graba la reunión y recibe el acta. Sube los soportes del mes y sale el informe de gestión. Para todo lo demás, seis agentes
+              de IA responden con la Ley 675 y los datos de tu edificio.
             </p>
             <div className="lp-acc">
               <Link href={REGISTRO} className="lp-btn lp-luz">Probar {PRUEBA_PUBLICA.dias} días gratis</Link>
-              <a href="#que-hace" className="lp-btn lp-borde">Ver qué hace</a>
+              <a href="#agentes" className="lp-btn lp-borde">Conocer a los agentes</a>
             </div>
             <p className="lp-nota">Sin tarjeta y sin cobros automáticos.</p>
+          </div>
+        </section>
+
+        <section className="lp-equipo" id="agentes" aria-labelledby="lp-ag-t">
+          <div className="lp-ancho">
+            <h2 id="lp-ag-t">Seis agentes que llegan sabiendo el oficio</h2>
+            <p>Traen sus guías de trabajo para propiedad horizontal en Colombia, con las fuentes a la vista. Están incluidos en todos los planes.</p>
+            <BandaDeEquipo />
+            <ul className="lp-agentes">
+              {AGENT_IDS.map((id) => (
+                <li key={id}>
+                  <h3>{AGENTES[id as AgenteId].nombre}</h3>
+                  <p>{AGENTS[id].description}</p>
+                  <details>
+                    <summary>Qué sabe</summary>
+                    <ul>{ENTRENAMIENTOS[id].guias.map((g) => <li key={g.titulo}>{g.titulo}</li>)}</ul>
+                  </details>
+                </li>
+              ))}
+            </ul>
           </div>
         </section>
 
@@ -89,35 +109,7 @@ export default function Inicio() {
           </div>
         </section>
 
-        <section className="lp-noche" id="que-hace" aria-labelledby="lp-que-t">
-          <div className="lp-ancho">
-            <h2 id="lp-que-t">Cada ventana encendida es algo que ya no te quita la noche.</h2>
-            <Edificio />
-          </div>
-        </section>
-
-        <section className="lp-sec" id="agentes" aria-labelledby="lp-ag-t">
-          <div className="lp-ancho">
-            <div className="lp-cab">
-              <h2 id="lp-ag-t">Seis agentes que llegan sabiendo el oficio</h2>
-              <p>Cada uno trae sus guías de trabajo para propiedad horizontal en Colombia, con las fuentes a la vista. Están incluidos en todos los planes.</p>
-            </div>
-            <ul className="lp-agentes">
-              {AGENT_IDS.map((id) => (
-                <li key={id}>
-                  <Sigilo agente={id as AgenteId} ancho={52} />
-                  <div>
-                    <h3>{AGENTES[id as AgenteId].nombre} <span>{AGENTS[id].title}</span></h3>
-                    <p>{AGENTS[id].description}</p>
-                    <p className="lp-sabe">Sabe de: {ENTRENAMIENTOS[id].guias.slice(0, 4).map((g) => g.titulo.replace(/^Modelos?: /i, "")).map((t) => t.charAt(0).toLowerCase() + t.slice(1)).join("; ")}.</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-
-        <section className="lp-sec lp-clara" aria-labelledby="lp-reu-t">
+        <section className="lp-sec lp-clara" id="actas" aria-labelledby="lp-reu-t">
           <div className="lp-ancho lp-reu">
             <h2 id="lp-reu-t">Del audio de la asamblea al acta firmada</h2>
             <ol>
@@ -125,6 +117,21 @@ export default function Inicio() {
               <li><b>Lee quién dijo qué.</b> Transcripción completa con las voces separadas. Toca una frase y escuchas ese momento.</li>
               <li><b>Revisa y firma.</b> El acta sale con asistentes, votaciones, decisiones y compromisos. Lo que no se dijo en la reunión queda marcado como pendiente, no inventado.</li>
             </ol>
+          </div>
+          <div className="lp-ancho lp-reu lp-inf">
+            <h2>De los soportes del mes al informe de gestión</h2>
+            <ol>
+              <li><b>Sube lo que tengas.</b> Facturas, fotos, hojas de cálculo, documentos y notas de voz del mes.</li>
+              <li><b>Recibe el informe y su presentación.</b> Con lo que se hizo, lo que se gastó y lo que queda pendiente, para el consejo o la asamblea.</li>
+              <li><b>Pide los cambios con tus palabras.</b> «Quita la parte del ascensor y agrega el cuadro de gastos». Lo descargas en PDF y PowerPoint.</li>
+            </ol>
+          </div>
+        </section>
+
+        <section className="lp-noche" id="que-hace" aria-labelledby="lp-que-t">
+          <div className="lp-ancho">
+            <h2 id="lp-que-t">Y todo lo demás del edificio, en el mismo sitio.</h2>
+            <Edificio />
           </div>
         </section>
 
@@ -193,8 +200,8 @@ export default function Inicio() {
             <p><a href={`mailto:${EMPRESA.correoLegal}`}>{EMPRESA.correoLegal}</a></p>
           </div>
           <nav aria-label="Producto">
-            <a href="#que-hace">Qué hace</a>
             <a href="#agentes">Agentes</a>
+            <a href="#actas">Actas e informes</a>
             <a href="#planes">Planes</a>
             <Link href="/demo">Documentos de ejemplo</Link>
             <Link href="/portal">Soy residente</Link>

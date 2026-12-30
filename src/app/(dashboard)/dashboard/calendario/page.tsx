@@ -310,9 +310,9 @@ const CSS_BITACORA = `
 .bit-dia.fuera .dn { color: var(--ink-4); font-weight: 600; }
 .bit-dia.pas .dn { color: var(--ink-3); }
 .bit-dia.con .dn { color: var(--c-orange-ink); background: var(--c-orange-soft); box-shadow: inset 0 0 0 1.5px var(--c-orange-line); }
-.bit-dia.hoy .dn { color: #fff; background: linear-gradient(140deg, var(--c-violet-a), var(--c-violet-b)); box-shadow: none; }
+.bit-dia.hoy .dn { color: #fff; background: var(--accent); box-shadow: none; }
 .bit-dia .hoy-l { position: absolute; top: 14px; right: 10px; font-size: 12px; font-weight: 800; line-height: 1; color: var(--accent-text); }
-.bit-ev { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 4px 7px 4px 8px; border-radius: 9px; border-left: 4px solid var(--c-blue-a); background: var(--c-blue-soft); color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.bit-ev { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 4px 8px; border-radius: 6px; background: var(--c-blue-soft); color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .bit-ev b { font-weight: 800; }
 .bit-ev.venc { border-left-color: var(--danger); background: var(--c-red-soft); }
 .bit-ev.hecha { border-left-color: var(--ok); background: var(--c-green-soft); color: var(--ink-2); font-weight: 500; }

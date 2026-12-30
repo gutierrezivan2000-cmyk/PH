@@ -17,7 +17,7 @@ Actualizado el 24 de diciembre de 2026. La aplicación está lista para vender; 
 - `NEXT_PUBLIC_WHATSAPP_SUPPORT_URL` (por ejemplo `https://wa.me/57…`): sin ella la página ofrece el correo de soporte.
 - `NEXT_PUBLIC_APP_URL=https://management.sophiagrouph.com`.
 - Que `DEMO_MODE` y `NEXT_PUBLIC_DEMO_MODE` no estén en `true` en Production, y que **`OPEN_TESTING` no exista** (o no valga `true`).
-- Que un abogado lea las guías de Themis (Asistente IA → Themis → «Lo que ya sabe»). La Ley 675 y el art. 382 del CGP se cotejaron con el
+- Que un abogado lea las guías de Themis (Agentes → Themis → «Lo que ya sabe»). La Ley 675 y el art. 382 del CGP se cotejaron con el
   texto oficial; las demás normas, con búsquedas y varias fuentes.
 
 ## 3. Qué cambió para quienes ya tenían cuenta

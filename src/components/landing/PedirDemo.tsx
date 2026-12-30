@@ -24,7 +24,7 @@ export function PedirDemo() {
           <textarea id={id} rows={2} maxLength={400} value={texto} onChange={(e) => setTexto(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (texto.trim()) setVisto(texto.trim()); } }} />
           <div className="lp-caja-pie">
-            <span className="lp-quien" aria-live="polite"><Sigilo agente={elegido} ancho={20} /><b>{AGENTES[elegido].nombre}</b> {AGENTES[elegido].oficio}</span>
+            <span className="lp-quien" aria-live="polite"><Sigilo agente={elegido} ancho={28} /><b>{AGENTES[elegido].nombre}</b> {AGENTES[elegido].oficio}</span>
             <button type="submit" aria-label="Ver quién responde"><ArrowUp aria-hidden="true" focusable="false" /></button>
           </div>
         </div>
@@ -40,7 +40,7 @@ export function PedirDemo() {
       </ul>
       <div className="lp-resp" aria-live="polite">
         <div className="lp-resp-h">
-          <Sigilo agente={quien} ancho={40} />
+          <Sigilo agente={quien} ancho={48} />
           <p><b>{AGENTES[quien].nombre}</b><span>{ejemplo ? "Ejemplo de respuesta" : "Le toca responder esto"}</span></p>
         </div>
         {ejemplo ? (

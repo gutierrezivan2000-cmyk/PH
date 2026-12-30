@@ -160,7 +160,7 @@ export function Buscador({ rutas }: { rutas: ClaveModulo[] }) {
           <li key={o.id} role="presentation">
             {(i === 0 || opciones[i - 1].grupo !== o.grupo) && <div className="g" role="presentation">{o.grupo}</div>}
             <div id={`${idLista}-${i}`} role="option" aria-selected={i === actual} onMouseMove={() => { if (i !== actual) setElegida(i); }} onClick={() => ir(o)}>
-              {o.agente ? <Sigilo agente={o.agente} ancho={20} /> : o.icono ? <o.icono aria-hidden="true" focusable="false" /> : <span />}
+              {o.agente ? <Sigilo agente={o.agente} ancho={28} /> : o.icono ? <o.icono aria-hidden="true" focusable="false" /> : <span />}
               <span style={{ minWidth: 0 }}><b>{o.titulo}</b>{o.detalle && <small>{o.detalle}</small>}</span>
               <CornerDownLeft className="in" aria-hidden="true" focusable="false" />
             </div>

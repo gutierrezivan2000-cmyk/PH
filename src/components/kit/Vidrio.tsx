@@ -52,30 +52,3 @@ export function useLente(ref: RefObject<HTMLElement | null>, { bisel = 20, fuerz
     };
   }, [ref, bisel, fuerza, desenfoque]);
 }
-
-const CON_LUZ = ".v-luz, .k-acceso, .k-kpi, .k-agente, .k-cubo, .k-plan, .asis-ag, .ini-prop, .k-btn, .pedir, .ch-caja";
-
-/** Una sola escucha para toda la app: el brillo del vidrio sigue al cursor sobre la pieza que tiene debajo. Solo con ratón y con movimiento. */
-export function LuzDelCursor() {
-  useEffect(() => {
-    if (!window.matchMedia("(hover: hover) and (prefers-reduced-motion: no-preference)").matches) return;
-    let cuadro = 0;
-    let ultimo: PointerEvent | null = null;
-    const mover = () => {
-      cuadro = 0;
-      const e = ultimo;
-      const pieza = e && (e.target as Element | null)?.closest?.<HTMLElement>(CON_LUZ);
-      if (!e || !pieza) return;
-      const r = pieza.getBoundingClientRect();
-      pieza.style.setProperty("--lx", `${Math.round(e.clientX - r.left)}px`);
-      pieza.style.setProperty("--ly", `${Math.round(e.clientY - r.top)}px`);
-    };
-    const alMover = (e: PointerEvent) => { ultimo = e; cuadro ||= requestAnimationFrame(mover); };
-    document.addEventListener("pointermove", alMover, { passive: true });
-    return () => {
-      document.removeEventListener("pointermove", alMover);
-      cancelAnimationFrame(cuadro);
-    };
-  }, []);
-  return null;
-}

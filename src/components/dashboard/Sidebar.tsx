@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronsLeft, ChevronsRight, Hourglass, LogOut, Search } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
@@ -8,8 +9,8 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { puedeVerReuniones, type ComingSoonKey } from "@/lib/feature-flags";
 import { useModulos } from "@/components/dashboard/useModulos";
 import { abrirBuscador, Buscador } from "@/components/dashboard/Buscador";
-import { GrupoIndice, Indice, ItemIndice, Loseta, MODULOS, type ClaveModulo } from "@/components/kit";
-import { AGENTES_ACTIVOS, type DatosIndice } from "@/components/dashboard/datosIndice";
+import { AGENTES, GrupoIndice, Indice, ItemIndice, Loseta, MODULOS, Sigilo, type AgenteId, type ClaveModulo } from "@/components/kit";
+import type { DatosIndice } from "@/components/dashboard/datosIndice";
 import { abrirSoporte, useSoporteAbierto, useSoporteDisponible } from "@/components/dashboard/soporte";
 
 // Los datos vivos del menú viven en ./datosIndice (caché compartida con las pantallas).
@@ -37,13 +38,11 @@ export type GrupoNav = { label: string; items: EntradaIndice[] };
 const de = (modulo: ClaveModulo, name?: string, comingSoon?: ComingSoonKey, piloto?: EntradaIndice["piloto"]): EntradaIndice =>
   ({ name: name ?? MODULOS[modulo].nombre, href: MODULOS[modulo].href, modulo, comingSoon, piloto });
 
-// Agrupado como piensa un administrador: 15 entradas planas eran difíciles de recorrer.
+// Primero lo que SOPH.IA hace por la persona (los agentes, las actas y los informes); después, los módulos donde quedan los datos.
 export const NAV_GROUPS: GrupoNav[] = [
-  {
-    label: "Día a día",
-    items: [de("inicio"), de("reuniones", undefined, undefined, "reuniones"), de("generar"), de("bitacora"), de("asistente")],
-  },
-  { label: "Finanzas", items: [de("cartera", undefined, "cartera"), de("presupuesto", undefined, "presupuesto")] },
+  { label: "Principal", items: [de("inicio"), de("asistente")] },
+  { label: "Actas e informes", items: [de("reuniones", undefined, undefined, "reuniones"), de("generar", "Crear"), de("historial")] },
+  { label: "Gestión", items: [de("bitacora"), de("cartera", undefined, "cartera"), de("presupuesto", undefined, "presupuesto")] },
   {
     label: "Comunidad",
     items: [
@@ -51,7 +50,7 @@ export const NAV_GROUPS: GrupoNav[] = [
       de("asambleas", undefined, "asambleas"), de("certificados", undefined, "certificados"),
     ],
   },
-  { label: "Administración", items: [de("propiedades"), de("historial"), de("suscripcion"), de("configuracion")] },
+  { label: "Cuenta", items: [de("propiedades"), de("suscripcion"), de("configuracion")] },
 ];
 
 // «Portafolio» — solo para suscriptores Élite y beta testers. Es otra consola (/empresa).
@@ -76,9 +75,6 @@ export function entradaIndice(pathname: string | null): EntradaIndice | null {
 
 /** Texto del dato vivo de cada entrada (con unidad), o nada si no hay dato real. */
 function datoDe(href: string, datos?: DatosIndice): { texto: string; tipo: "pend" | "alerta" | "tot" } | undefined {
-  if (href === "/dashboard/asistente" && AGENTES_ACTIVOS > 0) {
-    return { texto: `${AGENTES_ACTIVOS} ${AGENTES_ACTIVOS === 1 ? "activo" : "activos"}`, tipo: "tot" };
-  }
   if (!datos) return undefined;
   if (href === "/dashboard/generar" && datos.porGenerar) {
     return { texto: `${datos.porGenerar} por generar`, tipo: "pend" };
@@ -224,6 +220,16 @@ export function Sidebar({ open, onClose, collapsed, onToggleCollapse, datos }: S
           return visibles.length === 0 ? null : (
             <GrupoIndice key={grupo.label} titulo={grupo.label}>
               {visibles.map(entrada)}
+              {grupo.label === "Principal" && !plegado && (
+                <div className="k-idx-equipo" role="group" aria-label="Hablar con un agente">
+                  {(Object.keys(AGENTES) as AgenteId[]).map((id) => (
+                    <Link key={id} href={`/dashboard/asistente/${id}`} onClick={onClose} aria-current={esActiva(pathname, `/dashboard/asistente/${id}`) ? "page" : undefined}
+                      aria-label={`${AGENTES[id].nombre}, ${AGENTES[id].oficio.toLowerCase()}`} title={`${AGENTES[id].nombre} · ${AGENTES[id].oficio}`}>
+                      <Sigilo agente={id} ancho={34} />
+                    </Link>
+                  ))}
+                </div>
+              )}
             </GrupoIndice>
           );
         })}
